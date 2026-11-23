@@ -5,17 +5,22 @@ import { HttpApiBuilder, HttpApiError } from 'effect/http-api'
 import { Api } from './api'
 import { DirectoryRepository } from './database/directory-repository'
 import { ReadingQueries } from './database/reading-queries'
+import { SendingQueries } from './database/sending-queries'
 import { ThreadRepository } from './database/thread-repository'
 import { Identity } from './identity/identity'
 import { ReadingHandlers } from './reading/reading-handlers'
+import { MailSender } from './sending/mail-sender'
+import { SendingHandlers } from './sending/sending-handlers'
 import { RawMailStore } from './storage/raw-mail-store'
 
 // What the handlers of every group read from.
 export type ApiServices =
   | DirectoryRepository
   | Identity
+  | MailSender
   | RawMailStore
   | ReadingQueries
+  | SendingQueries
   | ThreadRepository
 
 export const badRequestMessage =
@@ -52,6 +57,7 @@ export function makeWebHandler<Failure>(
 ) {
   const routes = HttpApiBuilder.layer(Api).pipe(
     Layer.provide(ReadingHandlers),
+    Layer.provide(SendingHandlers),
     Layer.provide(services)
   )
 

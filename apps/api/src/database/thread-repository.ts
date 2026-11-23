@@ -304,10 +304,10 @@ export class ThreadRepository extends Context.Service<
                 )),
                 is_read = CASE WHEN (
                   SELECT state FROM messages WHERE id = ${messageId}
-                ) = 'received' THEN 0 ELSE is_read END,
+                ) IN ('received', 'failed') THEN 0 ELSE is_read END,
                 is_archived = CASE WHEN (
                   SELECT state FROM messages WHERE id = ${messageId}
-                ) = 'received' THEN 0 ELSE is_archived END
+                ) IN ('received', 'failed') THEN 0 ELSE is_archived END
               WHERE id = (
                   SELECT thread_id FROM messages
                   WHERE id = ${messageId} AND thread_updated = 0

@@ -2,6 +2,11 @@ import { Effect, Schema } from 'effect'
 
 // Errors every endpoint can answer with. The body is only { message }.
 
+export class Conflict extends Schema.Error<Conflict>('Conflict')(
+  { message: Schema.String },
+  { httpApiStatus: 409 }
+) {}
+
 export class Forbidden extends Schema.Error<Forbidden>('Forbidden')(
   { message: Schema.String },
   { httpApiStatus: 403 }
@@ -17,22 +22,41 @@ export class NotSignedIn extends Schema.Error<NotSignedIn>('NotSignedIn')(
   { httpApiStatus: 401 }
 ) {}
 
+export class PayloadTooLarge extends Schema.Error<PayloadTooLarge>(
+  'PayloadTooLarge'
+)({ message: Schema.String }, { httpApiStatus: 413 }) {}
+
 export class SomethingWentWrong extends Schema.Error<SomethingWentWrong>(
   'SomethingWentWrong'
 )({ message: Schema.String }, { httpApiStatus: 500 }) {}
+
+export class Unprocessable extends Schema.Error<Unprocessable>('Unprocessable')(
+  { message: Schema.String },
+  { httpApiStatus: 422 }
+) {}
 
 export const notSignedInMessage = 'Sign in to continue.'
 export const somethingWentWrongMessage =
   'Something went wrong on our side. Try again in a moment.'
 
-export type ReplyError = Forbidden | NotFound | NotSignedIn | SomethingWentWrong
+export type ReplyError =
+  | Conflict
+  | Forbidden
+  | NotFound
+  | NotSignedIn
+  | PayloadTooLarge
+  | SomethingWentWrong
+  | Unprocessable
 
 function isReplyError(error: unknown): error is ReplyError {
   return (
+    error instanceof Conflict ||
     error instanceof Forbidden ||
     error instanceof NotFound ||
     error instanceof NotSignedIn ||
-    error instanceof SomethingWentWrong
+    error instanceof PayloadTooLarge ||
+    error instanceof SomethingWentWrong ||
+    error instanceof Unprocessable
   )
 }
 

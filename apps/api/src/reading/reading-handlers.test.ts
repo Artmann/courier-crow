@@ -7,6 +7,7 @@ import { SqlError, UnknownError } from 'effect/sql/SqlError'
 import { DatabaseTimeout } from '../database/database-timeout'
 import { DirectoryRepository } from '../database/directory-repository'
 import { ReadingQueries } from '../database/reading-queries'
+import { SendingQueries } from '../database/sending-queries'
 import { seedExampleDirectory, TestDatabase } from '../database/test-database'
 import { ThreadRepository } from '../database/thread-repository'
 import { NotSignedIn } from '../http-errors'
@@ -22,6 +23,7 @@ import {
   RawMailStoreMemory,
   StorageError
 } from '../storage/raw-mail-store'
+import { MailSenderRecording } from '../sending/mail-sender'
 import { IdentityFixed } from '../testing/identity-fixed'
 import { seedMail } from '../testing/seed-mail'
 import { makeWebHandler } from '../web-handler'
@@ -51,8 +53,10 @@ function isCaller(value: Caller | Layer.Layer<Identity>): value is Caller {
 
 const baseLayer = Layer.mergeAll(
   DirectoryRepository.layer,
+  MailSenderRecording,
   RawMailStoreMemory,
   ReadingQueries.layer,
+  SendingQueries.layer,
   ThreadRepository.layer
 ).pipe(Layer.provideMerge(TestDatabase))
 

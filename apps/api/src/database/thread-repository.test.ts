@@ -502,6 +502,41 @@ test('a received message reopens an archived, read thread', async () => {
   })
 })
 
+test('a message that failed to send reopens an archived, read thread', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+      const id = 'thread-1' as ThreadId
+      const flags = (found: Option.Option<{ isArchived: boolean; isRead: boolean }>) =>
+        Option.map(found, ({ isArchived, isRead }) => ({ isArchived, isRead }))
+
+      yield* repository.saveMessage(received(1), details())
+      yield* repository.setFlags(id, { isArchived: true, isRead: true })
+      yield* repository.saveMessage(
+        {
+          cc: [],
+          from: { address: hello, name: 'Chris' },
+          id: 'message-2' as MessageId,
+          mailbox: hello,
+          reason: 'mailbox full',
+          state: 'failed',
+          subject: 'Re: Subject 1',
+          text: 'Hi',
+          threadId: id,
+          to: [stripe]
+        },
+        details()
+      )
+
+      return flags(yield* repository.findThread(id))
+    })
+  )
+
+  expect<unknown>(result).toEqual(
+    Option.some({ isArchived: false, isRead: false })
+  )
+})
+
 test('setFlags changes only the flags it is given', async () => {
   const thread = await run(
     Effect.gen(function* () {

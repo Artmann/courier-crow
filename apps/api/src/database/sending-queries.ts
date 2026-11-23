@@ -1,0 +1,263 @@
+import { EmailAddress } from '@mailbox/core'
+import type { MessageId, ThreadId } from '@mailbox/core'
+import { Context, Effect, Layer, Option, Schema } from 'effect'
+import { SqlClient } from 'effect/sql/SqlClient'
+import type { SqlError } from 'effect/sql/SqlError'
+
+import { timed } from './database-timeout'
+import type { DatabaseTimeout } from './database-timeout'
+
+// Lookups and conditional writes the sending endpoints need. Every public
+// method fails with DatabaseTimeout after 10 seconds.
+//
+// An uploaded attachment that is not on a message yet has message_id = ''.
+// Readers only look at attachments through a message, so it stays invisible
+// until a draft takes it.
+
+const decodeEmailAddress = Schema.decodeUnknownSync(EmailAddress)
+const decodeEmailAddresses = Schema.decodeUnknownSync(
+  Schema.Array(EmailAddress)
+)
+const decodeStrings = Schema.decodeUnknownSync(Schema.Array(Schema.String))
+
+type Failure = DatabaseTimeout | SqlError
+
+export interface OutgoingAttachment {
+  contentType: string
+  filename: string
+  id: string
+  sizeInBytes: number
+  storageKey: string
+}
+
+// A message as the sending code needs it: any state, with what it takes to
+// send or answer it.
+export interface OutgoingRow {
+  attachments: readonly OutgoingAttachment[]
+  cc: readonly EmailAddress[]
+  createdAt: string
+  createdBy: EmailAddress | null
+  failureReason: string | null
+  from: { address: EmailAddress; name: string | null }
+  id: MessageId
+  inReplyTo: string | null
+  mailbox: EmailAddress
+  references: readonly string[]
+  rfcMessageId: string | null
+  sentAt: string | null
+  state: 'draft' | 'failed' | 'queued' | 'received' | 'sent'
+  subject: string
+  text: string
+  threadId: ThreadId
+  to: readonly EmailAddress[]
+}
+
+export interface DraftContent {
+  cc: readonly EmailAddress[]
+  subject: string
+  text: string
+  to: readonly EmailAddress[]
+}
+
+interface SendingQueriesShape {
+  // Gives the uploaded attachments with these ids that the message may use:
+  // the ones in this mailbox that are not on another message.
+  findAvailableUploads: (
+    mailbox: EmailAddress,
+    messageId: string,
+    ids: readonly string[]
+  ) => Effect.Effect<readonly OutgoingAttachment[], Failure>
+  findOutgoing: (
+    id: string
+  ) => Effect.Effect<Option.Option<OutgoingRow>, Failure>
+  // One conditional UPDATE: draft to queued, or failed to queued. True for the
+  // caller that made the move, false for everyone who lost the race.
+  moveToQueued: (
+    id: string,
+    from: 'draft' | 'failed'
+  ) => Effect.Effect<boolean, Failure>
+  // Puts exactly these uploads on the draft, taking the new ones and letting
+  // go of the others.
+  replaceDraftAttachments: (
+    messageId: string,
+    mailbox: EmailAddress,
+    ids: readonly string[]
+  ) => Effect.Effect<void, Failure>
+  saveUpload: (
+    upload: OutgoingAttachment & { mailbox: EmailAddress }
+  ) => Effect.Effect<void, Failure>
+  // False when the message is not a draft any more. Nothing is written then.
+  updateDraft: (
+    id: string,
+    content: DraftContent
+  ) => Effect.Effect<boolean, Failure>
+}
+
+export class SendingQueries extends Context.Service<
+  SendingQueries,
+  SendingQueriesShape
+>()('SendingQueries') {
+  static readonly layer: Layer.Layer<SendingQueries, never, SqlClient> =
+    Layer.effect(
+      SendingQueries,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient
+
+        interface AttachmentRow {
+          content_type: string
+          filename: string
+          id: string
+          size_in_bytes: number
+          storage_key: string
+        }
+
+        const toAttachment = (row: AttachmentRow): OutgoingAttachment => ({
+          contentType: row.content_type,
+          filename: row.filename,
+          id: row.id,
+          sizeInBytes: row.size_in_bytes,
+          storageKey: row.storage_key
+        })
+
+        return SendingQueries.of({
+          findAvailableUploads: timed(
+            'findAvailableUploads',
+            (mailbox: EmailAddress, messageId: string, ids: readonly string[]) =>
+              ids.length === 0
+                ? Effect.succeed([])
+                : sql<AttachmentRow>`
+                    SELECT id, filename, content_type, size_in_bytes, storage_key
+                    FROM attachments
+                    WHERE mailbox_address = ${mailbox}
+                      AND message_id IN ('', ${messageId})
+                      AND ${sql.in('id', ids)}
+                    ORDER BY id
+                  `.pipe(Effect.map((rows) => rows.map(toAttachment)))
+          ),
+
+          findOutgoing: timed('findOutgoing', (id: string) =>
+            Effect.gen(function* () {
+              const rows = yield* sql<{
+                cc_json: string
+                created_at: string
+                created_by: string | null
+                failure_reason: string | null
+                from_address: string
+                from_name: string | null
+                id: string
+                in_reply_to: string | null
+                mailbox_address: string
+                references_json: string
+                rfc_message_id: string | null
+                sent_at: string | null
+                state: OutgoingRow['state']
+                subject: string
+                text: string
+                thread_id: string
+                to_json: string
+              }>`
+                SELECT id, thread_id, mailbox_address, state, rfc_message_id,
+                  in_reply_to, references_json, from_address, from_name, to_json,
+                  cc_json, subject, text, failure_reason, created_by, created_at,
+                  sent_at
+                FROM messages WHERE id = ${id}
+              `
+              const row = rows[0]
+
+              if (row === undefined) {
+                return Option.none()
+              }
+
+              const attachments = yield* sql<AttachmentRow>`
+                SELECT id, filename, content_type, size_in_bytes, storage_key
+                FROM attachments WHERE message_id = ${id} ORDER BY id
+              `
+
+              return Option.some({
+                attachments: attachments.map(toAttachment),
+                cc: decodeEmailAddresses(JSON.parse(row.cc_json)),
+                createdAt: row.created_at,
+                createdBy:
+                  row.created_by === null
+                    ? null
+                    : decodeEmailAddress(row.created_by),
+                failureReason: row.failure_reason,
+                from: {
+                  address: decodeEmailAddress(row.from_address),
+                  name: row.from_name
+                },
+                id: row.id as MessageId,
+                inReplyTo: row.in_reply_to,
+                mailbox: decodeEmailAddress(row.mailbox_address),
+                references: decodeStrings(JSON.parse(row.references_json)),
+                rfcMessageId: row.rfc_message_id,
+                sentAt: row.sent_at,
+                state: row.state,
+                subject: row.subject,
+                text: row.text,
+                threadId: row.thread_id as ThreadId,
+                to: decodeEmailAddresses(JSON.parse(row.to_json))
+              } satisfies OutgoingRow)
+            })
+          ),
+
+          moveToQueued: timed('moveToQueued', (id: string, from: 'draft' | 'failed') =>
+            sql<{ id: string }>`
+              UPDATE messages SET state = 'queued'
+              WHERE id = ${id} AND state = ${from}
+              RETURNING id
+            `.pipe(Effect.map((rows) => rows.length > 0))
+          ),
+
+          replaceDraftAttachments: timed(
+            'replaceDraftAttachments',
+            (messageId: string, mailbox: EmailAddress, ids: readonly string[]) =>
+              Effect.gen(function* () {
+                if (ids.length === 0) {
+                  yield* sql`DELETE FROM attachments WHERE message_id = ${messageId}`
+
+                  return
+                }
+
+                yield* sql`
+                  UPDATE attachments SET message_id = ${messageId}
+                  WHERE mailbox_address = ${mailbox}
+                    AND message_id IN ('', ${messageId})
+                    AND ${sql.in('id', ids)}
+                `
+                yield* sql`
+                  DELETE FROM attachments
+                  WHERE message_id = ${messageId} AND id NOT IN ${sql.in(ids)}
+                `
+              })
+          ),
+
+          saveUpload: timed(
+            'saveUpload',
+            (upload: OutgoingAttachment & { mailbox: EmailAddress }) =>
+              sql`
+                INSERT INTO attachments (
+                  id, message_id, mailbox_address, filename, content_type,
+                  size_in_bytes, storage_key
+                ) VALUES (
+                  ${upload.id}, '', ${upload.mailbox}, ${upload.filename},
+                  ${upload.contentType}, ${upload.sizeInBytes}, ${upload.storageKey}
+                )
+              `.pipe(Effect.asVoid)
+          ),
+
+          updateDraft: timed('updateDraft', (id: string, content: DraftContent) =>
+            sql<{ id: string }>`
+              UPDATE messages SET
+                subject = ${content.subject},
+                text = ${content.text},
+                to_json = ${JSON.stringify(content.to)},
+                cc_json = ${JSON.stringify(content.cc)}
+              WHERE id = ${id} AND state = 'draft'
+              RETURNING id
+            `.pipe(Effect.map((rows) => rows.length > 0))
+          )
+        })
+      })
+    )
+}
