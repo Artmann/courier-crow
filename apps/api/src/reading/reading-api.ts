@@ -1,0 +1,127 @@
+import { Schema } from 'effect'
+import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from 'effect/http-api'
+
+import {
+  Forbidden,
+  NotFound,
+  NotSignedIn,
+  SomethingWentWrong
+} from '../http-errors'
+
+const errors = [NotSignedIn, Forbidden, NotFound, SomethingWentWrong]
+
+const Attachment = Schema.Struct({
+  contentType: Schema.String,
+  filename: Schema.String,
+  id: Schema.String,
+  sizeInBytes: Schema.Number
+})
+
+const Message = Schema.Struct({
+  attachments: Schema.Array(Attachment),
+  authentication: Schema.NullOr(
+    Schema.Struct({
+      dkim: Schema.NullOr(Schema.String),
+      dmarc: Schema.NullOr(Schema.String),
+      spf: Schema.NullOr(Schema.String)
+    })
+  ),
+  cc: Schema.Array(Schema.String),
+  createdAt: Schema.String,
+  failureReason: Schema.NullOr(Schema.String),
+  from: Schema.Struct({
+    address: Schema.String,
+    name: Schema.NullOr(Schema.String)
+  }),
+  html: Schema.NullOr(Schema.String),
+  id: Schema.String,
+  isParsed: Schema.Boolean,
+  isTruncated: Schema.Boolean,
+  rfcMessageId: Schema.NullOr(Schema.String),
+  sentAt: Schema.NullOr(Schema.String),
+  state: Schema.Literals(['draft', 'failed', 'queued', 'received', 'sent']),
+  subject: Schema.String,
+  text: Schema.String,
+  to: Schema.Array(Schema.String)
+})
+
+export const Me = Schema.Struct({
+  email: Schema.String,
+  mailboxes: Schema.Array(
+    Schema.Struct({
+      address: Schema.String,
+      state: Schema.Literals(['active', 'archived']),
+      unreadCount: Schema.Number
+    })
+  ),
+  name: Schema.String
+})
+
+export const ThreadList = Schema.Struct({
+  nextCursor: Schema.NullOr(Schema.String),
+  threads: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      isRead: Schema.Boolean,
+      lastMessageAt: Schema.String,
+      participants: Schema.Array(Schema.String),
+      subject: Schema.String
+    })
+  )
+})
+
+export const Thread = Schema.Struct({
+  id: Schema.String,
+  isArchived: Schema.Boolean,
+  isRead: Schema.Boolean,
+  mailbox: Schema.String,
+  messages: Schema.Array(Message),
+  subject: Schema.String
+})
+
+export class ReadingApi extends HttpApiGroup.make('reading').add(
+  HttpApiEndpoint.get('me', '/api/me', { error: errors, success: Me }),
+
+  HttpApiEndpoint.get('listThreads', '/api/mailboxes/:address/threads', {
+    error: errors,
+    params: { address: Schema.String },
+    query: {
+      cursor: Schema.optional(Schema.String),
+      filter: Schema.optional(Schema.Literals(['archived', 'open', 'unread'])),
+      search: Schema.optional(Schema.String)
+    },
+    success: ThreadList
+  }),
+
+  HttpApiEndpoint.get('thread', '/api/threads/:id', {
+    error: errors,
+    params: { id: Schema.String },
+    success: Thread
+  }),
+
+  HttpApiEndpoint.post('setThreadFlags', '/api/threads/:id/flags', {
+    error: errors,
+    params: { id: Schema.String },
+    payload: Schema.Struct({
+      isArchived: Schema.optional(Schema.Boolean),
+      isRead: Schema.optional(Schema.Boolean)
+    }),
+    success: HttpApiSchema.NoContent
+  }),
+
+  HttpApiEndpoint.get('attachment', '/api/attachments/:id', {
+    error: errors,
+    params: { id: Schema.String },
+    success: Schema.Uint8Array.pipe(
+      HttpApiSchema.asUint8Array({ contentType: 'application/octet-stream' })
+    )
+  }),
+
+  HttpApiEndpoint.get('rawMessage', '/api/messages/:id/raw', {
+    error: errors,
+    params: { id: Schema.String },
+    success: Schema.Uint8Array.pipe(
+      HttpApiSchema.asUint8Array({ contentType: 'message/rfc822' })
+    )
+  })
+) {}

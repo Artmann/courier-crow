@@ -1,0 +1,806 @@
+import { expect, test } from 'bun:test'
+import { EmailAddress } from '@mailbox/core'
+import type { MessageId, ThreadId } from '@mailbox/core'
+import { Context, Effect, Layer, Logger, Schema, Scope } from 'effect'
+import { SqlError, UnknownError } from 'effect/sql/SqlError'
+
+import { DatabaseTimeout } from '../database/database-timeout'
+import { DirectoryRepository } from '../database/directory-repository'
+import { ReadingQueries } from '../database/reading-queries'
+import { seedExampleDirectory, TestDatabase } from '../database/test-database'
+import { ThreadRepository } from '../database/thread-repository'
+import { NotSignedIn } from '../http-errors'
+import { Identity, IdentityFixed } from '../identity/identity'
+import type { Caller } from '../identity/identity'
+import {
+  RawMailStore,
+  RawMailStoreMemory,
+  StorageError
+} from '../storage/raw-mail-store'
+import { seedMail } from '../testing/seed-mail'
+import { makeWebHandler } from '../web-handler'
+import type { ApiServices } from '../web-handler'
+import { contentDisposition } from './reading-handlers'
+
+const decodeEmail = Schema.decodeUnknownSync(EmailAddress)
+
+const chris: Caller = { _tag: 'Person', email: decodeEmail('chris@example.com') }
+const sam: Caller = { _tag: 'Person', email: decodeEmail('sam@example.com') }
+const stranger: Caller = {
+  _tag: 'Person',
+  email: decodeEmail('chris@other.com')
+}
+
+const notSignedIn = Layer.succeed(
+  Identity,
+  Identity.of({
+    caller: () =>
+      Effect.fail(new NotSignedIn({ message: 'Sign in to continue.' }))
+  })
+)
+
+function isCaller(value: Caller | Layer.Layer<Identity>): value is Caller {
+  return !Layer.isLayer(value)
+}
+
+const baseLayer = Layer.mergeAll(
+  DirectoryRepository.layer,
+  RawMailStoreMemory,
+  ReadingQueries.layer,
+  ThreadRepository.layer
+).pipe(Layer.provideMerge(TestDatabase))
+
+type Base = Layer.Success<typeof baseLayer>
+
+// A mailbox with mail in it, stored by the real receiving code. Every test
+// gets its own database and its own object store.
+async function setup() {
+  const scope = await Effect.runPromise(Scope.make())
+  const context = await Effect.runPromise(Layer.buildWithScope(baseLayer, scope))
+
+  async function run<Value, Failure>(
+    program: Effect.Effect<Value, Failure, Base>
+  ): Promise<Value> {
+    return Effect.runPromise(
+      program.pipe(Effect.provideContext(context)) as Effect.Effect<
+        Value,
+        Failure,
+        never
+      >
+    )
+  }
+
+  await run(seedExampleDirectory)
+
+  const hello = await run(seedMail('plain', 'hello@acme.dev'))
+  const billing = await run(seedMail('html-with-attachment', 'billing@acme.dev'))
+
+  if (hello._tag !== 'Stored' || billing._tag !== 'Stored') {
+    throw new Error('The test mail was not stored.')
+  }
+
+  function handlerFor(
+    who: Caller | Layer.Layer<Identity>,
+    replace: (context: Context.Context<Base>) => Context.Context<Base> = (
+      same
+    ) => same
+  ) {
+    const identity = isCaller(who) ? IdentityFixed(who) : who
+    const services = Layer.merge(
+      Layer.succeedContext(replace(context)),
+      Layer.merge(identity, Logger.layer([]))
+    ) as Layer.Layer<ApiServices>
+
+    return makeWebHandler(services).handler
+  }
+
+  async function call(
+    caller: Caller,
+    path: string,
+    init?: RequestInit
+  ): Promise<Response> {
+    return handlerFor(caller)(new Request(`https://mail.acme.dev${path}`, init))
+  }
+
+  async function json(
+    caller: Caller,
+    path: string,
+    init?: RequestInit
+  ): Promise<{ body: unknown; status: number }> {
+    const response = await call(caller, path, init)
+    const text = await response.text()
+
+    return { body: text === '' ? null : JSON.parse(text), status: response.status }
+  }
+
+  return {
+    billing,
+    call,
+    context,
+    handlerFor,
+    hello,
+    json,
+    run
+  }
+}
+
+const noAccessToBilling =
+  'You do not have access to billing@acme.dev. Ask the owner to add you to that mailbox in mail.config.ts.'
+const threadGone =
+  'This thread no longer exists. Go back to the mailbox and refresh.'
+
+test('me lists the mailboxes of the person with unread counts, and their name', async () => {
+  const { json } = await setup()
+
+  expect(await json(chris, '/api/me')).toEqual({
+    body: {
+      email: 'chris@example.com',
+      mailboxes: [
+        { address: 'billing@acme.dev', state: 'active', unreadCount: 1 },
+        { address: 'hello@acme.dev', state: 'active', unreadCount: 1 }
+      ],
+      name: 'Chris'
+    },
+    status: 200
+  })
+  expect(await json(sam, '/api/me')).toEqual({
+    body: {
+      email: 'sam@example.com',
+      mailboxes: [
+        { address: 'hello@acme.dev', state: 'active', unreadCount: 1 }
+      ],
+      name: 'Sam'
+    },
+    status: 200
+  })
+})
+
+test('me shows an archived mailbox with its state', async () => {
+  const { json, run } = await setup()
+
+  await run(
+    Effect.gen(function* () {
+      yield* (yield* DirectoryRepository).applyChanges([
+        { _tag: 'ArchiveMailbox', address: decodeEmail('billing@acme.dev') }
+      ])
+    })
+  )
+
+  expect(await json(chris, '/api/me')).toEqual({
+    body: {
+      email: 'chris@example.com',
+      mailboxes: [
+        { address: 'billing@acme.dev', state: 'archived', unreadCount: 1 },
+        { address: 'hello@acme.dev', state: 'active', unreadCount: 1 }
+      ],
+      name: 'Chris'
+    },
+    status: 200
+  })
+})
+
+test('the threads of a mailbox are listed for a person with access', async () => {
+  const { hello, json } = await setup()
+
+  expect(await json(sam, '/api/mailboxes/hello@acme.dev/threads')).toEqual({
+    body: {
+      nextCursor: null,
+      threads: [
+        {
+          id: hello.threadId,
+          isRead: false,
+          lastMessageAt: '2026-11-23T09:00:00.000Z',
+          participants: ['Stripe'],
+          subject: 'Your receipt'
+        }
+      ]
+    },
+    status: 200
+  })
+})
+
+test('the mailbox address in the path is not case sensitive', async () => {
+  const { json } = await setup()
+  const result = await json(sam, '/api/mailboxes/Hello@Acme.dev/threads')
+
+  expect(result.status).toEqual(200)
+})
+
+test('a person without access to the mailbox gets a 403 for its threads', async () => {
+  const { json } = await setup()
+
+  expect(await json(sam, '/api/mailboxes/billing@acme.dev/threads')).toEqual({
+    body: { message: noAccessToBilling },
+    status: 403
+  })
+})
+
+test('a mailbox that does not exist answers like one without access', async () => {
+  const { json } = await setup()
+
+  expect(await json(sam, '/api/mailboxes/nobody@acme.dev/threads')).toEqual({
+    body: {
+      message:
+        'You do not have access to nobody@acme.dev. Ask the owner to add you to that mailbox in mail.config.ts.'
+    },
+    status: 403
+  })
+})
+
+test('the threads of an archived mailbox can still be read', async () => {
+  const { json, run } = await setup()
+
+  await run(
+    Effect.gen(function* () {
+      yield* (yield* DirectoryRepository).applyChanges([
+        { _tag: 'ArchiveMailbox', address: decodeEmail('billing@acme.dev') }
+      ])
+    })
+  )
+
+  const result = await json(chris, '/api/mailboxes/billing@acme.dev/threads')
+
+  expect(result.status).toEqual(200)
+})
+
+test('a thread is returned with its messages', async () => {
+  const { billing, json } = await setup()
+  const result = await json(chris, `/api/threads/${billing.threadId}`)
+
+  expect(result).toEqual({
+    body: {
+      id: billing.threadId,
+      isArchived: false,
+      isRead: false,
+      mailbox: 'billing@acme.dev',
+      messages: [
+        {
+          attachments: [
+            {
+              contentType: 'application/pdf',
+              filename: 'invoice.pdf',
+              id: `${billing.messageId}-0`,
+              sizeInBytes: 9
+            }
+          ],
+          authentication: null,
+          cc: [],
+          createdAt: '2026-11-23T09:00:00.000Z',
+          failureReason: null,
+          from: { address: 'support@stripe.com', name: 'Stripe' },
+          html: '<p>Your <b>invoice</b> is attached.</p>',
+          id: billing.messageId,
+          isParsed: true,
+          isTruncated: false,
+          rfcMessageId: '<invoice-1@stripe.com>',
+          sentAt: null,
+          state: 'received',
+          subject: 'Invoice attached',
+          text: '',
+          to: ['hello@acme.dev']
+        }
+      ],
+      subject: 'Invoice attached'
+    },
+    status: 200
+  })
+})
+
+test('a thread in a mailbox the person cannot open is a 403', async () => {
+  const { billing, json } = await setup()
+
+  expect(await json(sam, `/api/threads/${billing.threadId}`)).toEqual({
+    body: { message: noAccessToBilling },
+    status: 403
+  })
+})
+
+test('a thread that does not exist is a 404', async () => {
+  const { json } = await setup()
+
+  expect(await json(chris, '/api/threads/nothing-here')).toEqual({
+    body: { message: threadGone },
+    status: 404
+  })
+})
+
+test('the unread filter lists unread threads, and reading one drops it from the list and the count', async () => {
+  const { hello, json } = await setup()
+  const path = '/api/mailboxes/hello@acme.dev/threads?filter=unread'
+
+  const before = await json(chris, path)
+  const flagged = await json(chris, `/api/threads/${hello.threadId}/flags`, {
+    body: JSON.stringify({ isRead: true }),
+    headers: { 'content-type': 'application/json' },
+    method: 'POST'
+  })
+  const after = await json(chris, path)
+  const me = await json(chris, '/api/me')
+
+  expect(before.body).toEqual({
+    nextCursor: null,
+    threads: [expect.objectContaining({ id: hello.threadId, isRead: false })]
+  })
+  expect(flagged).toEqual({ body: null, status: 204 })
+  expect(after).toEqual({
+    body: { nextCursor: null, threads: [] },
+    status: 200
+  })
+  expect(me.body).toEqual(
+    expect.objectContaining({
+      mailboxes: [
+        { address: 'billing@acme.dev', state: 'active', unreadCount: 1 },
+        { address: 'hello@acme.dev', state: 'active', unreadCount: 0 }
+      ]
+    })
+  )
+})
+
+test('archiving a thread moves it to the archived filter', async () => {
+  const { hello, json } = await setup()
+
+  await json(chris, `/api/threads/${hello.threadId}/flags`, {
+    body: JSON.stringify({ isArchived: true }),
+    headers: { 'content-type': 'application/json' },
+    method: 'POST'
+  })
+
+  const open = await json(chris, '/api/mailboxes/hello@acme.dev/threads')
+  const archived = await json(
+    chris,
+    '/api/mailboxes/hello@acme.dev/threads?filter=archived'
+  )
+
+  expect(open.body).toEqual({ nextCursor: null, threads: [] })
+  expect(archived.body).toEqual({
+    nextCursor: null,
+    threads: [expect.objectContaining({ id: hello.threadId })]
+  })
+})
+
+test('changing flags in a mailbox without access is a 403 and changes nothing', async () => {
+  const { billing, json } = await setup()
+
+  const denied = await json(sam, `/api/threads/${billing.threadId}/flags`, {
+    body: JSON.stringify({ isRead: true }),
+    headers: { 'content-type': 'application/json' },
+    method: 'POST'
+  })
+  const thread = await json(chris, `/api/threads/${billing.threadId}`)
+
+  expect(denied).toEqual({ body: { message: noAccessToBilling }, status: 403 })
+  expect(thread.body).toEqual(expect.objectContaining({ isRead: false }))
+})
+
+test('changing flags of a thread that does not exist is a 404', async () => {
+  const { json } = await setup()
+
+  expect(
+    await json(chris, '/api/threads/nothing-here/flags', {
+      body: JSON.stringify({ isRead: true }),
+      headers: { 'content-type': 'application/json' },
+      method: 'POST'
+    })
+  ).toEqual({ body: { message: threadGone }, status: 404 })
+})
+
+test('search finds threads by what the messages say, an empty search finds all', async () => {
+  const { hello, json, run } = await setup()
+
+  await run(seedMail('same-subject', 'hello@acme.dev'))
+
+  const found = await json(chris, '/api/mailboxes/hello@acme.dev/threads?search=payment')
+  const nothing = await json(chris, '/api/mailboxes/hello@acme.dev/threads?search=zebra')
+  const blank = await json(chris, '/api/mailboxes/hello@acme.dev/threads?search=')
+
+  expect(found.body).toEqual({
+    nextCursor: null,
+    threads: [expect.objectContaining({ id: hello.threadId })]
+  })
+  expect(nothing.body).toEqual({ nextCursor: null, threads: [] })
+  expect((blank.body as { threads: unknown[] }).threads.length).toBeGreaterThan(1)
+})
+
+test('long lists come in pages of 50 with a cursor', async () => {
+  const { json, run } = await setup()
+
+  for (let index = 0; index < 50; index += 1) {
+    await run(seedMail('no-message-id', 'hello@acme.dev'))
+  }
+
+  const first = await json(chris, '/api/mailboxes/hello@acme.dev/threads')
+  const firstBody = first.body as {
+    nextCursor: string
+    threads: { id: string }[]
+  }
+  const second = await json(
+    chris,
+    `/api/mailboxes/hello@acme.dev/threads?cursor=${encodeURIComponent(firstBody.nextCursor)}`
+  )
+  const secondBody = second.body as { nextCursor: null; threads: { id: string }[] }
+
+  expect(firstBody.threads.length).toEqual(50)
+  expect(secondBody.nextCursor).toEqual(null)
+  expect(secondBody.threads.length).toEqual(1)
+  expect(
+    firstBody.threads.some((thread) => thread.id === secondBody.threads[0]?.id)
+  ).toEqual(false)
+})
+
+test('a filter that does not exist is a 400', async () => {
+  const { call } = await setup()
+  const response = await call(chris, '/api/mailboxes/hello@acme.dev/threads?filter=all')
+
+  expect(response.status).toEqual(400)
+})
+
+const paths = [
+  '/api/me',
+  '/api/mailboxes/hello@acme.dev/threads',
+  '/api/threads/any',
+  '/api/attachments/any',
+  '/api/messages/any/raw'
+]
+
+test('every endpoint answers 401 to a request that is not signed in', async () => {
+  const { handlerFor } = await setup()
+  const handler = handlerFor(notSignedIn)
+
+  for (const path of paths) {
+    const response = await handler(new Request(`https://mail.acme.dev${path}`))
+
+    expect({ body: await response.json(), path, status: response.status }).toEqual({
+      body: { message: 'Sign in to continue.' },
+      path,
+      status: 401
+    })
+  }
+})
+
+test('every endpoint turns the deploy command away with a 403', async () => {
+  const { handlerFor } = await setup()
+  const handler = handlerFor({ _tag: 'DeployClient' })
+
+  for (const path of paths) {
+    const response = await handler(new Request(`https://mail.acme.dev${path}`))
+
+    expect({ body: await response.json(), path, status: response.status }).toEqual({
+      body: {
+        message: 'These endpoints are for people, not the deploy command.'
+      },
+      path,
+      status: 403
+    })
+  }
+})
+
+test('a person who is not listed under people gets a 403 on every endpoint', async () => {
+  const { handlerFor } = await setup()
+  const handler = handlerFor(stranger)
+
+  for (const path of paths) {
+    const response = await handler(new Request(`https://mail.acme.dev${path}`))
+
+    expect({ body: await response.json(), path, status: response.status }).toEqual({
+      body: {
+        message:
+          'chris@other.com is not listed under people in mail.config.ts. Ask the owner to add you.'
+      },
+      path,
+      status: 403
+    })
+  }
+})
+
+test('a person who lost their access to every mailbox sees an empty list', async () => {
+  const { json, run } = await setup()
+
+  await run(
+    Effect.gen(function* () {
+      yield* (yield* DirectoryRepository).applyChanges([
+        {
+          _tag: 'RevokeAccess',
+          mailbox: decodeEmail('hello@acme.dev'),
+          person: sam.email
+        }
+      ])
+    })
+  )
+
+  expect(await json(sam, '/api/me')).toEqual({
+    body: { email: 'sam@example.com', mailboxes: [], name: 'Sam' },
+    status: 200
+  })
+})
+
+test('an attachment downloads with the stored type and headers that keep it from running', async () => {
+  const { billing, call } = await setup()
+  const response = await call(
+    chris,
+    `/api/attachments/${billing.messageId}-0`
+  )
+
+  expect({
+    body: new TextDecoder().decode(await response.arrayBuffer()),
+    cacheControl: response.headers.get('cache-control'),
+    contentDisposition: response.headers.get('content-disposition'),
+    contentSecurityPolicy: response.headers.get('content-security-policy'),
+    contentType: response.headers.get('content-type'),
+    nosniff: response.headers.get('x-content-type-options'),
+    status: response.status
+  }).toEqual({
+    body: 'Hello PDF',
+    cacheControl: 'private, no-store',
+    contentDisposition:
+      'attachment; filename="invoice.pdf"; filename*=UTF-8\'\'invoice.pdf',
+    contentSecurityPolicy: 'sandbox',
+    contentType: 'application/pdf',
+    nosniff: 'nosniff',
+    status: 200
+  })
+})
+
+test('an attachment in a mailbox the person cannot open is a 403', async () => {
+  const { billing, json } = await setup()
+
+  expect(await json(sam, `/api/attachments/${billing.messageId}-0`)).toEqual({
+    body: { message: noAccessToBilling },
+    status: 403
+  })
+})
+
+test('an attachment that does not exist is a 404', async () => {
+  const { json } = await setup()
+
+  expect(await json(chris, '/api/attachments/nothing-here')).toEqual({
+    body: { message: 'This file is no longer available.' },
+    status: 404
+  })
+})
+
+test('an attachment whose stored file is gone is a 404', async () => {
+  const { billing, json, run } = await setup()
+
+  await run(
+    Effect.gen(function* () {
+      yield* (yield* RawMailStore).deleteByPrefix('attachments/')
+    })
+  )
+
+  expect(await json(chris, `/api/attachments/${billing.messageId}-0`)).toEqual({
+    body: { message: 'This file is no longer available.' },
+    status: 404
+  })
+})
+
+test('a file name with quotes, new lines and non-ASCII letters cannot break the header', async () => {
+  const { call, run } = await setup()
+  const filename = 'a"b\r\nSet-Cookie: x=1ñ\u{1f600}.html'
+
+  await run(
+    Effect.gen(function* () {
+      const store = yield* RawMailStore
+      const threads = yield* ThreadRepository
+
+      yield* store.put('attachments/hello@acme.dev/odd/0', new TextEncoder().encode('<script>alert(1)</script>'))
+      yield* threads.saveMessage(
+        {
+          cc: [],
+          from: { address: decodeEmail('support@stripe.com'), name: null },
+          html: null,
+          id: 'odd-message' as MessageId,
+          isParsed: true,
+          mailbox: decodeEmail('hello@acme.dev'),
+          receivedAt: new Date('2026-11-23T11:00:00Z'),
+          state: 'received',
+          subject: 'Odd file',
+          text: 'See the file.',
+          threadId: 'odd-thread' as ThreadId,
+          to: [decodeEmail('hello@acme.dev')]
+        },
+        {
+          attachments: [
+            {
+              contentType: 'text/html; charset=utf-8\r\nX-Evil: 1',
+              filename,
+              id: 'odd-attachment',
+              sizeInBytes: 25,
+              storageKey: 'attachments/hello@acme.dev/odd/0'
+            }
+          ],
+          authentication: null,
+          createdBy: null,
+          inReplyTo: null,
+          rawKey: null,
+          references: [],
+          rfcMessageId: 'odd@stripe.com'
+        }
+      )
+    })
+  )
+
+  const response = await call(sam, '/api/attachments/odd-attachment')
+  const disposition = response.headers.get('content-disposition') ?? ''
+
+  expect({
+    contentType: response.headers.get('content-type'),
+    disposition,
+    evil: response.headers.get('x-evil'),
+    setCookie: response.headers.get('set-cookie'),
+    sandbox: response.headers.get('content-security-policy'),
+    status: response.status
+  }).toEqual({
+    contentType: 'text/html',
+    disposition:
+      'attachment; filename="a_b__Set-Cookie: x=1___.html"; filename*=UTF-8\'\'a%22b%0D%0ASet-Cookie%3A%20x%3D1%C3%B1%F0%9F%98%80.html',
+    evil: null,
+    sandbox: 'sandbox',
+    setCookie: null,
+    status: 200
+  })
+})
+
+test('contentDisposition always gives a one line ASCII name and the encoded name', () => {
+  expect(contentDisposition('')).toEqual(
+    'attachment; filename="attachment"; filename*=UTF-8\'\'attachment'
+  )
+  expect(contentDisposition('100%.txt')).toEqual(
+    'attachment; filename="100_.txt"; filename*=UTF-8\'\'100%25.txt'
+  )
+  expect(contentDisposition("it's (a) *file*.txt")).toEqual(
+    'attachment; filename="it\'s (a) *file*.txt"; filename*=UTF-8\'\'it%27s%20%28a%29%20%2Afile%2A.txt'
+  )
+})
+
+test('the raw message downloads as stored', async () => {
+  const { call, hello } = await setup()
+  const expected = new Uint8Array(
+    await Bun.file(
+      new URL('../receiving/fixtures/plain.eml', import.meta.url)
+    ).arrayBuffer()
+  )
+  const messages = await call(chris, `/api/threads/${hello.threadId}`)
+  const thread = (await messages.json()) as { messages: { id: string }[] }
+  const response = await call(
+    chris,
+    `/api/messages/${thread.messages[0]?.id}/raw`
+  )
+
+  expect({
+    bytes: new Uint8Array(await response.arrayBuffer()),
+    contentDisposition: response.headers.get('content-disposition'),
+    contentType: response.headers.get('content-type'),
+    nosniff: response.headers.get('x-content-type-options'),
+    status: response.status
+  }).toEqual({
+    bytes: expected,
+    contentDisposition:
+      'attachment; filename="message.eml"; filename*=UTF-8\'\'message.eml',
+    contentType: 'message/rfc822',
+    nosniff: 'nosniff',
+    status: 200
+  })
+})
+
+test('a raw message in a mailbox the person cannot open is a 403', async () => {
+  const { billing, json } = await setup()
+
+  expect(await json(sam, `/api/messages/${billing.messageId}/raw`)).toEqual({
+    body: { message: noAccessToBilling },
+    status: 403
+  })
+})
+
+test('a raw message that does not exist is a 404', async () => {
+  const { json } = await setup()
+
+  expect(await json(chris, '/api/messages/nothing-here/raw')).toEqual({
+    body: {
+      message:
+        'This message no longer exists. Go back to the mailbox and refresh.'
+    },
+    status: 404
+  })
+})
+
+test('a raw message whose stored file is gone is a 404', async () => {
+  const { billing, json, run } = await setup()
+
+  await run(
+    Effect.gen(function* () {
+      yield* (yield* RawMailStore).deleteByPrefix('raw/')
+    })
+  )
+
+  expect(await json(chris, `/api/messages/${billing.messageId}/raw`)).toEqual({
+    body: { message: 'This file is no longer available.' },
+    status: 404
+  })
+})
+
+test('a database failure answers 500 with a message that tells nothing about it', async () => {
+  const { handlerFor } = await setup()
+  const failing = handlerFor(chris, (context) =>
+    Context.add(
+      context,
+      ThreadRepository,
+      ThreadRepository.of({
+        ...Context.get(context, ThreadRepository),
+        listThreads: () =>
+          Effect.fail(new DatabaseTimeout({ operation: 'secret-operation' }))
+      })
+    )
+  )
+  const response = await failing(
+    new Request('https://mail.acme.dev/api/mailboxes/hello@acme.dev/threads')
+  )
+
+  expect({ body: await response.json(), status: response.status }).toEqual({
+    body: {
+      message: 'Something went wrong on our side. Try again in a moment.'
+    },
+    status: 500
+  })
+})
+
+test('an SQL failure and a thrown error answer the same way', async () => {
+  const { handlerFor } = await setup()
+  const failing = handlerFor(chris, (context) =>
+    Context.add(
+      context,
+      ReadingQueries,
+      ReadingQueries.of({
+        ...Context.get(context, ReadingQueries),
+        mailboxesOf: () =>
+          Effect.fail(
+            new SqlError({
+              reason: new UnknownError({ cause: 'no such table: secrets' })
+            })
+          )
+      })
+    )
+  )
+  const throwing = handlerFor(chris, (context) =>
+    Context.add(
+      context,
+      ReadingQueries,
+      ReadingQueries.of({
+        ...Context.get(context, ReadingQueries),
+        mailboxesOf: () => Effect.die(new Error('secret defect'))
+      })
+    )
+  )
+
+  for (const handler of [failing, throwing]) {
+    const response = await handler(new Request('https://mail.acme.dev/api/me'))
+
+    expect({ body: await response.json(), status: response.status }).toEqual({
+      body: {
+        message: 'Something went wrong on our side. Try again in a moment.'
+      },
+      status: 500
+    })
+  }
+})
+
+test('a storage failure answers 500 with the same message', async () => {
+  const { billing, handlerFor } = await setup()
+  const failing = handlerFor(chris, (context) =>
+    Context.add(
+      context,
+      RawMailStore,
+      RawMailStore.of({
+        ...Context.get(context, RawMailStore),
+        get: () => Effect.fail(new StorageError({ message: 'bucket secret' }))
+      })
+    )
+  )
+  const response = await failing(
+    new Request(`https://mail.acme.dev/api/attachments/${billing.messageId}-0`)
+  )
+
+  expect({ body: await response.json(), status: response.status }).toEqual({
+    body: { message: 'Something went wrong on our side. Try again in a moment.' },
+    status: 500
+  })
+})

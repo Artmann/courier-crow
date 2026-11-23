@@ -1,0 +1,313 @@
+import { expect, test } from 'bun:test'
+import { Effect, Layer, Logger } from 'effect'
+import { HttpServerRequest } from 'effect/http'
+
+import { AccessKeys, AccessKeysUnavailable, IdentityAccessWithKeys } from './access-jwt'
+import type { AccessKey } from './access-jwt'
+import { Identity } from './identity'
+
+const settings = {
+  audience: 'app-audience',
+  deployClientId: 'deploy-client.access',
+  teamDomain: 'acme.cloudflareaccess.com'
+}
+const issuer = 'https://acme.cloudflareaccess.com'
+const algorithm = { hash: 'SHA-256', name: 'RSASSA-PKCS1-v1_5' }
+
+function base64Url(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll('+', '-')
+    .replaceAll('/', '_')
+    .replaceAll('=', '')
+}
+
+function encodeJson(value: unknown): string {
+  return base64Url(new TextEncoder().encode(JSON.stringify(value)))
+}
+
+async function makeKey(kid: string) {
+  const pair = await crypto.subtle.generateKey(
+    { ...algorithm, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
+    true,
+    ['sign', 'verify']
+  )
+  const jwk = await crypto.subtle.exportKey('jwk', pair.publicKey)
+
+  return {
+    privateKey: pair.privateKey,
+    publicKey: { e: jwk.e ?? '', kid, kty: 'RSA', n: jwk.n ?? '' } satisfies AccessKey
+  }
+}
+
+const signing = await makeKey('key-1')
+const otherSigning = await makeKey('key-1')
+const rotatedSigning = await makeKey('key-2')
+
+const nowInSeconds = Math.floor(Date.now() / 1000)
+const validClaims = {
+  aud: [settings.audience],
+  email: 'chris@example.com',
+  exp: nowInSeconds + 600,
+  iss: issuer
+}
+
+async function sign(
+  claims: Record<string, unknown>,
+  key: { privateKey: CryptoKey; publicKey: AccessKey } = signing,
+  header: Record<string, unknown> = {}
+): Promise<string> {
+  const data = `${encodeJson({ alg: 'RS256', kid: key.publicKey.kid, ...header })}.${encodeJson(claims)}`
+  const signature = await crypto.subtle.sign(
+    algorithm,
+    key.privateKey,
+    new TextEncoder().encode(data)
+  )
+
+  return `${data}.${base64Url(new Uint8Array(signature))}`
+}
+
+function identify(
+  token: string | null,
+  keys: () => readonly AccessKey[] = () => [signing.publicKey]
+) {
+  const layer = IdentityAccessWithKeys(settings).pipe(
+    Layer.provide(
+      Layer.succeed(
+        AccessKeys,
+        AccessKeys.of({ fetch: () => Effect.succeed(keys()) })
+      )
+    )
+  )
+  const request = HttpServerRequest.fromWeb(
+    new Request('https://mail.acme.dev/api/me', {
+      headers: token === null ? {} : { 'cf-access-jwt-assertion': token }
+    })
+  )
+
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      return yield* (yield* Identity).caller(request)
+    }).pipe(
+      Effect.provide(layer),
+      Effect.scoped,
+      Effect.match({
+        onFailure: (failure) => ({ _tag: 'Failure', failure }),
+        onSuccess: (success) => ({ _tag: 'Success', success })
+      })
+    )
+  )
+}
+
+const notSignedIn = {
+  _tag: 'Failure',
+  failure: expect.objectContaining({ message: 'Sign in to continue.' })
+}
+
+test('a valid token of a person gives that person, in lower case', async () => {
+  const result = await identify(
+    await sign({ ...validClaims, email: 'Chris@Example.com' })
+  )
+
+  expect<unknown>(result).toEqual({
+    _tag: 'Success',
+    success: { _tag: 'Person', email: 'chris@example.com' }
+  })
+})
+
+test('a string audience is accepted too', async () => {
+  const result = await identify(
+    await sign({ ...validClaims, aud: settings.audience })
+  )
+
+  expect<unknown>(result).toEqual({
+    _tag: 'Success',
+    success: { _tag: 'Person', email: 'chris@example.com' }
+  })
+})
+
+test('a request without the header is not signed in', async () => {
+  expect<unknown>(await identify(null)).toEqual(notSignedIn)
+})
+
+test('garbage in the header is not signed in', async () => {
+  expect<unknown>(await identify('not-a-token')).toEqual(notSignedIn)
+  expect<unknown>(await identify('a.b.c')).toEqual(notSignedIn)
+})
+
+test('a token for another audience is not signed in', async () => {
+  const token = await sign({ ...validClaims, aud: ['someone-else'] })
+
+  expect<unknown>(await identify(token)).toEqual(notSignedIn)
+})
+
+test('a token from another issuer is not signed in', async () => {
+  const token = await sign({ ...validClaims, iss: 'https://evil.example.com' })
+
+  expect<unknown>(await identify(token)).toEqual(notSignedIn)
+})
+
+test('an expired token is not signed in', async () => {
+  const token = await sign({ ...validClaims, exp: nowInSeconds - 10 })
+
+  expect<unknown>(await identify(token)).toEqual(notSignedIn)
+})
+
+test('a token that is not valid yet is not signed in', async () => {
+  const token = await sign({ ...validClaims, nbf: nowInSeconds + 300 })
+
+  expect<unknown>(await identify(token)).toEqual(notSignedIn)
+})
+
+test('a token signed with another key is not signed in', async () => {
+  const token = await sign(validClaims, otherSigning)
+
+  expect<unknown>(await identify(token)).toEqual(notSignedIn)
+})
+
+test('a token with changed claims is not signed in', async () => {
+  const token = await sign(validClaims)
+  const [header, , signature] = token.split('.')
+  const forged = `${header}.${encodeJson({ ...validClaims, email: 'sam@example.com' })}.${signature}`
+
+  expect<unknown>(await identify(forged)).toEqual(notSignedIn)
+})
+
+test('a token that is not RS256 is not signed in', async () => {
+  const token = await sign(validClaims, signing, { alg: 'none' })
+
+  expect<unknown>(await identify(token)).toEqual(notSignedIn)
+})
+
+test('the service token of the deploy command is the deploy client', async () => {
+  const token = await sign({
+    aud: [settings.audience],
+    common_name: settings.deployClientId,
+    exp: nowInSeconds + 600,
+    iss: issuer
+  })
+
+  expect<unknown>(await identify(token)).toEqual({
+    _tag: 'Success',
+    success: { _tag: 'DeployClient' }
+  })
+})
+
+test('the service token of another client is not signed in', async () => {
+  const token = await sign({
+    aud: [settings.audience],
+    common_name: 'someone-else.access',
+    exp: nowInSeconds + 600,
+    iss: issuer
+  })
+
+  expect<unknown>(await identify(token)).toEqual(notSignedIn)
+})
+
+test('a token naming a new key id makes the keys load again, once', async () => {
+  let loads = 0
+  const token = await sign(validClaims, rotatedSigning)
+  const result = await identify(token, () => {
+    loads += 1
+
+    return loads === 1 ? [signing.publicKey] : [rotatedSigning.publicKey]
+  })
+
+  expect<unknown>(result).toEqual({
+    _tag: 'Success',
+    success: { _tag: 'Person', email: 'chris@example.com' }
+  })
+  expect(loads).toEqual(2)
+})
+
+test('an unknown key id after the second load is not signed in', async () => {
+  let loads = 0
+  const token = await sign(validClaims, rotatedSigning)
+  const result = await identify(token, () => {
+    loads += 1
+
+    return [signing.publicKey]
+  })
+
+  expect<unknown>(result).toEqual(notSignedIn)
+  expect(loads).toEqual(2)
+})
+
+test('keys are loaded once for many requests', async () => {
+  let loads = 0
+  const layer = IdentityAccessWithKeys(settings).pipe(
+    Layer.provide(
+      Layer.succeed(
+        AccessKeys,
+        AccessKeys.of({
+          fetch: () =>
+            Effect.sync(() => {
+              loads += 1
+
+              return [signing.publicKey]
+            })
+        })
+      )
+    )
+  )
+  const token = await sign(validClaims)
+  const request = HttpServerRequest.fromWeb(
+    new Request('https://mail.acme.dev/api/me', {
+      headers: { 'cf-access-jwt-assertion': token }
+    })
+  )
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const identity = yield* Identity
+
+      yield* identity.caller(request)
+      yield* identity.caller(request)
+      yield* identity.caller(request)
+    }).pipe(Effect.provide(layer), Effect.scoped)
+  )
+
+  expect(loads).toEqual(1)
+})
+
+test('at most ten keys are kept', async () => {
+  const many = await Promise.all(
+    Array.from({ length: 11 }, (unused, index) => makeKey(`many-${index}`))
+  )
+  const tenth = await sign(validClaims, many[9])
+  const eleventh = await sign(validClaims, many[10])
+  const keys = () => many.map((key) => key.publicKey)
+
+  expect<unknown>(await identify(tenth, keys)).toEqual({
+    _tag: 'Success',
+    success: { _tag: 'Person', email: 'chris@example.com' }
+  })
+  expect<unknown>(await identify(eleventh, keys)).toEqual(notSignedIn)
+})
+
+test('keys that cannot be loaded end as a failure of ours, not as not signed in', async () => {
+  const layer = IdentityAccessWithKeys(settings).pipe(
+    Layer.provide(
+      Layer.succeed(
+        AccessKeys,
+        AccessKeys.of({
+          fetch: () =>
+            Effect.fail(new AccessKeysUnavailable({ message: 'down' }))
+        })
+      )
+    )
+  )
+  const request = HttpServerRequest.fromWeb(
+    new Request('https://mail.acme.dev/api/me', {
+      headers: { 'cf-access-jwt-assertion': await sign(validClaims) }
+    })
+  )
+
+  const exit = await Effect.runPromiseExit(
+    Effect.gen(function* () {
+      return yield* (yield* Identity).caller(request)
+    }).pipe(Effect.provide(layer), Effect.scoped, Effect.provide(Logger.layer([])))
+  )
+
+  expect(exit._tag).toEqual('Failure')
+  expect(JSON.stringify(exit)).toContain('down')
+})
