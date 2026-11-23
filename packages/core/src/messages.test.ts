@@ -8,6 +8,7 @@ import {
   queueDraft,
   retryFailed,
   SendRefused,
+  sentSizeInBytes,
   type Draft,
   type MessageId,
   type ThreadId
@@ -106,6 +107,33 @@ describe('queueDraft', () => {
         })
       )
     ).toBe(true)
+  })
+
+  test('counts attachments at their encoded size, so 18.75 MiB of files is the most', () => {
+    // Base64 turns 3 bytes into 4: 19 660 800 bytes are sent as 25 MiB.
+    const largest = (25 * mebibyte * 3) / 4
+
+    expect(sentSizeInBytes(0, [largest])).toEqual(25 * mebibyte)
+    expect(sentSizeInBytes(0, [largest + 1])).toEqual(25 * mebibyte + 2)
+    expect(sentSizeInBytes(10, [1, 2, 3])).toEqual(10 + 2 + 3 + 4)
+    expect(
+      Result.isSuccess(
+        queueDraft(draftWithRecipients(1), {
+          attachmentCount: 1,
+          sizeInBytes: sentSizeInBytes(0, [largest])
+        })
+      )
+    ).toBe(true)
+    expect(
+      queueDraft(draftWithRecipients(1), {
+        attachmentCount: 1,
+        sizeInBytes: sentSizeInBytes(0, [largest + 1])
+      })
+    ).toEqual(
+      refused(
+        'This message is 26 MiB. The limit is 25 MiB. Remove an attachment or share a link instead.'
+      )
+    )
   })
 
   test('rounds the size in the message to whole MiB', () => {

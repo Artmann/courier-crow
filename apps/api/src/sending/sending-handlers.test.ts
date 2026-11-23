@@ -1328,6 +1328,28 @@ test('an upload that a draft drops is deleted from the object store', async () =
   expect(await stored()).toEqual('None')
 })
 
+test('attachments count at their encoded size when the message is sent', async () => {
+  const { call, json, sent, writeDraft } = await setup()
+  // 20 MiB of file is sent as about 26.7 MiB.
+  const upload = await call(chris, '/api/mailboxes/hello@acme.dev/attachments', {
+    body: new Uint8Array(20 * 1024 * 1024),
+    method: 'POST'
+  })
+  const { id } = (await upload.json()) as { id: string }
+  const written = await writeDraft(chris, 'hello@acme.dev', {
+    attachmentIds: [id]
+  })
+
+  expect(await json(chris, 'POST', `/api/drafts/${written.id}/send`)).toEqual({
+    body: {
+      message:
+        'This message is 27 MiB. The limit is 25 MiB. Remove an attachment or share a link instead.'
+    },
+    status: 422
+  })
+  expect(await sent()).toEqual([])
+})
+
 // --- discarding a draft ------------------------------------------------------
 
 async function listedThreadIds(

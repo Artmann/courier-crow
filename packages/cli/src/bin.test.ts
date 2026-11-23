@@ -4,10 +4,20 @@ import { expect, test } from 'bun:test'
 
 import {
   configNeedsPath,
+  defectMessage,
   parseArguments,
   purgeNeedsAddress,
   usage
 } from './bin'
+
+test('prints a defect without the control characters it may carry', () => {
+  expect(defectMessage(new Error('bad \u001b[2Jvalue'))).toEqual(
+    'Something went wrong inside mailbox: bad ?[2Jvalue. This is a bug.'
+  )
+  expect(defectMessage('plain\u0007')).toEqual(
+    'Something went wrong inside mailbox: plain?. This is a bug.'
+  )
+})
 
 test('parses plan with defaults', () => {
   expect(parseArguments(['plan'])).toEqual({

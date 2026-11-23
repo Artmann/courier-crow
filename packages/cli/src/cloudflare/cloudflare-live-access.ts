@@ -13,6 +13,7 @@ import {
   segment
 } from './cloudflare-live-api'
 import type { LiveApi } from './cloudflare-live-api'
+import { peoplePolicyName } from './first-run'
 import { accountPermissions } from '../permissions'
 
 // Access sessions last a month.
@@ -25,7 +26,11 @@ const rule = Schema.Struct({
 const include = Schema.optional(Schema.Array(rule))
 
 // Only what the plan needs to read the people who are allowed in.
-const policyForPlan = Schema.Struct({ decision: Schema.String, include })
+const policyForPlan = Schema.Struct({
+  decision: Schema.String,
+  include,
+  name: Schema.optional(Schema.String)
+})
 const policyWithName = Schema.Struct({
   decision: Schema.String,
   id: Schema.String,
@@ -152,8 +157,13 @@ export function accessMethods(
           'Access policies'
         )
 
+        // Only the policy deploy writes. An allow policy added by hand stays
+        // as it is, so reading it would show the same removals forever.
         return policies
-          .filter((policy) => policy.decision === 'allow')
+          .filter(
+            (policy) =>
+              policy.decision === 'allow' && policy.name === peoplePolicyName
+          )
           .flatMap((policy) => policy.include ?? [])
           .flatMap((item) => {
             const email =
@@ -180,7 +190,8 @@ export function accessMethods(
       ),
 
     // POST /accounts/:account/access/apps. A self-hosted application with a
-    // one month session.
+    // one month session. The session cookie is SameSite=Lax, so another site
+    // cannot make a signed-in browser post to the API with it.
     createAccessApplication: (hostname) =>
       api
         .write(
@@ -189,6 +200,7 @@ export function accessMethods(
           {
             domain: hostname,
             name: 'Mailbox',
+            same_site_cookie_attribute: 'lax',
             session_duration: sessionDuration,
             type: 'self_hosted'
           },

@@ -107,6 +107,46 @@ test('a new message has no threading headers and never sets Message-ID', async (
   expect(received.map((message) => message.headers)).toEqual([{}])
 })
 
+function headersFor(program: OutgoingMail) {
+  const received: Record<string, unknown>[] = []
+
+  return sendWith(
+    fakeBinding((message) => {
+      received.push(message as Record<string, unknown>)
+
+      return Promise.resolve({ messageId: 'abc@acme.dev' })
+    }),
+    program
+  ).then(() => received.map((message) => message.headers))
+}
+
+test('References keeps the first id and the last 10, so it stays short', async () => {
+  const ids = Array.from({ length: 51 }, (_, index) => `<id-${index}@x>`)
+
+  expect(
+    await headersFor({ ...mail, inReplyTo: '<id-50@x>', references: ids })
+  ).toEqual([
+    {
+      'In-Reply-To': '<id-50@x>',
+      References: [ids[0], ...ids.slice(-10)].join(' ')
+    }
+  ])
+})
+
+test('References is sent with 11 ids or fewer as it is', async () => {
+  const ids = Array.from({ length: 11 }, (_, index) => `<id-${index}@x>`)
+
+  expect(
+    await headersFor({ ...mail, inReplyTo: '<id-10@x>', references: ids })
+  ).toEqual([{ 'In-Reply-To': '<id-10@x>', References: ids.join(' ') }])
+})
+
+test('References is sent without In-Reply-To when the parent has no id', async () => {
+  expect(
+    await headersFor({ ...mail, inReplyTo: null, references: ['<a@x>'] })
+  ).toEqual([{ References: '<a@x>' }])
+})
+
 test('a message with only cc recipients is sent without to', async () => {
   const received: Record<string, unknown>[] = []
 

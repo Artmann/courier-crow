@@ -204,7 +204,9 @@ function limitBytes(value: string): { isTruncated: boolean; value: string } {
   }
 }
 
-// The headers count against D1's 2 MB row limit too.
+// The headers count against D1's 2 MB row limit too. A single header value is
+// cut at the RFC 5322 line limit.
+const maxHeaderLength = 998
 const maxRecipients = 200
 const maxReferences = 50
 const maxSubjectLength = 1000
@@ -223,6 +225,12 @@ function limitCharacters(
   return characters.length <= limit
     ? { isTruncated: false, value }
     : { isTruncated: true, value: characters.slice(0, limit).join('') }
+}
+
+// A sender name, an In-Reply-To or an authentication result longer than a
+// header line is cut, so one huge value cannot push the row past D1's limit.
+function limitHeader(value: string | null): string | null {
+  return value === null ? null : limitCharacters(value, maxHeaderLength).value
 }
 
 function limitItems<Item>(
@@ -582,6 +590,16 @@ export class ThreadRepository extends Context.Service<
                 const to = limitItems(message.to, maxRecipients, 'first')
                 const cc = limitItems(message.cc, maxRecipients, 'first')
                 const references = limitItems(extra.references, maxReferences, 'last')
+                const fromName = limitHeader(message.from.name)
+                const inReplyTo = limitHeader(extra.inReplyTo)
+                const authentication =
+                  extra.authentication === null
+                    ? null
+                    : {
+                        dkim: limitHeader(extra.authentication.dkim),
+                        dmarc: limitHeader(extra.authentication.dmarc),
+                        spf: limitHeader(extra.authentication.spf)
+                      }
                 const isTruncated =
                   text.isTruncated ||
                   html.isTruncated ||
@@ -624,16 +642,16 @@ export class ThreadRepository extends Context.Service<
                     outcome_uncertain, created_by, created_at, sent_at
                   ) VALUES (
                     ${message.id}, ${message.threadId}, ${message.mailbox}, ${message.state},
-                    ${extra.rfcMessageId}, ${extra.inReplyTo},
+                    ${extra.rfcMessageId}, ${inReplyTo},
                     ${JSON.stringify(references.value)}, ${message.from.address},
-                    ${message.from.name}, ${JSON.stringify(to.value)},
+                    ${fromName}, ${JSON.stringify(to.value)},
                     ${JSON.stringify(cc.value)}, ${JSON.stringify(extra.replyTo ?? [])},
                     ${subject.value}, ${text.value},
                     ${hasHtml ? html.value : null},
                     ${extra.rawKey},
                     ${message.state === 'received' ? (message.isParsed ? 1 : 0) : 1},
                     ${isTruncated ? 1 : 0},
-                    ${extra.authentication === null ? null : JSON.stringify(extra.authentication)},
+                    ${authentication === null ? null : JSON.stringify(authentication)},
                     ${message.state === 'sent' ? message.providerMessageId : null},
                     ${message.state === 'failed' ? message.reason : null},
                     ${message.state === 'failed' && extra.isOutcomeUncertain === true ? 1 : 0},

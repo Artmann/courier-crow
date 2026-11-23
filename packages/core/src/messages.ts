@@ -130,6 +130,18 @@ export function retryFailed(message: FailedMessage): QueuedMessage {
   }
 }
 
+// The size of a message as it is sent: attachments go out base64-encoded,
+// which turns every 3 bytes into 4. The send limit applies to this size.
+export function sentSizeInBytes(
+  textBytes: number,
+  attachmentSizes: readonly number[]
+): number {
+  return attachmentSizes.reduce(
+    (total, size) => total + Math.ceil((size * 4) / 3),
+    textBytes
+  )
+}
+
 function refuse(message: string): Result.Result<never, SendRefused> {
   return Result.fail(new SendRefused({ message }))
 }

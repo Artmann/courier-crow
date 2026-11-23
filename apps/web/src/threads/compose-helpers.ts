@@ -16,6 +16,7 @@ type ReplyTarget = {
 }
 
 // The message for a file or a set of files that is past the limit, or null.
+// The total is the size as sent: see sentAttachmentSize.
 export function attachmentLimitMessage(totalInBytes: number): string | null {
   if (totalInBytes <= attachmentLimitInBytes) {
     return null
@@ -118,6 +119,12 @@ export function replyTarget(messages: Message[]): ReplyTarget | null {
   return newest === undefined
     ? null
     : { messageId: newest.id, to: [...newest.to] }
+}
+
+// An attachment goes out base64-encoded, which turns every 3 bytes into 4.
+// The send limit applies to that size, as in the API (sentSizeInBytes).
+export function sentAttachmentSize(sizeInBytes: number): number {
+  return Math.ceil((sizeInBytes * 4) / 3)
 }
 
 function trimmed(value: number): string {

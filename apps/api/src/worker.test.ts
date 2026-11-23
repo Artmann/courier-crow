@@ -142,6 +142,41 @@ test('the version is the build id the deploy command filled in', async () => {
   ])
 })
 
+test('a cross-site request that changes something is refused; reads and the CLI pass', async () => {
+  const worker = createWorker(testLayers)
+  const answer = async (method: string, site: string | null) => {
+    const response = await worker.fetch(
+      new Request('https://mail.acme.dev/api/mailboxes/hello@acme.dev/attachments', {
+        body: method === 'GET' ? null : 'x',
+        headers: site === null ? {} : { 'sec-fetch-site': site },
+        method
+      }),
+      environmentWith({})
+    )
+
+    return { body: await response.json(), status: response.status }
+  }
+  const refused = {
+    body: { message: 'This request came from another site and was refused.' },
+    status: 403
+  }
+
+  expect([
+    await answer('POST', 'cross-site'),
+    await answer('DELETE', 'cross-site'),
+    await answer('POST', 'same-origin'),
+    await answer('POST', null),
+    await answer('GET', 'cross-site')
+  ]).toEqual([
+    refused,
+    refused,
+    // The sign-in check answers the others.
+    { body: signIn, status: 401 },
+    { body: signIn, status: 401 },
+    { body: expect.anything(), status: expect.any(Number) }
+  ])
+})
+
 test('a missing or empty variable fails every API request and is logged', async () => {
   const worker = createWorker(testLayers)
   const log = spyOn(console, 'error').mockImplementation(() => undefined)

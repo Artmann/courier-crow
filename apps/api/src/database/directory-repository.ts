@@ -45,12 +45,6 @@ interface DirectoryRepositoryShape {
     Option.Option<'active' | 'archived'>,
     DatabaseTimeout | SqlError
   >
-  mailboxesFor: (
-    person: EmailAddress
-  ) => Effect.Effect<
-    readonly { address: EmailAddress; unreadCount: number }[],
-    DatabaseTimeout | SqlError
-  >
   // Deletes the rows of an archived mailbox, the mailbox row last. Use
   // purgeMailboxAndMail to delete the stored mail as well.
   purgeMailbox: (
@@ -193,36 +187,6 @@ export class DirectoryRepository extends Context.Service<
             sql<{ state: 'active' | 'archived' }>`
               SELECT state FROM mailboxes WHERE address = ${address}
             `.pipe(Effect.map((rows) => Option.fromNullishOr(rows[0]?.state)))
-          ),
-
-          mailboxesFor: timed('mailboxesFor', (person: EmailAddress) =>
-            sql<{ address: string; unread_count: number }>`
-              SELECT
-                mailboxes.address AS address,
-                (
-                  SELECT count(*) FROM threads
-                  WHERE threads.mailbox_address = mailboxes.address
-                    AND threads.is_read = 0
-                    AND threads.is_archived = 0
-                    AND EXISTS (
-                      SELECT 1 FROM messages
-                      WHERE messages.thread_id = threads.id
-                        AND messages.mailbox_address = threads.mailbox_address
-                    )
-                ) AS unread_count
-              FROM mailbox_access
-              JOIN mailboxes ON mailboxes.address = mailbox_access.mailbox_address
-              WHERE mailbox_access.person_email = ${person}
-                AND mailboxes.state = 'active'
-              ORDER BY mailboxes.address
-            `.pipe(
-              Effect.map((rows) =>
-                rows.map((row) => ({
-                  address: decodeEmailAddress(row.address),
-                  unreadCount: row.unread_count
-                }))
-              )
-            )
           ),
 
           purgeMailbox: timed('purgeMailbox', (address: EmailAddress) =>

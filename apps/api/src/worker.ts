@@ -89,6 +89,8 @@ export const productionLayers: WorkerLayers = {
     ).pipe(Layer.provide(databaseLayer(environment)))
 }
 
+const crossSiteMessage = 'This request came from another site and was refused.'
+
 const notFoundMessage =
   'This address does not exist. Check the path and try again.'
 
@@ -169,6 +171,17 @@ export function createWorker(layers: WorkerLayers) {
     async fetch(request: Request, environment: Environment): Promise<Response> {
       if (!isApiPath(new URL(request.url).pathname)) {
         return environment.ASSETS.fetch(request)
+      }
+
+      // A page on another site can make a signed-in browser send a request
+      // here. Browsers say so in Sec-Fetch-Site; reads are harmless, writes
+      // are refused. The CLI sends no such header.
+      if (
+        request.method !== 'GET' &&
+        request.method !== 'HEAD' &&
+        request.headers.get('sec-fetch-site') === 'cross-site'
+      ) {
+        return Response.json({ message: crossSiteMessage }, { status: 403 })
       }
 
       // Never run without the sign-in check.

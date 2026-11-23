@@ -61,6 +61,13 @@ export function validateMailConfig(
 }
 
 function findProblem(config: MailConfig): string | undefined {
+  // The Access policy allows exactly these people, and an allow policy with
+  // nobody in it is not valid. Domains and mailboxes may be empty: that
+  // removes everything.
+  if (Object.keys(config.people).length === 0) {
+    return 'mail.config.ts needs at least one person under people. Add yourself.'
+  }
+
   for (const [domain, { mailboxes }] of Object.entries(config.domains)) {
     for (const [name, mailbox] of Object.entries(mailboxes)) {
       if (!mailboxNamePattern.test(name)) {

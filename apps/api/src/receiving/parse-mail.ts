@@ -69,6 +69,15 @@ function toRfcId(value: string | undefined): string | null {
   return id.startsWith('<') && id.endsWith('>') ? id : `<${id}>`
 }
 
+// In-Reply-To may name several ids, with comments between them. The first
+// one in angle brackets is the parent. Without brackets the whole value is
+// read as one id.
+function firstRfcId(value: string | undefined): string | null {
+  const first = /<[^<>\s]+>/.exec(value ?? '')?.[0]
+
+  return toRfcId(first ?? value)
+}
+
 // Cuts a long name to the limit and keeps a short extension.
 function capFilename(filename: string): string {
   if (filename.length <= maxFilenameLength) {
@@ -135,7 +144,7 @@ export async function parseMail(
     cc: flatten(email.cc).map((entry) => entry.address),
     from: from ?? null,
     html: email.html ?? null,
-    inReplyTo: toRfcId(email.inReplyTo),
+    inReplyTo: firstRfcId(email.inReplyTo),
     messageId: toRfcId(email.messageId),
     references: (email.references ?? '')
       .split(/\s+/)

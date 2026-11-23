@@ -3,7 +3,7 @@
 
 CREATE TABLE domains (
   name TEXT PRIMARY KEY,
-  state TEXT NOT NULL CHECK (state IN ('pending', 'active'))
+  state TEXT NOT NULL CHECK (state IN ('active'))
 );
 -- statement-breakpoint
 

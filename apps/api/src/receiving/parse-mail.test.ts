@@ -175,6 +175,21 @@ test('cuts a long attachment filename and keeps the extension', async () => {
   ])
 })
 
+test('takes the first id of an In-Reply-To that names several', async () => {
+  const parsed = await parseMail(
+    mail(
+      'From: a@example.com',
+      'To: b@example.com',
+      'In-Reply-To: <first@example.com> (Sam) <second@example.com>',
+      '',
+      'Body'
+    ),
+    null
+  )
+
+  expect(parsed).toEqual({ ...empty, inReplyTo: '<first@example.com>' })
+})
+
 test('treats a Message-ID or In-Reply-To over 998 characters as absent', async () => {
   const long = `<${'a'.repeat(1000)}@example.com>`
   const parsed = await parseMail(

@@ -1002,9 +1002,10 @@ describe('ComposeForm attachments', () => {
       bigFile('movie.mov', 31 * mebibyte)
     )
 
+    // Base64 makes 31 MiB of file about 41.3 MiB to send.
     expect(
       screen.getByText(
-        'This message is 31 MiB. The limit is 25 MiB. Remove an attachment or share a link instead.'
+        'This message is 42 MiB. The limit is 25 MiB. Remove an attachment or share a link instead.'
       )
     ).not.toBeNull()
     expect(uploads).toEqual(0)
@@ -1029,9 +1030,37 @@ describe('ComposeForm attachments', () => {
 
     expect(
       screen.getByText(
-        'This message is 30 MiB. The limit is 25 MiB. Remove an attachment or share a link instead.'
+        'This message is 40 MiB. The limit is 25 MiB. Remove an attachment or share a link instead.'
       )
     ).not.toBeNull()
+    expect(screen.getAllByRole('listitem')).toHaveLength(1)
+  })
+
+  it('takes files up to 25 MiB as sent, base64 included, and no byte more', async () => {
+    const user = userEvent.setup()
+    const largest = (25 * mebibyte * 3) / 4
+
+    serveApi({ respond: () => jsonResponse(outgoing()) })
+
+    renderForm({ uploadFile: uploaded })
+
+    await user.upload(
+      screen.getByLabelText('Attach files'),
+      bigFile('over.bin', largest + 1)
+    )
+
+    expect(
+      screen.getByText(
+        'This message is 26 MiB. The limit is 25 MiB. Remove an attachment or share a link instead.'
+      )
+    ).not.toBeNull()
+
+    await user.upload(
+      screen.getByLabelText('Attach files'),
+      bigFile('exact.bin', largest)
+    )
+
+    expect(screen.queryByText(/The limit is 25 MiB/)).toBeNull()
     expect(screen.getAllByRole('listitem')).toHaveLength(1)
   })
 
@@ -1228,9 +1257,9 @@ describe('ComposeForm attachments', () => {
       }
     })
 
-    await user.upload(screen.getByLabelText('Attach files'), bigFile('one.bin', 20 * mebibyte))
+    await user.upload(screen.getByLabelText('Attach files'), bigFile('one.bin', 15 * mebibyte))
     await screen.findByText('The upload took too long. Try again.')
-    await user.upload(screen.getByLabelText('Attach files'), bigFile('two.bin', 20 * mebibyte))
+    await user.upload(screen.getByLabelText('Attach files'), bigFile('two.bin', 15 * mebibyte))
 
     expect(screen.queryByText(/The limit is 25 MiB/)).toBeNull()
     expect(attempt).toEqual(2)

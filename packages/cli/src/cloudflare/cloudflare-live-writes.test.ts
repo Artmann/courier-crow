@@ -172,7 +172,7 @@ test('creates a bucket and says what is missing when R2 is forbidden', async () 
   )
 })
 
-test('creates a self-hosted Access application with a one month session', async () => {
+test('creates a self-hosted Access application with a one month, same-site session', async () => {
   const sent: Sent[] = []
   const layer = cloudflareWith(
     {
@@ -189,6 +189,7 @@ test('creates a self-hosted Access application with a one month session', async 
   expect(sent[0]?.body).toEqual({
     domain: 'mail.acme.dev',
     name: 'Mailbox',
+    same_site_cookie_attribute: 'lax',
     session_duration: '720h',
     type: 'self_hosted'
   })

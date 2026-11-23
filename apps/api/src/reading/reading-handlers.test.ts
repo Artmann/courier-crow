@@ -217,6 +217,18 @@ test('the threads of a mailbox are listed for a person with access', async () =>
   })
 })
 
+test('the threads are listed for the percent-encoded address the web sends', async () => {
+  const { hello, json } = await setup()
+  const result = await json(sam, '/api/mailboxes/hello%40acme.dev/threads')
+
+  expect({
+    ids: (result.body as { threads: { id: string }[] }).threads.map(
+      (thread) => thread.id
+    ),
+    status: result.status
+  }).toEqual({ ids: [hello.threadId], status: 200 })
+})
+
 test('the mailbox address in the path is not case sensitive', async () => {
   const { json } = await setup()
   const result = await json(sam, '/api/mailboxes/Hello@Acme.dev/threads')

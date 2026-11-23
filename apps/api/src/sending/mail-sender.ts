@@ -194,6 +194,24 @@ function errorMessage(error: unknown): string {
     : 'the mail service refused the message'
 }
 
+// The ids kept from the end of References. With the first one, a reply in a
+// long thread carries 11 ids at most: up to 51 ids of up to 998 characters
+// could be refused as a header that is too long. RFC 5322 allows leaving out
+// the middle.
+const maxLastReferences = 10
+
+function threadingHeaders(mail: OutgoingMail): Record<string, string> {
+  const references =
+    mail.references.length > maxLastReferences + 1
+      ? [mail.references[0] ?? '', ...mail.references.slice(-maxLastReferences)]
+      : [...mail.references]
+
+  return {
+    ...(mail.inReplyTo === null ? {} : { 'In-Reply-To': mail.inReplyTo }),
+    ...(references.length === 0 ? {} : { References: references.join(' ') })
+  }
+}
+
 // Sends through the send_email binding. Message-ID is not set: the platform
 // refuses it and answers with the id it made.
 export const MailSenderCloudflare = (
@@ -216,13 +234,7 @@ export const MailSenderCloudflare = (
                 ? { cc: [...mail.cc] }
                 : { cc: [...mail.cc], to: [...mail.to] }),
               from: { email: mail.from.address, name: mail.from.name },
-              headers:
-                mail.inReplyTo === null
-                  ? {}
-                  : {
-                      'In-Reply-To': mail.inReplyTo,
-                      References: [...mail.references].join(' ')
-                    },
+              headers: threadingHeaders(mail),
               subject: mail.subject,
               text: mail.text
             }),

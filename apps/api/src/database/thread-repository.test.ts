@@ -1115,30 +1115,6 @@ test('a text of 3 MB is cut at 500 KB on a character boundary and stays searchab
   })
 })
 
-test('unread counts ignore a thread without messages', async () => {
-  const mailboxes = await run(
-    Effect.gen(function* () {
-      const directory = yield* DirectoryRepository
-      const repository = yield* ThreadRepository
-      const sql = yield* SqlClient
-
-      yield* repository.saveMessage(received(1), details())
-      yield* sql`
-        INSERT INTO threads (
-          id, mailbox_address, subject, last_message_at, is_read, is_archived
-        ) VALUES ('half', 'hello@acme.dev', 'Half', '2026-01-01T00:09:00.000Z', 0, 0)
-      `
-
-      return yield* directory.mailboxesFor(chris)
-    })
-  )
-
-  expect<unknown>(mailboxes).toEqual([
-    { address: billing, unreadCount: 0 },
-    { address: hello, unreadCount: 1 }
-  ])
-})
-
 test('deleting from the search index looks the row up by rowid', async () => {
   const plans = await run(
     Effect.gen(function* () {
@@ -1214,6 +1190,45 @@ test('long headers are cut so the row stays within D1 limits', async () => {
       ]
     })
   })
+})
+
+test('a long sender name, In-Reply-To and authentication result are cut at 998 characters', async () => {
+  const long = 'x'.repeat(5000)
+
+  const rows = await run(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+      const sql = yield* SqlClient
+
+      yield* repository.saveMessage(
+        { ...received(1), from: { address: stripe, name: long } },
+        details({
+          authentication: { dkim: long, dmarc: 'pass', spf: null },
+          inReplyTo: `<${long}>`
+        })
+      )
+
+      return yield* sql<{
+        authentication_json: string
+        from_name: string
+        in_reply_to: string
+      }>`SELECT from_name, in_reply_to, authentication_json FROM messages`
+    })
+  )
+
+  expect(
+    rows.map((row) => ({
+      authentication: JSON.parse(row.authentication_json),
+      fromName: row.from_name.length,
+      inReplyTo: row.in_reply_to.length
+    }))
+  ).toEqual([
+    {
+      authentication: { dkim: 'x'.repeat(998), dmarc: 'pass', spf: null },
+      fromName: 998,
+      inReplyTo: 998
+    }
+  ])
 })
 
 test('a duplicate delivery also finishes the update of the message that won the race', async () => {

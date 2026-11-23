@@ -73,6 +73,35 @@ describe('validateMailConfig', () => {
     }
   )
 
+  test('needs at least one person, but no domain or mailbox, and allows a mailbox without people', async () => {
+    expect(
+      await failureMessage({
+        app: { hostname: 'mail.acme.dev' },
+        domains: {},
+        people: {}
+      })
+    ).toEqual(
+      'mail.config.ts needs at least one person under people. Add yourself.'
+    )
+
+    const nothingElse = {
+      app: { hostname: 'mail.acme.dev' },
+      domains: {},
+      people: exampleConfig.people
+    }
+    const emptyMailbox = {
+      ...exampleConfig,
+      domains: { 'acme.dev': { mailboxes: { hello: { people: [] } } } }
+    }
+
+    expect<unknown>(await Effect.runPromise(validateMailConfig(nothingElse))).toEqual(
+      nothingElse
+    )
+    expect<unknown>(await Effect.runPromise(validateMailConfig(emptyMailbox))).toEqual(
+      emptyMailbox
+    )
+  })
+
   test('rejects a person listed twice in one mailbox', async () => {
     const message = await failureMessage({
       ...exampleConfig,

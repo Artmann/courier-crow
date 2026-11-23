@@ -2,7 +2,8 @@ import {
   displaySubject,
   EmailAddress,
   queueDraft,
-  retryFailed
+  retryFailed,
+  sentSizeInBytes
 } from '@mailbox/core'
 import type { Draft, MessageId, ThreadId } from '@mailbox/core'
 import { Effect, Option, Result, Schema, Stream } from 'effect'
@@ -80,12 +81,14 @@ function parseRecipients(
   return Effect.succeed(addresses)
 }
 
+// The size is the size as sent, with the attachments base64-encoded.
 function limitsOf(row: OutgoingRow) {
   return {
     attachmentCount: row.attachments.length,
-    sizeInBytes:
-      textBytes(row.text) +
-      row.attachments.reduce((total, file) => total + file.sizeInBytes, 0)
+    sizeInBytes: sentSizeInBytes(
+      textBytes(row.text),
+      row.attachments.map((file) => file.sizeInBytes)
+    )
   }
 }
 

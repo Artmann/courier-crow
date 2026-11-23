@@ -152,23 +152,6 @@ test('removing a person also removes their access', async () => {
   })
 })
 
-test('mailboxesFor lists active mailboxes of a person', async () => {
-  const mailboxes = await run(
-    Effect.gen(function* () {
-      const repository = yield* DirectoryRepository
-
-      yield* seedExampleDirectory
-      yield* repository.applyChanges([
-        { _tag: 'ArchiveMailbox', address: billing }
-      ])
-
-      return yield* repository.mailboxesFor(chris)
-    })
-  )
-
-  expect<unknown>(mailboxes).toEqual([{ address: hello, unreadCount: 0 }])
-})
-
 test('purging an active mailbox fails with MailboxNotArchived', async () => {
   const error = await run(
     Effect.gen(function* () {

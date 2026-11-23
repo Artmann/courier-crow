@@ -60,6 +60,27 @@ test('finds a person and their name, and nobody else', async () => {
   })
 })
 
+test('unread counts ignore a thread without messages', async () => {
+  const mailboxes = await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+
+      yield* sql`
+        INSERT INTO threads (
+          id, mailbox_address, subject, last_message_at, is_read, is_archived
+        ) VALUES ('half', 'hello@acme.dev', 'Half', '2026-01-01T00:09:00.000Z', 0, 0)
+      `
+
+      return yield* (yield* ReadingQueries).mailboxesOf(chris)
+    })
+  )
+
+  expect<unknown>(mailboxes).toEqual([
+    { address: billing, state: 'active', unreadCount: 0 },
+    { address: hello, state: 'active', unreadCount: 0 }
+  ])
+})
+
 test('checks access per mailbox', async () => {
   const result = await run(
     Effect.gen(function* () {

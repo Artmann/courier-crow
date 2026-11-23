@@ -16,6 +16,7 @@ import {
 import { defaultConfigPath, loadConfig } from './load-config'
 import { MailboxApiLive } from './mailbox-api'
 import { buildPlan } from './plan'
+import { printable } from './printable'
 import { purgeWithConfirmation } from './purge'
 import { renderPlan } from './render'
 import { TerminalLive } from './terminal'
@@ -45,6 +46,14 @@ const decodeEmailAddress = Schema.decodeUnknownOption(EmailAddress)
 // The app's files: built by bun run build in the repository, shipped inside
 // an installed package.
 const bundleDirectory = resolve(import.meta.dir, '..', 'bundle')
+
+// A defect can carry text from Cloudflare or the API, so it is made
+// printable like every other message.
+export function defectMessage(defect: unknown): string {
+  const message = defect instanceof Error ? defect.message : String(defect)
+
+  return `Something went wrong inside mailbox: ${printable(message)}. This is a bug.`
+}
 
 export function parseArguments(argv: readonly string[]): Command {
   const [command, ...rest] = argv
@@ -237,9 +246,7 @@ async function main(): Promise<void> {
     }
   } catch (defect) {
     // Only a bug gets here: every expected failure is an Effect error above.
-    const message = defect instanceof Error ? defect.message : String(defect)
-
-    console.error(`Something went wrong inside mailbox: ${message}. This is a bug.`)
+    console.error(defectMessage(defect))
 
     if (process.env['MAILBOX_DEBUG'] === '1' && defect instanceof Error) {
       console.error(defect.stack)

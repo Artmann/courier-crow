@@ -368,9 +368,21 @@ test('finds the Access application by its domain and reads every page', async ()
                     include: [
                       { email: { email: 'Chris@Example.com' } },
                       { everyone: {} }
-                    ]
+                    ],
+                    name: 'Mailbox people'
                   },
-                  { decision: 'deny', include: [{ email: { email: 'x@example.com' } }] }
+                  {
+                    decision: 'deny',
+                    include: [{ email: { email: 'x@example.com' } }],
+                    name: 'Blocked'
+                  },
+                  // Added by hand in the dashboard: deploy never rewrites it,
+                  // so plan must not read it either.
+                  {
+                    decision: 'allow',
+                    include: [{ email: { email: 'contractor@example.com' } }],
+                    name: 'Contractors'
+                  }
                 ],
                 result_info: { total_pages: 2 }
               }
@@ -380,7 +392,8 @@ test('finds the Access application by its domain and reads every page', async ()
                 result: [
                   {
                     decision: 'allow',
-                    include: [{ email: { email: 'sam@example.com' } }]
+                    include: [{ email: { email: 'sam@example.com' } }],
+                    name: 'Mailbox people'
                   }
                 ],
                 result_info: { total_pages: 2 }
