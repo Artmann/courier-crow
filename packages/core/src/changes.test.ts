@@ -1,6 +1,7 @@
-import { Effect } from 'effect'
+import { Effect, Schema } from 'effect'
 import { expect, test } from 'bun:test'
 
+import { DomainName, EmailAddress } from './addresses'
 import { validateMailConfig } from './config'
 import { desiredState } from './desired-state'
 import type { DesiredState } from './desired-state'
@@ -12,9 +13,12 @@ const desired = desiredState(
   await Effect.runPromise(validateMailConfig(exampleConfig))
 )
 
+const domain = Schema.decodeUnknownSync(DomainName)
+const email = Schema.decodeUnknownSync(EmailAddress)
+
 function currentFrom(
   state: DesiredState,
-  overrides: Partial<{ [key in keyof CurrentState]: unknown }> = {}
+  overrides: Partial<CurrentState> = {}
 ): CurrentState {
   return {
     domains: state.domains,
@@ -24,7 +28,7 @@ function currentFrom(
     })),
     people: state.people,
     ...overrides
-  } as CurrentState
+  }
 }
 
 const empty: CurrentState = { domains: [], mailboxes: [], people: [] }
@@ -61,8 +65,8 @@ test('plans nothing when current equals desired', () => {
 test('renames a person whose name changed', () => {
   const current = currentFrom(desired, {
     people: [
-      { email: 'chris@example.com', name: 'Christopher' },
-      { email: 'sam@example.com', name: 'Sam' }
+      { email: email('chris@example.com'), name: 'Christopher' },
+      { email: email('sam@example.com'), name: 'Sam' }
     ]
   })
 
@@ -98,9 +102,12 @@ test('restores an archived mailbox that is desired again', () => {
   const current = currentFrom(desired, {
     mailboxes: desired.mailboxes.map((mailbox) => ({
       ...mailbox,
-      people: mailbox.address === 'hello@acme.dev' ? ['sam@example.com'] : [],
+      people:
+        mailbox.address === 'hello@acme.dev' ? [email('sam@example.com')] : [],
       state:
-        mailbox.address === 'hello@acme.dev' ? 'archived' : ('active' as const)
+        mailbox.address === 'hello@acme.dev'
+          ? ('archived' as const)
+          : ('active' as const)
     }))
   })
 
@@ -127,15 +134,112 @@ test('ignores an archived mailbox that is not desired', () => {
         state: 'active' as const
       })),
       {
-        address: 'old@acme.dev',
-        domain: 'acme.dev',
+        address: email('old@acme.dev'),
+        domain: domain('acme.dev'),
         people: [],
-        state: 'archived'
+        state: 'archived' as const
       }
     ]
   })
 
   expect(planChanges(desired, current)).toEqual([])
+})
+
+test('restores a mailbox and fixes its stored access', () => {
+  const onlyChris: DesiredState = {
+    ...desired,
+    mailboxes: desired.mailboxes.map((mailbox) => ({
+      ...mailbox,
+      people: [email('chris@example.com')]
+    }))
+  }
+  const current = currentFrom(desired, {
+    mailboxes: [
+      {
+        address: email('billing@acme.dev'),
+        domain: domain('acme.dev'),
+        people: [email('chris@example.com')],
+        state: 'active'
+      },
+      {
+        address: email('hello@acme.dev'),
+        domain: domain('acme.dev'),
+        people: [email('sam@example.com')],
+        state: 'archived'
+      }
+    ]
+  })
+
+  expect<unknown>(planChanges(onlyChris, current)).toEqual([
+    { _tag: 'RestoreMailbox', address: 'hello@acme.dev' },
+    {
+      _tag: 'GrantAccess',
+      mailbox: 'hello@acme.dev',
+      person: 'chris@example.com'
+    },
+    {
+      _tag: 'RevokeAccess',
+      mailbox: 'hello@acme.dev',
+      person: 'sam@example.com'
+    }
+  ])
+})
+
+test('revokes a removed person on an archived mailbox before removing them', () => {
+  const withoutSam: DesiredState = {
+    ...desired,
+    mailboxes: desired.mailboxes.map((mailbox) => ({
+      ...mailbox,
+      people: mailbox.people.filter((person) => person !== 'sam@example.com')
+    })),
+    people: desired.people.filter((person) => person.email !== 'sam@example.com')
+  }
+  const base = currentFrom(desired)
+  const current = currentFrom(desired, {
+    mailboxes: [
+      ...base.mailboxes,
+      {
+        address: email('old@acme.dev'),
+        domain: domain('acme.dev'),
+        people: [email('sam@example.com')],
+        state: 'archived'
+      }
+    ]
+  })
+
+  expect<unknown>(planChanges(withoutSam, current)).toEqual([
+    {
+      _tag: 'RevokeAccess',
+      mailbox: 'hello@acme.dev',
+      person: 'sam@example.com'
+    },
+    {
+      _tag: 'RevokeAccess',
+      mailbox: 'old@acme.dev',
+      person: 'sam@example.com'
+    },
+    { _tag: 'RemovePerson', email: 'sam@example.com' }
+  ])
+})
+
+test('removes a domain but keeps its archived mailboxes', () => {
+  const none: DesiredState = { domains: [], mailboxes: [], people: [] }
+  const current: CurrentState = {
+    domains: [domain('old.io')],
+    mailboxes: [
+      {
+        address: email('info@old.io'),
+        domain: domain('old.io'),
+        people: [],
+        state: 'archived'
+      }
+    ],
+    people: []
+  }
+
+  expect<unknown>(planChanges(none, current)).toEqual([
+    { _tag: 'RemoveDomain', domain: 'old.io' }
+  ])
 })
 
 test('archives the mailboxes of a removed domain, then removes it', () => {

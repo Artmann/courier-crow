@@ -131,7 +131,7 @@ export function planChanges(
       }))
   })
 
-  const revokeAccess = [
+  const revokeCandidates = [
     ...desired.mailboxes.flatMap((mailbox) => {
       const wanted = new Set<string>(mailbox.people)
 
@@ -154,7 +154,26 @@ export function planChanges(
           mailbox: mailbox.address,
           person
         }))
-      )
+      ),
+    // A removed person loses access everywhere, archived mailboxes included.
+    ...current.mailboxes.flatMap((mailbox) =>
+      mailbox.people
+        .filter((person) => !desiredPeople.has(person))
+        .map((person) => ({
+          _tag: 'RevokeAccess' as const,
+          mailbox: mailbox.address,
+          person
+        }))
+    )
+  ]
+
+  const revokeAccess = [
+    ...new Map(
+      revokeCandidates.map((change) => [
+        `${change.mailbox}\n${change.person}`,
+        change
+      ])
+    ).values()
   ]
 
   const archiveMailboxes = current.mailboxes
@@ -171,6 +190,8 @@ export function planChanges(
     .filter((person) => !desiredPeople.has(person.email))
     .map((person) => ({ _tag: 'RemovePerson' as const, email: person.email }))
 
+  // Archived mailboxes of a removed domain are kept by design; only the
+  // domain row is deleted.
   const removeDomains = current.domains
     .filter((domain) => !desiredDomains.has(domain))
     .map((domain) => ({ _tag: 'RemoveDomain' as const, domain }))
