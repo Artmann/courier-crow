@@ -125,7 +125,11 @@ export class ReadingQueries extends Context.Service<
             sql<{ mailbox_address: string }>`
               SELECT mailbox_address FROM threads
               WHERE id = ${id}
-                AND EXISTS (SELECT 1 FROM messages WHERE messages.thread_id = threads.id)
+                AND EXISTS (
+                  SELECT 1 FROM messages
+                  WHERE messages.thread_id = threads.id
+                    AND messages.mailbox_address = threads.mailbox_address
+                )
             `.pipe(
               Effect.map((rows) => {
                 const row = rows[0]
@@ -160,7 +164,11 @@ export class ReadingQueries extends Context.Service<
                   WHERE threads.mailbox_address = mailboxes.address
                     AND threads.is_read = 0
                     AND threads.is_archived = 0
-                    AND EXISTS (SELECT 1 FROM messages WHERE messages.thread_id = threads.id)
+                    AND EXISTS (
+                      SELECT 1 FROM messages
+                      WHERE messages.thread_id = threads.id
+                        AND messages.mailbox_address = threads.mailbox_address
+                    )
                 ) AS unread_count
               FROM mailbox_access
               JOIN mailboxes ON mailboxes.address = mailbox_access.mailbox_address

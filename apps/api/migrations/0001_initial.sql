@@ -43,8 +43,13 @@ CREATE TABLE threads (
 CREATE INDEX threads_by_mailbox ON threads (mailbox_address, last_message_at DESC, id);
 -- statement-breakpoint
 
+-- "sequence" is an explicit integer key, so the search rows (which use it as
+-- their rowid) stay matched to their messages after an export and import.
+-- "thread_updated" is 1 once the thread's flags and last_message_at include
+-- this message.
 CREATE TABLE messages (
-  id TEXT PRIMARY KEY,
+  sequence INTEGER PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
   thread_id TEXT NOT NULL,
   mailbox_address TEXT NOT NULL,
   state TEXT NOT NULL CHECK (state IN ('draft', 'failed', 'queued', 'received', 'sent')),
@@ -61,6 +66,7 @@ CREATE TABLE messages (
   raw_key TEXT,
   is_parsed INTEGER NOT NULL DEFAULT 1,
   is_truncated INTEGER NOT NULL DEFAULT 0,
+  thread_updated INTEGER NOT NULL DEFAULT 0,
   authentication_json TEXT,
   provider_message_id TEXT,
   failure_reason TEXT,
@@ -91,8 +97,9 @@ CREATE INDEX attachments_by_message ON attachments (message_id);
 CREATE INDEX attachments_by_mailbox ON attachments (mailbox_address);
 -- statement-breakpoint
 
--- The search row has the same rowid as the message row, so the triggers find
--- it by rowid and never scan the index. An upsert keeps the message's rowid.
+-- The search row has the same rowid as the message's "sequence", so the
+-- triggers find it by rowid and never scan the index. An upsert keeps the
+-- sequence. The update trigger runs only when an indexed column is written.
 CREATE VIRTUAL TABLE messages_search USING fts5 (
   subject,
   from_address,
@@ -104,19 +111,20 @@ CREATE VIRTUAL TABLE messages_search USING fts5 (
 CREATE TRIGGER messages_search_insert AFTER INSERT ON messages
 BEGIN
   INSERT INTO messages_search (rowid, subject, from_address, from_name, text)
-  VALUES (new.rowid, new.subject, new.from_address, coalesce(new.from_name, ''), new.text);
+  VALUES (new.sequence, new.subject, new.from_address, coalesce(new.from_name, ''), new.text);
 END;
 -- statement-breakpoint
 
-CREATE TRIGGER messages_search_update AFTER UPDATE ON messages
+CREATE TRIGGER messages_search_update
+AFTER UPDATE OF subject, from_address, from_name, text ON messages
 BEGIN
-  DELETE FROM messages_search WHERE rowid = old.rowid;
+  DELETE FROM messages_search WHERE rowid = old.sequence;
   INSERT INTO messages_search (rowid, subject, from_address, from_name, text)
-  VALUES (new.rowid, new.subject, new.from_address, coalesce(new.from_name, ''), new.text);
+  VALUES (new.sequence, new.subject, new.from_address, coalesce(new.from_name, ''), new.text);
 END;
 -- statement-breakpoint
 
 CREATE TRIGGER messages_search_delete AFTER DELETE ON messages
 BEGIN
-  DELETE FROM messages_search WHERE rowid = old.rowid;
+  DELETE FROM messages_search WHERE rowid = old.sequence;
 END;

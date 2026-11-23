@@ -18,14 +18,22 @@ import type {
 //
 //   1. Check that the thread, if it exists, belongs to the message's mailbox.
 //   2. Look for a duplicate (same mailbox and Message-ID) among message rows.
+//      If there is one, finish its thread update (see 6) and return
+//      'duplicate'.
 //   3. Insert the thread if it is missing. It stays invisible: every read
 //      requires a message row in the thread.
 //   4. Replace the message's attachment rows.
-//   5. Write the message row. This is the commit marker. If another message
-//      with the same mailbox and Message-ID got there first, nothing is
-//      written, the empty rows from steps 3 and 4 are removed and the result
-//      is 'duplicate'.
-//   6. Only now update the existing thread's last_message_at and flags.
+//   5. Write the message row (thread_updated = 0). This is the commit marker.
+//      If another message with the same mailbox and Message-ID got there
+//      first, nothing is written, the empty rows from steps 3 and 4 are
+//      removed, that message's thread update is finished (see 6) and the
+//      result is 'duplicate'.
+//   6. Update the thread's last_message_at and flags from the message row,
+//      then set the message's thread_updated to 1. A message with
+//      thread_updated = 0 was committed but its thread was not updated yet
+//      (the save died in between); whoever finds it, a retry or a duplicate
+//      delivery, runs the update. A message with thread_updated = 1 is never
+//      applied again, so a reader's later changes to the flags stay.
 //
 // Every public method fails with DatabaseTimeout after 10 seconds.
 
@@ -178,6 +186,42 @@ function limitBytes(value: string): { isTruncated: boolean; value: string } {
   }
 }
 
+// The headers count against D1's 2 MB row limit too.
+const maxRecipients = 200
+const maxReferences = 50
+const maxSubjectLength = 1000
+
+function limitCharacters(
+  value: string,
+  limit: number
+): { isTruncated: boolean; value: string } {
+  if (value.length <= limit) {
+    return { isTruncated: false, value }
+  }
+
+  // Count characters, not UTF-16 units, so a pair is never split.
+  const characters = [...value]
+
+  return characters.length <= limit
+    ? { isTruncated: false, value }
+    : { isTruncated: true, value: characters.slice(0, limit).join('') }
+}
+
+function limitItems<Item>(
+  items: readonly Item[],
+  limit: number,
+  keep: 'first' | 'last'
+): { isTruncated: boolean; value: readonly Item[] } {
+  if (items.length <= limit) {
+    return { isTruncated: false, value: items }
+  }
+
+  return {
+    isTruncated: true,
+    value: keep === 'first' ? items.slice(0, limit) : items.slice(-limit)
+  }
+}
+
 function encodeCursor(lastMessageAt: string, id: string): string {
   return btoa(JSON.stringify([lastMessageAt, id]))
 }
@@ -246,6 +290,34 @@ export class ThreadRepository extends Context.Service<
       ThreadRepository,
       Effect.gen(function* () {
         const sql = yield* SqlClient
+
+        // Applies a committed message to its thread, using the message's own
+        // row, unless that was done already. Safe to run twice.
+        const finishThreadUpdate = (
+          messageId: string
+        ): Effect.Effect<void, SqlError> =>
+          Effect.gen(function* () {
+            yield* sql`
+              UPDATE threads SET
+                last_message_at = max(last_message_at, (
+                  SELECT coalesce(sent_at, created_at) FROM messages WHERE id = ${messageId}
+                )),
+                is_read = CASE WHEN (
+                  SELECT state FROM messages WHERE id = ${messageId}
+                ) = 'received' THEN 0 ELSE is_read END,
+                is_archived = CASE WHEN (
+                  SELECT state FROM messages WHERE id = ${messageId}
+                ) = 'received' THEN 0 ELSE is_archived END
+              WHERE id = (
+                  SELECT thread_id FROM messages
+                  WHERE id = ${messageId} AND thread_updated = 0
+                )
+                AND mailbox_address = (
+                  SELECT mailbox_address FROM messages WHERE id = ${messageId}
+                )
+            `
+            yield* sql`UPDATE messages SET thread_updated = 1 WHERE id = ${messageId}`
+          })
 
         return ThreadRepository.of({
           findThread: timed('findThread', (id: ThreadId) =>
@@ -341,7 +413,11 @@ export class ThreadRepository extends Context.Service<
             Effect.gen(function* () {
               const conditions = [
                 sql`threads.mailbox_address = ${query.mailbox}`,
-                sql`EXISTS (SELECT 1 FROM messages WHERE messages.thread_id = threads.id)`
+                sql`EXISTS (
+                  SELECT 1 FROM messages
+                  WHERE messages.thread_id = threads.id
+                    AND messages.mailbox_address = threads.mailbox_address
+                )`
               ]
 
               if (query.filter === 'archived') {
@@ -361,7 +437,7 @@ export class ThreadRepository extends Context.Service<
                 conditions.push(sql`threads.id IN (
                   SELECT messages.thread_id FROM messages
                   WHERE messages.mailbox_address = ${query.mailbox}
-                    AND messages.rowid IN (
+                    AND messages.sequence IN (
                       SELECT rowid FROM messages_search
                       WHERE messages_search MATCH ${searchQuery}
                     )
@@ -460,8 +536,11 @@ export class ThreadRepository extends Context.Service<
                       AND rfc_message_id = ${extra.rfcMessageId}
                       AND id <> ${message.id}
                   `
+                  const existing = duplicates[0]
 
-                  if (duplicates.length > 0) {
+                  if (existing !== undefined) {
+                    yield* finishThreadUpdate(existing.id)
+
                     return 'duplicate' as const
                   }
                 }
@@ -475,13 +554,23 @@ export class ThreadRepository extends Context.Service<
                 )
                 const hasHtml =
                   message.state === 'received' && message.html !== null
-                const isTruncated = text.isTruncated || html.isTruncated
+                const subject = limitCharacters(message.subject, maxSubjectLength)
+                const to = limitItems(message.to, maxRecipients, 'first')
+                const cc = limitItems(message.cc, maxRecipients, 'first')
+                const references = limitItems(extra.references, maxReferences, 'last')
+                const isTruncated =
+                  text.isTruncated ||
+                  html.isTruncated ||
+                  subject.isTruncated ||
+                  to.isTruncated ||
+                  cc.isTruncated ||
+                  references.isTruncated
 
                 yield* sql`
                   INSERT INTO threads (
                     id, mailbox_address, subject, last_message_at, is_read, is_archived
                   ) VALUES (
-                    ${message.threadId}, ${message.mailbox}, ${message.subject},
+                    ${message.threadId}, ${message.mailbox}, ${subject.value},
                     ${sentAt ?? createdAt}, ${isReceived === 1 ? 0 : 1}, 0
                   )
                   ON CONFLICT (id) DO NOTHING
@@ -511,9 +600,9 @@ export class ThreadRepository extends Context.Service<
                   ) VALUES (
                     ${message.id}, ${message.threadId}, ${message.mailbox}, ${message.state},
                     ${extra.rfcMessageId}, ${extra.inReplyTo},
-                    ${JSON.stringify(extra.references)}, ${message.from.address},
-                    ${message.from.name}, ${JSON.stringify(message.to)},
-                    ${JSON.stringify(message.cc)}, ${message.subject}, ${text.value},
+                    ${JSON.stringify(references.value)}, ${message.from.address},
+                    ${message.from.name}, ${JSON.stringify(to.value)},
+                    ${JSON.stringify(cc.value)}, ${subject.value}, ${text.value},
                     ${hasHtml ? html.value : null},
                     ${extra.rawKey},
                     ${message.state === 'received' ? (message.isParsed ? 1 : 0) : 1},
@@ -542,12 +631,14 @@ export class ThreadRepository extends Context.Service<
                     provider_message_id = excluded.provider_message_id,
                     failure_reason = excluded.failure_reason,
                     created_by = excluded.created_by,
-                    sent_at = excluded.sent_at
+                    sent_at = excluded.sent_at,
+                    thread_updated = 0
                   ON CONFLICT (mailbox_address, rfc_message_id) DO NOTHING
                   RETURNING id
                 `
 
-                if (written.length === 0) {                  yield* sql`
+                if (written.length === 0) {
+                  yield* sql`
                     DELETE FROM attachments
                     WHERE message_id = ${message.id}
                       AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.id = ${message.id})
@@ -558,17 +649,20 @@ export class ThreadRepository extends Context.Service<
                       AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.thread_id = threads.id)
                   `
 
+                  const winners = yield* sql<{ id: string }>`
+                    SELECT id FROM messages
+                    WHERE mailbox_address = ${message.mailbox}
+                      AND rfc_message_id = ${extra.rfcMessageId}
+                  `
+
+                  for (const winner of winners) {
+                    yield* finishThreadUpdate(winner.id)
+                  }
+
                   return 'duplicate' as const
                 }
 
-                yield* sql`
-                  UPDATE threads SET
-                    last_message_at = max(last_message_at, ${sentAt ?? createdAt}),
-                    is_read = CASE WHEN ${isReceived} = 1 THEN 0 ELSE is_read END,
-                    is_archived = CASE WHEN ${isReceived} = 1 THEN 0 ELSE is_archived END
-                  WHERE id = ${message.threadId}
-                    AND mailbox_address = ${message.mailbox}
-                `
+                yield* finishThreadUpdate(message.id)
 
                 return 'stored' as const
               })

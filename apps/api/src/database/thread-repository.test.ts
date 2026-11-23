@@ -204,11 +204,11 @@ test('losing a race for the same mail is a duplicate and leaves the first thread
         BEGIN
           INSERT INTO messages (
             id, thread_id, mailbox_address, state, rfc_message_id, from_address,
-            to_json, cc_json, subject, text, created_at
+            to_json, cc_json, subject, text, created_at, thread_updated
           ) VALUES (
             'message-first', 'thread-first', 'hello@acme.dev', 'received',
             '<one@stripe.com>', 'support@stripe.com', '[]', '[]', 'First', 'First',
-            '2026-01-01T00:00:00.000Z'
+            '2026-01-01T00:00:00.000Z', 1
           );
         END
       `
@@ -232,6 +232,85 @@ test('losing a race for the same mail is a duplicate and leaves the first thread
     attachments: [],
     messages: [{ id: 'message-first', thread_id: 'thread-first' }],
     threads: result.before.threads
+  })
+})
+
+test('a duplicate delivery finishes the thread update of a save that died after its message row', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+      const sql = yield* SqlClient
+      const extra = details({ rfcMessageId: '<two@stripe.com>' })
+      const id = 'thread-1' as ThreadId
+      const flags = Effect.map(
+        repository.findThread(id),
+        Option.map(({ isArchived, isRead }) => ({ isArchived, isRead }))
+      )
+
+      yield* repository.saveMessage(received(1), details())
+      yield* repository.setFlags(id, { isArchived: true, isRead: true })
+      const threadRow = sql<{ last_message_at: string }>`
+        SELECT last_message_at FROM threads WHERE id = 'thread-1'
+      `
+
+      // The winner writes its message row, then the thread update fails.
+      yield* sql`
+        CREATE TRIGGER stop_thread_update BEFORE UPDATE ON threads
+        BEGIN SELECT RAISE(ABORT, 'stopped'); END
+      `
+      const died = yield* Effect.flip(
+        repository.saveMessage(received(2, { threadId: 'thread-1' }), extra)
+      )
+      yield* sql`DROP TRIGGER stop_thread_update`
+      const stale = { flags: yield* flags, lastMessageAt: yield* threadRow }
+
+      const retried = yield* repository.saveMessage(
+        received(3, { threadId: 'thread-1' }),
+        extra
+      )
+      const repaired = { flags: yield* flags, lastMessageAt: yield* threadRow }
+
+      // The reader archives the thread again; a third delivery leaves it.
+      yield* repository.setFlags(id, { isArchived: true, isRead: true })
+      const third = yield* repository.saveMessage(
+        received(4, { threadId: 'thread-1' }),
+        extra
+      )
+
+      return {
+        died: died._tag,
+        final: { flags: yield* flags, lastMessageAt: yield* threadRow },
+        messages: yield* sql<{ id: string; thread_updated: number }>`
+          SELECT id, thread_updated FROM messages ORDER BY sequence
+        `,
+        repaired,
+        retried,
+        stale,
+        third
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    died: 'SqlError',
+    final: {
+      flags: Option.some({ isArchived: true, isRead: true }),
+      lastMessageAt: [{ last_message_at: minutesPast(2) }]
+    },
+    messages: [
+      { id: 'message-1', thread_updated: 1 },
+      { id: 'message-2', thread_updated: 1 }
+    ],
+    repaired: {
+      flags: Option.some({ isArchived: false, isRead: false }),
+      lastMessageAt: [{ last_message_at: minutesPast(2) }]
+    },
+    retried: 'duplicate',
+    stale: {
+      flags: Option.some({ isArchived: true, isRead: true }),
+      lastMessageAt: [{ last_message_at: minutesPast(1) }]
+    },
+    third: 'duplicate'
   })
 })
 
@@ -1001,5 +1080,103 @@ test('deleting from the search index looks the row up by rowid', async () => {
   expect<unknown>(plans).toEqual({
     byRowid: ['SCAN messages_search VIRTUAL TABLE INDEX 0:='],
     byText: ['SCAN messages_search VIRTUAL TABLE INDEX 0:']
+  })
+})
+
+test('long headers are cut so the row stays within D1 limits', async () => {
+  const addresses = [...Array(5000).keys()].map((index) =>
+    decodeEmail(`person-${index}@example.com`)
+  )
+  const references = [...Array(80).keys()].map((index) => `<ref-${index}@x.com>`)
+
+  const result = await run(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+      const sql = yield* SqlClient
+
+      const outcome = yield* repository.saveMessage(
+        {
+          ...received(1),
+          cc: addresses.slice(0, 300),
+          subject: 'é'.repeat(3_000_000),
+          to: addresses
+        },
+        details({ references })
+      )
+      const found = yield* repository.findThread('thread-1' as ThreadId)
+
+      return {
+        outcome,
+        references: yield* sql<{ references_json: string }>`
+          SELECT references_json FROM messages
+        `,
+        stored: Option.map(found, (thread) => ({
+          subject: thread.subject,
+          messages: thread.messages
+        }))
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    outcome: 'stored',
+    references: [{ references_json: JSON.stringify(references.slice(30)) }],
+    stored: Option.some({
+      subject: 'é'.repeat(1000),
+      messages: [
+        {
+          ...storedMessage(1),
+          cc: addresses.slice(0, 200),
+          isTruncated: true,
+          subject: 'é'.repeat(1000),
+          to: addresses.slice(0, 200)
+        }
+      ]
+    })
+  })
+})
+
+test('a duplicate delivery also finishes the update of the message that won the race', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+      const sql = yield* SqlClient
+
+      yield* sql`
+        INSERT INTO threads (
+          id, mailbox_address, subject, last_message_at, is_read, is_archived
+        ) VALUES ('thread-first', 'hello@acme.dev', 'First', '2026-01-01T00:00:00.000Z', 1, 1)
+      `
+      yield* sql`
+        CREATE TRIGGER other_save AFTER INSERT ON threads WHEN new.id = 'thread-1'
+        BEGIN
+          INSERT INTO messages (
+            id, thread_id, mailbox_address, state, rfc_message_id, from_address,
+            to_json, cc_json, subject, text, created_at
+          ) VALUES (
+            'message-first', 'thread-first', 'hello@acme.dev', 'received',
+            '<one@stripe.com>', 'support@stripe.com', '[]', '[]', 'First', 'First',
+            '2026-01-01T00:00:00.000Z'
+          );
+        END
+      `
+
+      const outcome = yield* repository.saveMessage(
+        received(1),
+        details({ rfcMessageId: '<one@stripe.com>' })
+      )
+
+      return {
+        outcome,
+        threads: yield* sql<{ id: string; is_archived: number; is_read: number }>`
+          SELECT id, is_read, is_archived FROM threads
+        `
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    outcome: 'duplicate',
+    threads: [{ id: 'thread-first', is_archived: 0, is_read: 0 }]
   })
 })
