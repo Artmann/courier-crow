@@ -131,6 +131,7 @@ function runDeploy(command: Extract<Command, { _tag: 'Deploy' }>) {
     const directory = dirname(resolve(command.configPath))
 
     const result = yield* deploy(config, {
+      accountId: settings.accountId,
       bundleDirectory: resolve(import.meta.dir, '..', 'bundle'),
       directory,
       takeOver: command.takeOver,

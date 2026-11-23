@@ -1,11 +1,19 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { Effect } from 'effect'
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 
-import { ensureIgnored, writeCredentials } from './first-run'
+import { DeployFailed, ensureIgnored, writeCredentials } from './first-run'
 
 let directory = ''
 
@@ -42,6 +50,49 @@ test('leaves a .gitignore that has the line alone', async () => {
   expect(await readFile(join(directory, '.gitignore'), 'utf8')).toEqual(
     'dist\n.mailbox\n'
   )
+})
+
+test('creates .mailbox with mode 700 and the file with mode 600 under any umask', async () => {
+  const before = process.umask(0)
+
+  try {
+    await Effect.runPromise(
+      writeCredentials(directory, { clientId: 'id', clientSecret: 'one' })
+    )
+  } finally {
+    process.umask(before)
+  }
+
+  expect((await stat(join(directory, '.mailbox'))).mode & 0o777).toEqual(0o700)
+  expect(
+    (await stat(join(directory, '.mailbox', 'credentials.json'))).mode & 0o777
+  ).toEqual(0o600)
+})
+
+test('leaves no temp file behind and keeps the old file when the write fails', async () => {
+  const folder = join(directory, '.mailbox')
+  const path = join(folder, 'credentials.json')
+
+  await Effect.runPromise(
+    writeCredentials(directory, { clientId: 'id', clientSecret: 'old' })
+  )
+  // A folder nobody can write into: creating the temp file fails.
+  await chmod(folder, 0o500)
+
+  const error = await Effect.runPromise(
+    writeCredentials(directory, { clientId: 'id', clientSecret: 'new' }).pipe(
+      Effect.flip
+    )
+  )
+
+  await chmod(folder, 0o700)
+
+  expect(error).toBeInstanceOf(DeployFailed)
+  expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({
+    clientId: 'id',
+    clientSecret: 'old'
+  })
+  expect(await readdir(folder)).toEqual(['credentials.json'])
 })
 
 test('writes the credentials with mode 600, also over an open file', async () => {

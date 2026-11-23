@@ -1,7 +1,7 @@
 import type { Change, MailConfig } from '@mailbox/core'
 
 import type { CloudflareChange } from './cloudflare/cloudflare-state'
-import type { DeployPlan } from './plan'
+import type { AppResource, DeployPlan } from './plan'
 
 function compare(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0
@@ -20,14 +20,27 @@ function cloudflareLine(change: CloudflareChange): string | undefined {
     case 'RemoveCatchAll':
       return `- stop receiving mail for ${change.domain}`
     case 'RemoveRoutingRules':
-      return `- remove ${change.count} other Email Routing ${change.count === 1 ? 'rule' : 'rules'}`
+      return `- remove ${change.ruleIds.length} other Email Routing ${change.ruleIds.length === 1 ? 'rule' : 'rules'}`
     case 'ReplaceMxRecords':
-      return `- replace MX records pointing to ${change.hosts.join(', ')}`
+      return `- replace MX records pointing to ${change.records.map((record) => record.host).join(', ')}`
     case 'SetCatchAll':
       return '+ route all mail to the mailbox app'
     case 'UpdateAccessPolicy':
       return undefined
   }
+}
+
+function resourceLine(resource: AppResource): string {
+  const nouns = {
+    AccessApplication: 'Access application for',
+    Bucket: 'bucket',
+    Database: 'database',
+    Worker: 'Worker'
+  }
+  const what = `${nouns[resource._tag]} ${resource.name}`
+  const verb = { create: '+ create', replace: '~ replace existing', use: '~ use existing' }
+
+  return `${verb[resource.state]} ${what}`
 }
 
 // The domain a mail change belongs to, or undefined for the People section.
@@ -131,7 +144,10 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
     ...section(
       'App',
       plan.app === 'deploy'
-        ? [`+ deploy mailbox app to ${config.app.hostname}`]
+        ? [
+            ...plan.resources.map(resourceLine),
+            `+ deploy mailbox app to ${config.app.hostname}`
+          ]
         : []
     ),
     ...[...domainLines.keys()]

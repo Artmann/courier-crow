@@ -1,5 +1,5 @@
 import { DomainName, EmailAddress } from '@mailbox/core'
-import { Effect, Layer, Schema } from 'effect'
+import { Effect, Layer, Option, Schema } from 'effect'
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http'
 import { expect, test } from 'bun:test'
 
@@ -227,6 +227,83 @@ test('reports a domain that is not a zone', async () => {
   expect(
     (await setup(cloudflareWith({ '/zones': { body: { result: [] } } }))).zoneId
   ).toEqual(null)
+})
+
+test('a 403 is a missing permission even with an invalid-token code', async () => {
+  expect(
+    await readFailure(403, { errors: [{ code: 9109, message: 'Invalid' }] })
+  ).toEqual(
+    new CloudflareError({
+      kind: 'forbidden',
+      message:
+        'Cloudflare refused the request (HTTP 403). The API token is missing a permission.'
+    })
+  )
+})
+
+test('fails when a list never ends', async () => {
+  const pages = Array.from({ length: 101 }, () => ({
+    body: { result: [{ name: 'x', uuid: 'u' }], result_info: { total_pages: 500 } }
+  }))
+
+  expect(
+    await Effect.runPromise(
+      Cloudflare.use((cloudflare) => cloudflare.findDatabase('mailbox')).pipe(
+        Effect.flip,
+        Effect.provide(cloudflareWith({ '/accounts/acct/d1/database': pages }))
+      )
+    )
+  ).toEqual(
+    new CloudflareError({
+      kind: 'other',
+      message:
+        'Cloudflare returned more pages than expected for D1 databases. This is a bug in mailbox; please report it.'
+    })
+  )
+})
+
+test('finds a database on the second page', async () => {
+  expect(
+    await Effect.runPromise(
+      Cloudflare.use((cloudflare) => cloudflare.findDatabase('mailbox')).pipe(
+        Effect.provide(
+          cloudflareWith({
+            '/accounts/acct/d1/database': [
+              {
+                body: {
+                  result: [{ name: 'other', uuid: 'u1' }],
+                  result_info: { total_pages: 2 }
+                }
+              },
+              {
+                body: {
+                  result: [{ name: 'mailbox', uuid: 'u2' }],
+                  result_info: { total_pages: 2 }
+                }
+              }
+            ]
+          })
+        )
+      )
+    )
+  ).toEqual(Option.some('u2'))
+})
+
+test('keeps the account hint when the zone list answers 404', async () => {
+  expect(
+    await Effect.runPromise(
+      Cloudflare.use((cloudflare) => cloudflare.domainSetup(domain)).pipe(
+        Effect.flip,
+        Effect.provide(cloudflareWith({ '/zones': { body: {}, status: 404 } }))
+      )
+    )
+  ).toEqual(
+    new CloudflareError({
+      kind: 'notFound',
+      message:
+        'Cloudflare could not find the account (HTTP 404). Check CLOUDFLARE_ACCOUNT_ID.'
+    })
+  )
 })
 
 test('passes a forbidden read on', async () => {

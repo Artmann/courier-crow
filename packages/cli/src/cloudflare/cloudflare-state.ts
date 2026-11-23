@@ -1,6 +1,8 @@
 import type { DomainName, EmailAddress } from '@mailbox/core'
 import { Schema } from 'effect'
 
+import type { MxRecord } from './cloudflare-client'
+
 export interface DomainSetup {
   catchAllPointsToWorker: boolean
   domain: DomainName
@@ -17,8 +19,8 @@ export type CloudflareChange =
   | { _tag: 'RemoveCatchAll'; domain: DomainName }
   // Only with --take-over: other Email Routing rules and MX records that
   // were there before Mailbox.
-  | { _tag: 'RemoveRoutingRules'; count: number; domain: DomainName }
-  | { _tag: 'ReplaceMxRecords'; domain: DomainName; hosts: readonly string[] }
+  | { _tag: 'RemoveRoutingRules'; domain: DomainName; ruleIds: readonly string[] }
+  | { _tag: 'ReplaceMxRecords'; domain: DomainName; records: readonly MxRecord[] }
   | { _tag: 'SetCatchAll'; domain: DomainName }
   | {
       _tag: 'UpdateAccessPolicy'
@@ -61,38 +63,47 @@ export function hasExistingSetup(setup: DomainSetup): boolean {
 }
 
 // What has to change for a domain that the config lists.
+// The other mail setup that --take-over replaces, with the ids of exactly the
+// records and rules the person sees in the plan.
+export interface Foreign {
+  mxRecords: readonly MxRecord[]
+  ruleIds: readonly string[]
+}
+
+// Receiving comes first (routing, then the catch-all), sending last: a
+// sending domain that cannot be onboarded must not stop mail from arriving.
 export function domainChanges(
   setup: DomainSetup,
-  takeOver = false
+  foreign: Foreign = { mxRecords: [], ruleIds: [] }
 ): readonly CloudflareChange[] {
   return [
-    ...(takeOver && setup.foreignMxHosts.length > 0
+    ...(foreign.mxRecords.length > 0
       ? [
           {
             _tag: 'ReplaceMxRecords' as const,
             domain: setup.domain,
-            hosts: setup.foreignMxHosts
+            records: foreign.mxRecords
           }
         ]
       : []),
-    ...(takeOver && setup.foreignRoutingRuleCount > 0
+    ...(foreign.ruleIds.length > 0
       ? [
           {
             _tag: 'RemoveRoutingRules' as const,
-            count: setup.foreignRoutingRuleCount,
-            domain: setup.domain
+            domain: setup.domain,
+            ruleIds: foreign.ruleIds
           }
         ]
       : []),
     ...(setup.routingEnabled
       ? []
       : [{ _tag: 'EnableRouting' as const, domain: setup.domain }]),
-    ...(setup.sendingOnboarded
-      ? []
-      : [{ _tag: 'OnboardSending' as const, domain: setup.domain }]),
     ...(setup.catchAllPointsToWorker
       ? []
-      : [{ _tag: 'SetCatchAll' as const, domain: setup.domain }])
+      : [{ _tag: 'SetCatchAll' as const, domain: setup.domain }]),
+    ...(setup.sendingOnboarded
+      ? []
+      : [{ _tag: 'OnboardSending' as const, domain: setup.domain }])
   ]
 }
 

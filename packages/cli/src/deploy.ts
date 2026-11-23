@@ -2,16 +2,20 @@ import { desiredState } from '@mailbox/core'
 import type { Change, DomainName, MailConfig } from '@mailbox/core'
 import { Effect, Option } from 'effect'
 
-import { writeBuildConfig } from './build-config'
+import { checkBundle, writeBuildConfig } from './build-config'
 import { Cloudflare, CloudflareError } from './cloudflare/cloudflare-client'
 import type { Zone } from './cloudflare/cloudflare-client'
-import { notAZoneMessage } from './cloudflare/cloudflare-state'
-import { DeployBlocked } from './cloudflare/cloudflare-state'
-import type { CloudflareChange } from './cloudflare/cloudflare-state'
 import { paidPlanMessage } from './cloudflare/cloudflare-live'
 import {
+  DeployBlocked,
+  notAZoneMessage
+} from './cloudflare/cloudflare-state'
+import type { CloudflareChange } from './cloudflare/cloudflare-state'
+import {
+  credentialsMismatchMessage,
   credentialsMissingMessage,
   DeployFailed,
+  ensureIgnored,
   prepareApp,
   setPeoplePolicy
 } from './cloudflare/first-run'
@@ -31,7 +35,12 @@ export const needsYesMessage =
 
 export const nothingChangedMessage = 'Nothing was changed.'
 
+export const credentialsRecreatedMessage =
+  'Deploy credentials were recreated, so the plan was computed again:'
+
 export interface DeployOptions {
+  // The Cloudflare account, for links into the dashboard.
+  accountId: string
   // How long to wait for a freshly deployed app to answer.
   appWait?: { everyMilliseconds: number; upToMilliseconds: number }
   // Where the app's files (the bundle) are.
@@ -78,41 +87,63 @@ function batches(changes: readonly Change[]): Change[][] {
   return result
 }
 
+// Changes that take mail access away.
+function isRevocation(change: Change): boolean {
+  return change._tag === 'RemovePerson' || change._tag === 'RevokeAccess'
+}
+
 function removeMxFailed(domain: DomainName): string {
   return `The Cloudflare API token cannot remove the old MX records of ${domain}. Add the permission Zone > DNS > Edit to the token and run deploy again.`
 }
 
-// Waits until the deployed app answers with this version of the CLI.
+function changedWhileConfirming(domain: DomainName): string {
+  return `${domain} changed while you were confirming: new MX records or routing rules appeared. Run deploy --take-over again to see and confirm them.`
+}
+
+function sessionsNotEnded(email: string): string {
+  return `Could not end ${email}'s open sessions. They lose access to mail now, but stay signed in to the app until their session expires.`
+}
+
+function sendingNotSetUp(domain: DomainName, accountId: string): string {
+  return `Sending is not set up for ${domain} yet. Receiving works. Finish the step at https://dash.cloudflare.com/${accountId}/${domain}/email/sending, then run deploy again.`
+}
+
+// Waits until the deployed app answers with this version of the CLI, at most
+// until the deadline, however long single answers take.
 function waitForApp(
   hostname: string,
   wait: { everyMilliseconds: number; upToMilliseconds: number }
 ) {
   return Effect.gen(function* () {
     const api = yield* MailboxApi
-    const attempts = Math.max(
-      1,
-      Math.ceil(wait.upToMilliseconds / wait.everyMilliseconds)
-    )
 
-    for (let attempt = 1; attempt <= attempts; attempt += 1) {
-      // A failure is the same as no answer yet: a new hostname and a new
-      // Access token take a moment to work.
-      const version = yield* api
-        .version()
-        .pipe(Effect.catch(() => Effect.succeed(Option.none<string>())))
+    const poll = Effect.gen(function* () {
+      for (;;) {
+        // A failure is the same as no answer yet: a new hostname and a new
+        // Access token take a moment to work.
+        const version = yield* api
+          .version()
+          .pipe(Effect.catch(() => Effect.succeed(Option.none<string>())))
 
-      if (Option.isSome(version) && version.value === packageJson.version) {
-        return
-      }
+        if (Option.isSome(version) && version.value === packageJson.version) {
+          return
+        }
 
-      if (attempt < attempts) {
         yield* Effect.sleep(`${wait.everyMilliseconds} millis`)
       }
-    }
-
-    return yield* new MailboxApiError({
-      message: `The mailbox app was deployed but is not answering at ${hostname} yet. DNS for a new hostname can take a few minutes. Run deploy again.`
     })
+
+    yield* poll.pipe(
+      Effect.timeoutOrElse({
+        duration: `${wait.upToMilliseconds} millis`,
+        orElse: () =>
+          Effect.fail(
+            new MailboxApiError({
+              message: `The mailbox app was deployed but is not answering at ${hostname} yet. DNS for a new hostname can take a few minutes. Run deploy again.`
+            })
+          )
+      })
+    )
   })
 }
 
@@ -132,43 +163,130 @@ export function deploy(
     const terminal = yield* Terminal
     const wrangler = yield* Wrangler
     const hostname = config.app.hostname
+    const appWait = options.appWait ?? defaultAppWait
     const warnings: string[] = []
 
-    const plan = yield* buildPlan(config, { takeOver: options.takeOver })
+    // The question needs a person: stdin and stdout are terminals.
+    const confirmed = Effect.gen(function* () {
+      if (options.yes) {
+        return true
+      }
 
-    yield* terminal.print(renderPlan(plan, config))
-
-    if (isEmpty(plan)) {
-      return { applied: false, plan, warnings }
-    }
-
-    if (!options.yes) {
-      if (!terminal.stdoutIsTerminal) {
+      if (!terminal.stdoutIsTerminal || !terminal.stdinIsTerminal) {
         return yield* new DeployBlocked({ message: needsYesMessage })
       }
 
       const answer = yield* terminal.ask('Apply these changes? (yes/no)')
 
-      if (answer.trim() !== 'yes') {
-        yield* terminal.print(nothingChangedMessage)
+      return answer.trim().toLowerCase() === 'yes'
+    })
 
-        return { applied: false, plan, warnings }
-      }
+    const first = yield* buildPlan(config, { takeOver: options.takeOver })
+
+    yield* terminal.print(renderPlan(first, config))
+
+    if (isEmpty(first)) {
+      return { applied: false, plan: first, warnings }
     }
 
-    // The app: database, bucket, Access, then the Worker itself.
-    let accessPolicyApplied = false
+    if (!(yield* confirmed)) {
+      yield* terminal.print(nothingChangedMessage)
 
+      return { applied: false, plan: first, warnings }
+    }
+
+    let plan = first
+    let accessPolicyApplied = false
+    let appAnswered = false
+    let revocationsPosted = false
+
+    const emails = desiredState(config).people.map((person) => person.email)
+
+    // Posts a list of changes in batches. A failed batch is retried by running
+    // deploy again: the API applies every change idempotently.
+    const postMail = (changes: readonly Change[]) =>
+      Effect.gen(function* () {
+        const parts = batches(changes)
+
+        for (const [index, part] of parts.entries()) {
+          yield* api.applyChanges(part).pipe(
+            Effect.mapError(
+              (error) =>
+                new MailboxApiError({
+                  message: `The mail changes could not be applied (batch ${index + 1} of ${parts.length}). ${error.message} Run deploy again. Steps already applied are skipped.`
+                })
+            )
+          )
+        }
+      })
+
+    // People who lose access stop reading mail before anything else changes.
+    // Their open Access sessions end too, as far as the token allows it.
+    const revokeRemovedPeople = Effect.gen(function* () {
+      const removed = plan.mail.flatMap((change) =>
+        change._tag === 'RemovePerson' ? [change.email] : []
+      )
+      const revocations = plan.mail.filter(isRevocation)
+
+      for (const email of removed) {
+        yield* cloudflare.revokeAccessSessions(email).pipe(
+          Effect.catch(() => {
+            warnings.push(sessionsNotEnded(email))
+
+            return Effect.void
+          })
+        )
+      }
+
+      if (revocations.length === 0) {
+        return
+      }
+
+      // Only an app that is deployed and accepts the credentials has people
+      // to revoke.
+      const version = yield* api
+        .version()
+        .pipe(Effect.catch(() => Effect.succeed(Option.none<string>())))
+
+      if (Option.isSome(version)) {
+        yield* postMail(revocations)
+
+        revocationsPosted = true
+      }
+    })
+
+    // The Access policy: exactly the people of the config.
+    const updateAccessPolicy = Effect.gen(function* () {
+      const application = yield* cloudflare.findAccessApplication(hostname)
+
+      if (Option.isNone(application)) {
+        return yield* new DeployFailed({
+          message: `The Access application for ${hostname} was not found. Delete .mailbox/credentials.json and run deploy again to create it.`
+        })
+      }
+
+      yield* setPeoplePolicy(application.value.id, emails)
+
+      accessPolicyApplied = true
+    })
+
+    // The app: database, bucket, Access, then the Worker itself.
     if (plan.app === 'deploy') {
+      yield* checkBundle(options.bundleDirectory)
+      yield* ensureIgnored(options.directory)
       yield* terminal.print('Setting up the database, bucket and Access.')
 
       const setup = yield* prepareApp(config, options.directory)
 
       accessPolicyApplied = setup.accessPolicyApplied
 
-      if (setup.credentialsReplaced) {
+      if (setup.credentialsReplaced === 'missing') {
         yield* terminal.print(credentialsMissingMessage)
+      } else if (setup.credentialsReplaced === 'mismatch') {
+        yield* terminal.print(credentialsMismatchMessage)
       }
+
+      yield* revokeRemovedPeople
 
       const configPath = yield* writeBuildConfig(
         options.directory,
@@ -186,6 +304,33 @@ export function deploy(
       yield* wrangler.applyMigrations(configPath)
       yield* terminal.print(`Deploying the mailbox app to ${hostname}.`)
       yield* wrangler.deploy(configPath)
+
+      // The plan was computed against an app that did not accept the old
+      // credentials, so it saw an empty state. Look again with the new ones.
+      if (setup.credentialsReplaced !== undefined) {
+        yield* waitForApp(hostname, appWait)
+
+        appAnswered = true
+        plan = yield* buildPlan(config, { takeOver: options.takeOver })
+
+        yield* terminal.print(credentialsRecreatedMessage)
+        yield* terminal.print(renderPlan(plan, config))
+
+        if (!(yield* confirmed)) {
+          yield* terminal.print(
+            'Stopped. The app was deployed, but nothing else was changed. Run deploy again to continue.'
+          )
+
+          return { applied: false, plan, warnings }
+        }
+      }
+    } else {
+      // The app is there: access changes first.
+      if (plan.cloudflare.some((change) => change._tag === 'UpdateAccessPolicy')) {
+        yield* updateAccessPolicy
+      }
+
+      yield* revokeRemovedPeople
     }
 
     // Email Routing, sending and Access, in plan order.
@@ -235,137 +380,168 @@ export function deploy(
         )
       )
 
-    const applyCloudflareChange = (change: CloudflareChange) =>
-      Effect.gen(function* () {
-        switch (change._tag) {
-          case 'ReplaceMxRecords': {
-            const zone = yield* zoneOf(change.domain)
-            const records = yield* inZone(
-              change.domain,
-              cloudflare.foreignMxRecords(zone)
-            )
+    // Something that is gone already does not need deleting.
+    const skipGone = (effect: Effect.Effect<void, CloudflareError>) =>
+      effect.pipe(
+        Effect.catchIf(
+          (error) => error.kind === 'notFound',
+          () => Effect.void
+        )
+      )
 
-            for (const record of records) {
-              yield* inZone(
-                change.domain,
-                cloudflare.deleteDnsRecord(zone, record.id),
-                removeMxFailed(change.domain)
-              )
-            }
+    const applyCloudflareChanges = Effect.gen(function* () {
+      // Domains where --take-over deleted records. Before such a domain
+      // receives mail, nothing foreign may be left.
+      const tookOver = new Set<string>(
+        plan.cloudflare.flatMap((change) =>
+          change._tag === 'ReplaceMxRecords' ||
+          change._tag === 'RemoveRoutingRules'
+            ? [change.domain]
+            : []
+        )
+      )
+      const checked = new Set<string>()
 
+      // Only what the plan showed was deleted. Something that appeared since
+      // then is left alone and stops the deploy.
+      const ensureNothingNew = (domain: DomainName) =>
+        Effect.gen(function* () {
+          if (!tookOver.has(domain) || checked.has(domain)) {
             return
           }
 
-          case 'RemoveRoutingRules': {
-            const zone = yield* zoneOf(change.domain)
-            const rules = yield* inZone(
-              change.domain,
-              cloudflare.routingRules(zone)
-            )
+          checked.add(domain)
 
-            for (const rule of rules) {
-              yield* inZone(
-                change.domain,
-                cloudflare.deleteRoutingRule(zone, rule.id)
-              )
-            }
+          const zone = yield* zoneOf(domain)
+          const mx = yield* inZone(domain, cloudflare.foreignMxRecords(zone))
+          const rules = yield* inZone(domain, cloudflare.routingRules(zone))
 
-            return
+          if (mx.length > 0 || rules.length > 0) {
+            return yield* new DeployBlocked({
+              message: changedWhileConfirming(domain)
+            })
           }
+        })
 
-          case 'EnableRouting':
-            return yield* inZone(
-              change.domain,
-              cloudflare.enableRouting(yield* zoneOf(change.domain))
-            )
+      const apply = (change: CloudflareChange) =>
+        Effect.gen(function* () {
+          switch (change._tag) {
+            case 'ReplaceMxRecords': {
+              const zone = yield* zoneOf(change.domain)
 
-          case 'OnboardSending': {
-            const zone = yield* zoneOf(change.domain)
+              for (const record of change.records) {
+                yield* skipGone(
+                  inZone(
+                    change.domain,
+                    cloudflare.deleteDnsRecord(zone, record.id),
+                    removeMxFailed(change.domain)
+                  )
+                )
+              }
 
-            // Without the Workers Paid plan receiving still works, so the
-            // deploy goes on and tells the person at the end.
-            const outcome = yield* inZone(
-              change.domain,
-              cloudflare.onboardSending(zone)
-            ).pipe(
-              Effect.as('onboarded' as const),
-              Effect.catchIf(
-                (error) => error.kind === 'paidPlanRequired',
-                () => Effect.succeed('needsPaidPlan' as const)
-              )
-            )
-
-            if (outcome === 'needsPaidPlan') {
-              warnings.push(paidPlanMessage)
-            } else {
-              yield* terminal.print(
-                `Sending for ${change.domain} is set up. DNS changes can take 5 to 15 minutes before sending works.`
-              )
-            }
-
-            return
-          }
-
-          case 'SetCatchAll':
-            return yield* inZone(
-              change.domain,
-              cloudflare.setCatchAll(yield* zoneOf(change.domain))
-            )
-
-          case 'RemoveCatchAll':
-            return yield* inZone(
-              change.domain,
-              cloudflare.disableCatchAll(yield* zoneOf(change.domain))
-            )
-
-          case 'UpdateAccessPolicy': {
-            // First-run setup has put the people policy in place already.
-            if (accessPolicyApplied) {
               return
             }
 
-            const application = yield* cloudflare.findAccessApplication(hostname)
+            case 'RemoveRoutingRules': {
+              const zone = yield* zoneOf(change.domain)
 
-            if (Option.isNone(application)) {
-              return yield* new DeployFailed({
-                message: `The Access application for ${hostname} was not found. Delete .mailbox/credentials.json and run deploy again to create it.`
-              })
+              for (const rule of change.ruleIds) {
+                yield* skipGone(
+                  inZone(change.domain, cloudflare.deleteRoutingRule(zone, rule))
+                )
+              }
+
+              return
             }
 
-            return yield* setPeoplePolicy(
-              application.value.id,
-              desiredState(config).people.map((person) => person.email)
-            )
+            case 'EnableRouting':
+              yield* ensureNothingNew(change.domain)
+
+              return yield* inZone(
+                change.domain,
+                cloudflare.enableRouting(yield* zoneOf(change.domain))
+              )
+
+            case 'SetCatchAll':
+              yield* ensureNothingNew(change.domain)
+
+              return yield* inZone(
+                change.domain,
+                cloudflare.setCatchAll(yield* zoneOf(change.domain))
+              )
+
+            case 'OnboardSending': {
+              const zone = yield* zoneOf(change.domain)
+
+              // Receiving works without sending, so whatever goes wrong here
+              // is a warning and the deploy goes on.
+              const outcome = yield* inZone(
+                change.domain,
+                cloudflare.onboardSending(zone)
+              ).pipe(
+                Effect.as('onboarded' as const),
+                Effect.catch((error) =>
+                  Effect.succeed(
+                    error.kind === 'alreadyExists'
+                      ? ('exists' as const)
+                      : error.kind === 'paidPlanRequired'
+                        ? ('needsPaidPlan' as const)
+                        : ('failed' as const)
+                  )
+                )
+              )
+
+              if (outcome === 'needsPaidPlan') {
+                warnings.push(paidPlanMessage)
+              } else if (outcome === 'failed') {
+                warnings.push(sendingNotSetUp(change.domain, options.accountId))
+              } else if (outcome === 'onboarded') {
+                yield* terminal.print(
+                  `Sending for ${change.domain} is set up. DNS changes can take 5 to 15 minutes before sending works.`
+                )
+              }
+
+              return
+            }
+
+            case 'RemoveCatchAll':
+              return yield* inZone(
+                change.domain,
+                cloudflare.disableCatchAll(yield* zoneOf(change.domain))
+              )
+
+            case 'UpdateAccessPolicy':
+              // First-run setup, or the step above, did this already.
+              if (!accessPolicyApplied) {
+                return yield* updateAccessPolicy
+              }
+
+              return
           }
-        }
-      })
+        })
+
+      for (const change of plan.cloudflare) {
+        yield* apply(change)
+      }
+    })
 
     if (plan.cloudflare.length > 0) {
       yield* terminal.print('Applying the Cloudflare changes.')
     }
 
-    for (const change of plan.cloudflare) {
-      yield* applyCloudflareChange(change)
-    }
+    yield* applyCloudflareChanges
 
-    // Mail changes, in batches. The API applies each change idempotently.
-    if (plan.mail.length > 0) {
-      if (plan.app === 'deploy') {
-        yield* waitForApp(hostname, options.appWait ?? defaultAppWait)
+    // The mail changes, in plan order. Revocations went first, if they could.
+    const remaining = revocationsPosted
+      ? plan.mail.filter((change) => !isRevocation(change))
+      : plan.mail
+
+    if (remaining.length > 0) {
+      if (first.app === 'deploy' && !appAnswered) {
+        yield* waitForApp(hostname, appWait)
       }
 
-      const parts = batches(plan.mail)
-
-      for (const [index, part] of parts.entries()) {
-        yield* api.applyChanges(part).pipe(
-          Effect.mapError(
-            (error) =>
-              new MailboxApiError({
-                message: `The mail changes could not be applied (batch ${index + 1} of ${parts.length}). ${error.message} Run deploy again. Steps already applied are skipped.`
-              })
-          )
-        )
-      }
+      yield* postMail(remaining)
     }
 
     yield* terminal.print('Deploy finished.')

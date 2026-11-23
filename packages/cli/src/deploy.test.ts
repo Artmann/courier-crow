@@ -1,6 +1,5 @@
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 
 import {
   desiredState,
@@ -11,29 +10,23 @@ import {
   validateMailConfig
 } from '@mailbox/core'
 import type { MailConfig } from '@mailbox/core'
-import { Effect, Layer, Option } from 'effect'
-import { Schema } from 'effect'
+import { Effect, Option, Schema } from 'effect'
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 
-import { CloudflareError, CloudflareFake } from './cloudflare/cloudflare-client'
-import type { CloudflareFakeOptions } from './cloudflare/cloudflare-client'
+import { CloudflareError } from './cloudflare/cloudflare-client'
 import { DeployBlocked } from './cloudflare/cloudflare-state'
 import { paidPlanMessage } from './cloudflare/cloudflare-live'
 import {
   credentialsMissingMessage,
   deployPolicyName
 } from './cloudflare/first-run'
-import { deploy, mailBatchSize, needsYesMessage } from './deploy'
+import { mailBatchSize, needsYesMessage } from './deploy'
 import type { DeployOptions } from './deploy'
-import { MailboxApiError, MailboxApiFake } from './mailbox-api'
-import type {
-  MailboxApiFakeCalls,
-  MailboxApiFakeOptions
-} from './mailbox-api'
+import { hostname, prepareDirectory, setup as worldSetup } from './deploy-world'
+import type { World } from './deploy-world'
+import { MailboxApiError } from './mailbox-api'
 import { buildPlan, missingPermissionMessage } from './plan'
-import { TerminalFake } from './terminal'
-import type { TerminalFakeOptions } from './terminal'
-import { WranglerError, WranglerFake } from './wrangler'
+import { WranglerError } from './wrangler'
 import packageJson from '../package.json'
 
 const config: MailConfig = await Effect.runPromise(
@@ -43,99 +36,26 @@ const desired = desiredState(config)
 const domain = Schema.decodeUnknownSync(DomainName)('acme.dev')
 const chris = Schema.decodeUnknownSync(EmailAddress)('chris@example.com')
 const sam = Schema.decodeUnknownSync(EmailAddress)('sam@example.com')
-const hostname = 'mail.acme.dev'
-const templatePath = resolve(
-  import.meta.dir,
-  '../../../apps/api/wrangler.jsonc'
-)
-
 let directory = ''
 let bundleDirectory = ''
 
 beforeEach(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'mailbox-deploy-'))
-  bundleDirectory = join(directory, 'bundle')
-
-  await mkdir(bundleDirectory)
-  await writeFile(
-    join(bundleDirectory, 'wrangler.jsonc'),
-    await readFile(templatePath, 'utf8')
-  )
+  ;({ bundleDirectory, directory } = await prepareDirectory())
 })
 
 afterEach(async () => {
   await rm(directory, { force: true, recursive: true })
 })
 
-interface World {
-  // False: the app never answers, even after wrangler deploy.
-  appAnswers: boolean
-  calls: string[]
-  cloudflare: CloudflareFakeOptions
-  api: MailboxApiFakeOptions
-  options: Partial<DeployOptions>
-  terminal: TerminalFakeOptions
-  wranglerFailures: Record<string, WranglerError>
-}
-
-// Fakes that share one call log. The app counts as deployed once wrangler
-// deploy has run.
+// The fakes of deploy-world, with the folder of this test.
 function setup(world: Partial<World> = {}) {
-  const calls = world.calls ?? []
-  const lines: string[] = []
-  const apiCalls: MailboxApiFakeCalls = {
-    appliedChanges: [],
-    log: calls,
-    purged: []
+  const made = worldSetup({ bundleDirectory, directory, ...world })
+
+  return {
+    ...made,
+    run: (target: MailConfig = config, options: Partial<DeployOptions> = {}) =>
+      made.run(target, options)
   }
-  let deployed = false
-
-  // The answer before wrangler deploy has run.
-  const initialVersion = (): Option.Option<string> => {
-    const given = world.api?.version
-
-    return typeof given === 'function' ? given() : (given ?? Option.none())
-  }
-
-  const layer = Layer.mergeAll(
-    CloudflareFake(world.cloudflare, calls),
-    MailboxApiFake(
-      {
-        ...world.api,
-        version: () =>
-          deployed && world.appAnswers !== false
-            ? Option.some(packageJson.version)
-            : initialVersion()
-      },
-      apiCalls
-    ),
-    TerminalFake(world.terminal, lines),
-    WranglerFake(
-      {
-        failures: world.wranglerFailures ?? {},
-        onDeploy: () => {
-          deployed = true
-        }
-      },
-      calls
-    )
-  )
-
-  const run = (
-    target: MailConfig = config,
-    options: Partial<DeployOptions> = {}
-  ) =>
-    deploy(target, {
-      appWait: { everyMilliseconds: 1, upToMilliseconds: 3 },
-      bundleDirectory,
-      directory,
-      takeOver: false,
-      yes: true,
-      ...world.options,
-      ...options
-    }).pipe(Effect.provide(layer))
-
-  return { apiCalls, calls, layer, lines, run }
 }
 
 const buildConfigPath = () => join(directory, '.mailbox', 'build', 'wrangler.json')
@@ -151,6 +71,12 @@ test('applies a first deploy in order and leaves nothing to plan', async () => {
     'currentState',
     'domainSetup acme.dev',
     'accessPolicyEmails',
+    // The plan looks at what the app would create or reuse.
+    'findDatabase mailbox',
+    'findBucket mailbox',
+    'findAccessApplication mail.acme.dev',
+    'workerExists mailbox',
+    // First-run setup.
     'findDatabase mailbox',
     'createDatabase mailbox',
     'findBucket mailbox',
@@ -159,15 +85,17 @@ test('applies a first deploy in order and leaves nothing to plan', async () => {
     'findAccessApplication mail.acme.dev',
     'createAccessApplication mail.acme.dev',
     'accessPolicies application-1',
-    'createServiceToken Mailbox deploy',
+    'serviceTokens',
+    'createServiceToken mailbox deploy mail.acme.dev',
     'createAccessPolicy application-1 Mailbox deploy',
     'createAccessPolicy application-1 Mailbox people',
     `wrangler applyMigrations ${buildConfigPath()}`,
     `wrangler deploy ${buildConfigPath()}`,
+    // Receiving first, sending last.
     'domainSetup acme.dev',
     'enableRouting acme.dev',
-    'onboardSending acme.dev',
     'setCatchAll acme.dev',
+    'onboardSending acme.dev',
     'version',
     'applyChanges 8'
   ])
@@ -180,7 +108,8 @@ test('applies a first deploy in order and leaves nothing to plan', async () => {
     app: 'unchanged',
     cloudflare: [],
     currentPeople: desired.people,
-    mail: []
+    mail: [],
+    resources: []
   })
 })
 
@@ -235,6 +164,12 @@ test('fills the Worker config in .mailbox/build', async () => {
     assets: filled['assets'],
     d1: filled['d1_databases'],
     main: filled['main'],
+    // Reachable only on the hostname behind Access, and exactly the built file.
+    flags: {
+      no_bundle: filled['no_bundle'],
+      preview_urls: filled['preview_urls'],
+      workers_dev: filled['workers_dev']
+    },
     r2: filled['r2_buckets'],
     routes: filled['routes'],
     vars: filled['vars']
@@ -254,6 +189,7 @@ test('fills the Worker config in .mailbox/build', async () => {
       }
     ],
     main: '../../bundle/worker/worker.js',
+    flags: { no_bundle: true, preview_urls: false, workers_dev: false },
     r2: [{ binding: 'MAIL_STORE', bucket_name: 'mailbox' }],
     routes: [{ custom_domain: true, pattern: hostname }],
     vars: {
@@ -279,7 +215,15 @@ test('reuses what exists: database, bucket, application and credentials', async 
         [hostname]: { audience: 'old-audience', id: 'application-0' }
       },
       buckets: ['mailbox'],
-      databases: ['mailbox']
+      databases: ['mailbox'],
+      deployPolicyTokenId: 'token-9',
+      serviceTokens: [
+        {
+          clientId: 'stored-id',
+          id: 'token-9',
+          name: 'mailbox deploy mail.acme.dev'
+        }
+      ]
     }
   })
 
@@ -313,7 +257,7 @@ test('creates new deploy credentials when the file is missing', async () => {
 
   await Effect.runPromise(run())
 
-  expect(calls).toContain('createServiceToken Mailbox deploy')
+  expect(calls).toContain('createServiceToken mailbox deploy mail.acme.dev')
   expect(calls).not.toContain('createAccessApplication mail.acme.dev')
   expect(lines).toContain(credentialsMissingMessage)
   expect(
@@ -400,7 +344,8 @@ test('applies Cloudflare and mail changes without the app when it is current', a
     app: 'unchanged',
     cloudflare: [],
     currentPeople: desired.people,
-    mail: []
+    mail: [],
+    resources: []
   })
 })
 
@@ -435,11 +380,16 @@ test('says that sending needs a few minutes after onboarding', async () => {
   )
 })
 
-test('fails on other Cloudflare errors while onboarding sending', async () => {
-  const failure = new CloudflareError({ kind: 'other', message: 'Boom.' })
-  const { run } = setup({ cloudflare: { failures: { onboardSending: failure } } })
+test('turns other Cloudflare errors while onboarding sending into a warning', async () => {
+  const { run } = setup({
+    cloudflare: {
+      failures: {
+        onboardSending: new CloudflareError({ kind: 'other', message: 'Boom.' })
+      }
+    }
+  })
 
-  expect(await Effect.runPromise(Effect.flip(run()))).toEqual(failure)
+  expect((await Effect.runPromise(run())).warnings).toHaveLength(1)
 })
 
 test('names the missing permission when a zone call is forbidden', async () => {

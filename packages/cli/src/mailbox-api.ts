@@ -38,9 +38,15 @@ export class MailboxApi extends Context.Service<MailboxApi, MailboxApiShape>()(
 export interface MailboxApiFakeOptions {
   // Fails applyChanges, or purgeMailbox.
   applyFailure?: MailboxApiError
+  // Fails only the nth applyChanges call, counted from 1 over the life of the
+  // fake.
+  applyFailureOnCall?: { call: number; error: MailboxApiError }
   // How many messages a purge reports.
   deletedMessages?: number
   purgeFailure?: MailboxApiError
+  // When it answers false, currentState says none: the app does not accept
+  // the credentials yet.
+  visible?: () => boolean
   // none: the app is not deployed. Applied changes are added to it.
   state?: Option.Option<CurrentState>
   // A function lets a test change the answer while it runs, for example when
@@ -166,6 +172,7 @@ export function MailboxApiFake(
   calls: MailboxApiFakeCalls = { appliedChanges: [], purged: [] }
 ): Layer.Layer<MailboxApi> {
   let state = options.state ?? Option.none<CurrentState>()
+  let applyCalls = 0
 
   const log = (entry: string) => {
     calls.log?.push(entry)
@@ -177,9 +184,14 @@ export function MailboxApiFake(
       applyChanges: (changes) =>
         Effect.suspend(() => {
           log(`applyChanges ${changes.length}`)
+          applyCalls += 1
 
           if (options.applyFailure !== undefined) {
             return Effect.fail(options.applyFailure)
+          }
+
+          if (options.applyFailureOnCall?.call === applyCalls) {
+            return Effect.fail(options.applyFailureOnCall.error)
           }
 
           return Effect.sync(() => {
@@ -200,7 +212,9 @@ export function MailboxApiFake(
         Effect.sync(() => {
           log('currentState')
 
-          return state
+          return options.visible?.() === false
+            ? Option.none<CurrentState>()
+            : state
         }),
       purgeMailbox: (address) =>
         Effect.suspend(() => {

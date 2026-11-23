@@ -1,0 +1,292 @@
+import { EmailAddress } from '@mailbox/core'
+import { Effect, Option, Schema } from 'effect'
+
+import { CloudflareError } from './cloudflare-client'
+import type {
+  AccessPolicyInput,
+  AccessRule,
+  CloudflareShape
+} from './cloudflare-client'
+import {
+  accountError,
+  accountNotFound,
+  segment
+} from './cloudflare-live-api'
+import type { LiveApi } from './cloudflare-live-api'
+import { accountPermissions } from '../permissions'
+
+// Access sessions last a month.
+const sessionDuration = '720h'
+
+const rule = Schema.Struct({
+  email: Schema.optional(Schema.Struct({ email: Schema.String })),
+  service_token: Schema.optional(Schema.Struct({ token_id: Schema.String }))
+})
+const include = Schema.optional(Schema.Array(rule))
+
+// Only what the plan needs to read the people who are allowed in.
+const policyForPlan = Schema.Struct({ decision: Schema.String, include })
+const policyWithName = Schema.Struct({
+  decision: Schema.String,
+  id: Schema.String,
+  include,
+  name: Schema.String
+})
+const application = Schema.Struct({
+  aud: Schema.String,
+  domain: Schema.optional(Schema.String),
+  id: Schema.String
+})
+const applicationForPlan = Schema.Struct({
+  domain: Schema.optional(Schema.String),
+  id: Schema.String
+})
+const organization = Schema.Struct({ auth_domain: Schema.String })
+const serviceToken = Schema.Struct({
+  client_id: Schema.String,
+  client_secret: Schema.String,
+  id: Schema.String
+})
+const serviceTokenItem = Schema.Struct({
+  client_id: Schema.String,
+  id: Schema.String,
+  name: Schema.String
+})
+
+const decodeEmailAddress = Schema.decodeUnknownOption(EmailAddress)
+
+function encodeRule(item: AccessRule): unknown {
+  return item._tag === 'Email'
+    ? { email: { email: item.email } }
+    : { service_token: { token_id: item.tokenId } }
+}
+
+function encodePolicy(policy: AccessPolicyInput): unknown {
+  return {
+    decision: policy.decision,
+    include: policy.include.map(encodeRule),
+    name: policy.name
+  }
+}
+
+export function accessMethods(
+  api: LiveApi
+): Pick<
+  CloudflareShape,
+  | 'accessPolicies'
+  | 'accessPolicyEmails'
+  | 'accessTeamDomain'
+  | 'createAccessApplication'
+  | 'createAccessPolicy'
+  | 'createServiceToken'
+  | 'deleteServiceToken'
+  | 'findAccessApplication'
+  | 'revokeAccessSessions'
+  | 'serviceTokens'
+  | 'updateAccessPolicy'
+> {
+  const accessError = accountError(
+    'Access applications',
+    accountPermissions.accessApplications
+  )
+  const tokensError = accountError(
+    'Access service tokens',
+    accountPermissions.accessServiceTokens
+  )
+  const apps = `${api.account}/access/apps`
+
+  // Exact hostname, all pages.
+  const applicationsFor = <Item extends Schema.Constraint>(
+    item: Item,
+    hostname: string
+  ) =>
+    api.getAll(apps, item, 'Access applications', {
+      domain: hostname,
+      exact: 'true'
+    })
+
+  return {
+    // GET /accounts/:account/access/apps/:app/policies
+    accessPolicies: (applicationId) =>
+      api
+        .getAll(
+          `${apps}/${segment(applicationId)}/policies`,
+          policyWithName,
+          'Access policies'
+        )
+        .pipe(
+          Effect.map((policies) =>
+            policies.map((policy) => ({
+              decision: policy.decision,
+              id: policy.id,
+              name: policy.name,
+              serviceTokenIds: (policy.include ?? []).flatMap((item) =>
+                item.service_token === undefined
+                  ? []
+                  : [item.service_token.token_id]
+              )
+            }))
+          ),
+          Effect.mapError(accessError)
+        ),
+
+    // GET /accounts/:account/access/apps?domain=<hostname>&exact=true, then
+    // GET /accounts/:account/access/apps/:app/policies. Both paged.
+    accessPolicyEmails: () =>
+      Effect.gen(function* () {
+        const applications = yield* applicationsFor(
+          applicationForPlan,
+          api.hostname
+        )
+        const found = applications.find(
+          (candidate) => candidate.domain === api.hostname
+        )
+
+        if (found === undefined) {
+          return []
+        }
+
+        const policies = yield* api.getAll(
+          `${apps}/${segment(found.id)}/policies`,
+          policyForPlan,
+          'Access policies'
+        )
+
+        return policies
+          .filter((policy) => policy.decision === 'allow')
+          .flatMap((policy) => policy.include ?? [])
+          .flatMap((item) => {
+            const email =
+              item.email === undefined
+                ? undefined
+                : decodeEmailAddress(item.email.email)
+
+            return email?._tag === 'Some' ? [email.value] : []
+          })
+      }).pipe(Effect.mapError(accountNotFound)),
+
+    // GET /accounts/:account/access/organizations
+    accessTeamDomain: () =>
+      api.get(`${api.account}/access/organizations`, organization).pipe(
+        Effect.map((page) => page.result.auth_domain),
+        Effect.mapError((error) =>
+          error.kind === 'forbidden'
+            ? new CloudflareError({
+                kind: 'forbidden',
+                message: `The Cloudflare API token cannot read the Access organization. Add the permission ${accountPermissions.accessOrganization} to the token and run deploy again.`
+              })
+            : accountNotFound(error)
+        )
+      ),
+
+    // POST /accounts/:account/access/apps. A self-hosted application with a
+    // one month session.
+    createAccessApplication: (hostname) =>
+      api
+        .write(
+          'POST',
+          apps,
+          {
+            domain: hostname,
+            name: 'Mailbox',
+            session_duration: sessionDuration,
+            type: 'self_hosted'
+          },
+          application
+        )
+        .pipe(
+          Effect.map((created) => ({ audience: created.aud, id: created.id })),
+          Effect.mapError(accessError)
+        ),
+
+    // POST /accounts/:account/access/apps/:app/policies
+    createAccessPolicy: (applicationId, policy) =>
+      api
+        .write(
+          'POST',
+          `${apps}/${segment(applicationId)}/policies`,
+          encodePolicy(policy),
+          Schema.Unknown
+        )
+        .pipe(Effect.asVoid, Effect.mapError(accessError)),
+
+    // POST /accounts/:account/access/service_tokens. Never expires: the
+    // deploy credentials stop working silently otherwise.
+    createServiceToken: (name) =>
+      api
+        .write(
+          'POST',
+          `${api.account}/access/service_tokens`,
+          { duration: 'forever', name },
+          serviceToken
+        )
+        .pipe(
+          Effect.map((created) => ({
+            clientId: created.client_id,
+            clientSecret: created.client_secret,
+            id: created.id
+          })),
+          Effect.mapError(tokensError)
+        ),
+
+    // DELETE /accounts/:account/access/service_tokens/:token
+    deleteServiceToken: (token) =>
+      api
+        .remove(`${api.account}/access/service_tokens/${segment(token)}`)
+        .pipe(Effect.mapError(tokensError)),
+
+    // GET /accounts/:account/access/apps?domain=<hostname>&exact=true
+    findAccessApplication: (hostname) =>
+      applicationsFor(application, hostname).pipe(
+        Effect.map((applications) =>
+          Option.fromNullishOr(
+            applications.find((candidate) => candidate.domain === hostname)
+          ).pipe(
+            Option.map((found) => ({ audience: found.aud, id: found.id }))
+          )
+        ),
+        Effect.mapError(accessError)
+      ),
+
+    // POST /accounts/:account/access/organizations/revoke_user
+    revokeAccessSessions: (email) =>
+      api
+        .write(
+          'POST',
+          `${api.account}/access/organizations/revoke_user`,
+          { email },
+          Schema.Unknown
+        )
+        .pipe(Effect.asVoid, Effect.mapError(accessError)),
+
+    // GET /accounts/:account/access/service_tokens
+    serviceTokens: () =>
+      api
+        .getAll(
+          `${api.account}/access/service_tokens`,
+          serviceTokenItem,
+          'Access service tokens'
+        )
+        .pipe(
+          Effect.map((tokens) =>
+            tokens.map((token) => ({
+              clientId: token.client_id,
+              id: token.id,
+              name: token.name
+            }))
+          ),
+          Effect.mapError(tokensError)
+        ),
+
+    // PUT /accounts/:account/access/apps/:app/policies/:policy
+    updateAccessPolicy: (applicationId, policy, input) =>
+      api
+        .write(
+          'PUT',
+          `${apps}/${segment(applicationId)}/policies/${segment(policy)}`,
+          encodePolicy(input),
+          Schema.Unknown
+        )
+        .pipe(Effect.asVoid, Effect.mapError(accessError))
+  }
+}

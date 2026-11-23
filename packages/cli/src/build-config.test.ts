@@ -17,7 +17,9 @@ const template = {
   main: 'src/worker.ts',
   name: 'mailbox',
   r2_buckets: [{ binding: 'MAIL_STORE', bucket_name: 'mailbox-mail' }],
+  preview_urls: false,
   routes: [{ custom_domain: true, pattern: 'mail.placeholder.invalid' }],
+  workers_dev: false,
   vars: { ACCESS_AUDIENCE: '', AUTHENTICATION_HOST: 'x', DEPLOY_CLIENT_ID: '' }
 }
 
@@ -48,8 +50,12 @@ test('fills the placeholders and points the paths into the bundle', () => {
     ],
     main: '../../../pkg/bundle/worker/worker.js',
     name: 'mailbox',
+    // The uploaded Worker is exactly the built file.
+    no_bundle: true,
+    preview_urls: false,
     r2_buckets: [{ binding: 'MAIL_STORE', bucket_name: 'mailbox' }],
     routes: [{ custom_domain: true, pattern: 'mail.acme.dev' }],
+    workers_dev: false,
     vars: {
       ACCESS_AUDIENCE: 'aud',
       ACCESS_TEAM_DOMAIN: 'team.cloudflareaccess.com',

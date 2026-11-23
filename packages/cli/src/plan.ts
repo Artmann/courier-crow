@@ -8,7 +8,13 @@ import type {
 } from '@mailbox/core'
 import { Effect, Option } from 'effect'
 
-import { Cloudflare, CloudflareError } from './cloudflare/cloudflare-client'
+import {
+  Cloudflare,
+  CloudflareError,
+  workerName
+} from './cloudflare/cloudflare-client'
+import { resourceName } from './cloudflare/first-run'
+import { accountPermissions, zonePermissions } from './permissions'
 import {
   accessPolicyChange,
   DeployBlocked,
@@ -21,22 +27,33 @@ import type { CloudflareChange } from './cloudflare/cloudflare-state'
 import { MailboxApi, MailboxApiError } from './mailbox-api'
 import packageJson from '../package.json'
 
+// What deploying the app creates or reuses in the account.
+export interface AppResource {
+  _tag: 'AccessApplication' | 'Bucket' | 'Database' | 'Worker'
+  name: string
+  // replace: only for a Worker that is not ours, with --take-over.
+  state: 'create' | 'replace' | 'use'
+}
+
 export interface DeployPlan {
   app: 'deploy' | 'unchanged'
   cloudflare: readonly CloudflareChange[]
   // People the app has now, so a removal can show the name.
   currentPeople: readonly { email: EmailAddress; name: string }[]
   mail: readonly Change[]
+  // Empty unless the app is deployed.
+  resources: readonly AppResource[]
 }
 
 const emptyState: CurrentState = { domains: [], mailboxes: [], people: [] }
 
 export function missingPermissionMessage(domain: DomainName): string {
-  return `The Cloudflare API token is missing a permission for ${domain}. Create a token with Zone > DNS > Read, Zone > Email Routing Rules > Edit, Email Sending > Edit and Access: Apps and Policies > Edit, and set CLOUDFLARE_API_TOKEN.`
+  return `The Cloudflare API token is missing a permission for ${domain}. It needs ${zonePermissions.slice(1, 4).join(', ')} and ${zonePermissions[0]}. Update the token and run again.`
 }
 
-const accessPermissionMessage =
-  'The Cloudflare API token cannot read Access applications. Create a token with Access: Apps and Policies > Edit, and set CLOUDFLARE_API_TOKEN.'
+export const foreignWorkerMessage = `A Worker named ${workerName} already exists in this account and is not a Mailbox app. Deploying would replace it. Run deploy with --take-over to replace it, or rename that Worker.`
+
+const accessPermissionMessage = `The Cloudflare API token cannot manage Access applications in this account. Add the permission ${accountPermissions.accessApplications} to the token and run deploy again.`
 
 export function buildPlan(
   config: MailConfig,
@@ -86,7 +103,32 @@ export function buildPlan(
         })
       }
 
-      changes.push(...domainChanges(setup, options.takeOver))
+      // With --take-over the plan lists exactly what will be replaced, by id.
+      // Deploy deletes only those.
+      const foreign =
+        options.takeOver && hasExistingSetup(setup)
+          ? yield* Effect.gen(function* () {
+              const zone = { domain, id: setup.zoneId ?? '' }
+              const mxRecords = yield* cloudflare.foreignMxRecords(zone)
+              const rules = yield* cloudflare.routingRules(zone)
+
+              return {
+                mxRecords,
+                ruleIds: rules.map((rule) => rule.id)
+              }
+            }).pipe(
+              Effect.mapError((error) =>
+                error.kind === 'forbidden'
+                  ? new CloudflareError({
+                      kind: 'forbidden',
+                      message: missingPermissionMessage(domain)
+                    })
+                  : error
+              )
+            )
+          : undefined
+
+      changes.push(...domainChanges(setup, foreign))
     }
 
     // Domains that left the config stop receiving mail.
@@ -116,14 +158,52 @@ export function buildPlan(
       )
     )
 
+    const deploysApp =
+      Option.isNone(version) || version.value !== packageJson.version
+
+    // What deploying the app would create, reuse or replace.
+    const resources: AppResource[] = []
+
+    if (deploysApp) {
+      const database = yield* cloudflare.findDatabase(resourceName)
+      const bucket = yield* cloudflare.findBucket(resourceName)
+      const application = yield* cloudflare.findAccessApplication(
+        config.app.hostname
+      )
+      const worker = yield* cloudflare.workerExists(workerName)
+
+      resources.push(
+        {
+          _tag: 'Database',
+          name: resourceName,
+          state: Option.isSome(database) ? 'use' : 'create'
+        },
+        { _tag: 'Bucket', name: resourceName, state: bucket ? 'use' : 'create' },
+        {
+          _tag: 'AccessApplication',
+          name: config.app.hostname,
+          state: Option.isSome(application) ? 'use' : 'create'
+        }
+      )
+
+      // A Worker with our name that the app does not answer for, and that has
+      // no Access application of ours, belongs to someone else. (A first
+      // deploy that stopped half way has the Access application.)
+      if (worker && Option.isNone(version) && Option.isNone(application)) {
+        if (!options.takeOver) {
+          return yield* new DeployBlocked({ message: foreignWorkerMessage })
+        }
+
+        resources.push({ _tag: 'Worker', name: workerName, state: 'replace' })
+      }
+    }
+
     return {
-      app:
-        Option.isNone(version) || version.value !== packageJson.version
-          ? 'deploy'
-          : 'unchanged',
+      app: deploysApp ? 'deploy' : 'unchanged',
       cloudflare: changes,
       currentPeople: current.people,
-      mail: planChanges(desired, current)
+      mail: planChanges(desired, current),
+      resources
     }
   })
 }

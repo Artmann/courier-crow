@@ -6,11 +6,13 @@ import type { DomainSetup } from './cloudflare-state'
 // forbidden: the token is valid but lacks a permission (HTTP 403).
 // unauthorized: Cloudflare does not accept the token at all (HTTP 401 or an
 // invalid-token error code).
-// paidPlanRequired: Cloudflare says the feature needs the Workers Paid plan.
+// paidPlanRequired and alreadyExists: only the sending onboarding call says
+// these, see cloudflare-live-zone.ts.
 export class CloudflareError extends Schema.TaggedError<CloudflareError>()(
   'CloudflareError',
   {
     kind: Schema.Literals([
+      'alreadyExists',
       'forbidden',
       'notFound',
       'other',
@@ -37,6 +39,8 @@ export interface AccessPolicy {
   decision: string
   id: string
   name: string
+  // The service tokens this policy lets through.
+  serviceTokenIds: readonly string[]
 }
 
 export type AccessRule =
@@ -56,15 +60,27 @@ export interface ServiceToken {
   id: string
 }
 
-interface CloudflareShape {
+export interface ServiceTokenSummary {
+  clientId: string
+  id: string
+  name: string
+}
+
+export interface MxRecord {
+  host: string
+  id: string
+  priority: number
+}
+
+export interface CloudflareShape {
+  accessPolicies: (
+    application: string
+  ) => Effect.Effect<readonly AccessPolicy[], CloudflareError>
   // Empty when the Access application does not exist yet.
   accessPolicyEmails: () => Effect.Effect<
     readonly EmailAddress[],
     CloudflareError
   >
-  accessPolicies: (
-    application: string
-  ) => Effect.Effect<readonly AccessPolicy[], CloudflareError>
   accessTeamDomain: () => Effect.Effect<string, CloudflareError>
   createAccessApplication: (
     hostname: string
@@ -78,6 +94,7 @@ interface CloudflareShape {
   createServiceToken: (
     name: string
   ) => Effect.Effect<ServiceToken, CloudflareError>
+  // A record or rule that is gone already is not an error: notFound.
   deleteDnsRecord: (
     zone: Zone,
     record: string
@@ -86,6 +103,7 @@ interface CloudflareShape {
     zone: Zone,
     rule: string
   ) => Effect.Effect<void, CloudflareError>
+  deleteServiceToken: (token: string) => Effect.Effect<void, CloudflareError>
   disableCatchAll: (zone: Zone) => Effect.Effect<void, CloudflareError>
   domainSetup: (
     domain: DomainName
@@ -94,29 +112,35 @@ interface CloudflareShape {
   findAccessApplication: (
     hostname: string
   ) => Effect.Effect<Option.Option<AccessApplication>, CloudflareError>
+  findBucket: (name: string) => Effect.Effect<boolean, CloudflareError>
   // The id of the database, when there is one with that name.
   findDatabase: (
     name: string
   ) => Effect.Effect<Option.Option<string>, CloudflareError>
-  findBucket: (name: string) => Effect.Effect<boolean, CloudflareError>
   // MX records at the apex that Cloudflare Email Routing does not own.
   foreignMxRecords: (
     zone: Zone
-  ) => Effect.Effect<
-    readonly { content: string; id: string }[],
-    CloudflareError
-  >
+  ) => Effect.Effect<readonly MxRecord[], CloudflareError>
+  // Throws alreadyExists when the sending domain is onboarded already.
+  onboardSending: (zone: Zone) => Effect.Effect<void, CloudflareError>
+  // Ends the open Access sessions of one person.
+  revokeAccessSessions: (email: string) => Effect.Effect<void, CloudflareError>
   // Email Routing rules, not counting the catch-all rule.
   routingRules: (
     zone: Zone
   ) => Effect.Effect<readonly { id: string }[], CloudflareError>
-  onboardSending: (zone: Zone) => Effect.Effect<void, CloudflareError>
+  serviceTokens: () => Effect.Effect<
+    readonly ServiceTokenSummary[],
+    CloudflareError
+  >
   setCatchAll: (zone: Zone) => Effect.Effect<void, CloudflareError>
   updateAccessPolicy: (
     application: string,
     policy: string,
     input: AccessPolicyInput
   ) => Effect.Effect<void, CloudflareError>
+  // Whether a Worker with this name exists in the account.
+  workerExists: (name: string) => Effect.Effect<boolean, CloudflareError>
 }
 
 export class Cloudflare extends Context.Service<Cloudflare, CloudflareShape>()(
@@ -135,25 +159,47 @@ export interface CloudflareFakeOptions {
   // Names of buckets and databases that exist already.
   buckets?: readonly string[]
   databases?: readonly string[]
+  // A policy "Mailbox deploy" that lets this token id through.
+  deployPolicyTokenId?: string
   domains?: Readonly<Record<string, Partial<Omit<DomainSetup, 'domain'>>>>
   // Fails every call.
   failure?: CloudflareError
-  // Fails one method, by its name.
-  failures?: Readonly<Record<string, CloudflareError>>
+  // Fails one method, by its name, until the entry is deleted.
+  failures?: Record<string, CloudflareError>
+  // Fails one method on its nth call only. Calls are counted from 1 over the
+  // life of the fake.
+  failuresOnCall?: Record<string, { call: number; error: CloudflareError }>
+  serviceTokens?: readonly ServiceTokenSummary[]
   teamDomain?: string
+  // Names of Workers that exist already.
+  workers?: readonly string[]
 }
 
 interface FakeDomain {
   catchAllPointsToWorker: boolean
-  mxRecords: { content: string; id: string }[]
+  mxRecords: { host: string; id: string; priority: number }[]
   routingEnabled: boolean
   routingRules: { id: string }[]
   sendingOnboarded: boolean
   zoneId: string | null
 }
 
-interface FakePolicy extends AccessPolicy {
+export interface FakePolicy extends AccessPolicy {
   include: readonly AccessRule[]
+}
+
+// The live state of a fake, for tests that count what exists or change the
+// world while deploy waits for the person.
+export interface CloudflareFakeInspect {
+  addMxRecord: (domain: string, host: string) => void
+  applications: Map<string, AccessApplication>
+  buckets: Set<string>
+  databases: Map<string, string>
+  policies: FakePolicy[]
+  removeMxRecord: (domain: string, id: string) => void
+  revokedSessions: string[]
+  tokens: Map<string, ServiceTokenSummary>
+  workers: Set<string>
 }
 
 // A zone that exists and has nothing set up, unless the options say otherwise.
@@ -161,7 +207,8 @@ interface FakePolicy extends AccessPolicy {
 // Every call is added to `calls` in the order it happens.
 export function CloudflareFake(
   options: CloudflareFakeOptions = {},
-  calls: string[] = []
+  calls: string[] = [],
+  inspect: Partial<CloudflareFakeInspect> = {}
 ): Layer.Layer<Cloudflare> {
   const databases = new Map<string, string>(
     (options.databases ?? []).map((name) => [name, `database-${name}`])
@@ -170,20 +217,45 @@ export function CloudflareFake(
   const applications = new Map<string, AccessApplication>(
     Object.entries(options.accessApplications ?? {})
   )
-  const policies: FakePolicy[] = (options.accessPolicyEmails ?? []).length === 0
-    ? []
-    : [
-        {
-          decision: 'allow',
-          id: 'policy-seed',
-          include: (options.accessPolicyEmails ?? []).map((email) => ({
-            _tag: 'Email' as const,
-            email
-          })),
-          name: 'Mailbox people'
-        }
-      ]
+  const tokens = new Map<string, ServiceTokenSummary>(
+    (options.serviceTokens ?? []).map((token) => [token.id, token])
+  )
+  const workers = new Set<string>(options.workers ?? [])
+  const revokedSessions: string[] = []
+  const policies: FakePolicy[] = [
+    ...((options.accessPolicyEmails ?? []).length === 0
+      ? []
+      : [
+          {
+            decision: 'allow',
+            id: 'policy-seed',
+            include: (options.accessPolicyEmails ?? []).map((email) => ({
+              _tag: 'Email' as const,
+              email
+            })),
+            name: 'Mailbox people',
+            serviceTokenIds: []
+          }
+        ]),
+    ...(options.deployPolicyTokenId === undefined
+      ? []
+      : [
+          {
+            decision: 'non_identity',
+            id: 'policy-deploy-seed',
+            include: [
+              {
+                _tag: 'ServiceToken' as const,
+                tokenId: options.deployPolicyTokenId
+              }
+            ],
+            name: 'Mailbox deploy',
+            serviceTokenIds: [options.deployPolicyTokenId]
+          }
+        ])
+  ]
   const domains = new Map<string, FakeDomain>()
+  const callCounts = new Map<string, number>()
   let counter = 0
 
   const nextId = (prefix: string): string => {
@@ -202,9 +274,10 @@ export function CloudflareFake(
     const given = options.domains?.[domain]
     const created: FakeDomain = {
       catchAllPointsToWorker: given?.catchAllPointsToWorker ?? false,
-      mxRecords: (given?.foreignMxHosts ?? []).map((content, index) => ({
-        content,
-        id: `mx-${domain}-${index}`
+      mxRecords: (given?.foreignMxHosts ?? []).map((host, index) => ({
+        host,
+        id: `mx-${domain}-${index}`,
+        priority: 10 * (index + 1)
       })),
       routingEnabled: given?.routingEnabled ?? false,
       routingRules: Array.from(
@@ -223,22 +296,64 @@ export function CloudflareFake(
     return created
   }
 
+  inspect.addMxRecord = (domain, host) => {
+    const state = domainState(domain)
+
+    state.mxRecords.push({
+      host,
+      id: `mx-${domain}-late-${state.mxRecords.length}`,
+      priority: 99
+    })
+  }
+  inspect.removeMxRecord = (domain, id) => {
+    const state = domainState(domain)
+
+    state.mxRecords = state.mxRecords.filter((record) => record.id !== id)
+  }
+  inspect.applications = applications
+  inspect.buckets = buckets
+  inspect.databases = databases
+  inspect.policies = policies
+  inspect.revokedSessions = revokedSessions
+  inspect.tokens = tokens
+  inspect.workers = workers
+
   // Records the call, then fails or runs the change.
+  // `run` may return a CloudflareError to fail with it.
   const call = <Value>(
     method: string,
     detail: string,
-    run: () => Value,
+    run: () => Value | CloudflareError,
     failure: CloudflareError | undefined = options.failure
   ): Effect.Effect<Value, CloudflareError> =>
     Effect.suspend(() => {
       calls.push(detail === '' ? method : `${method} ${detail}`)
 
-      const failed = failure ?? options.failures?.[method]
+      const count = (callCounts.get(method) ?? 0) + 1
 
-      return failed === undefined
-        ? Effect.sync(run)
-        : Effect.fail(failed)
+      callCounts.set(method, count)
+
+      const onCall = options.failuresOnCall?.[method]
+      const failed =
+        failure ??
+        options.failures?.[method] ??
+        (onCall?.call === count ? onCall.error : undefined)
+
+      if (failed !== undefined) {
+        return Effect.fail(failed)
+      }
+
+      const result = run()
+
+      return result instanceof CloudflareError
+        ? Effect.fail(result)
+        : Effect.succeed(result)
     })
+
+  const gone = () =>
+    new CloudflareError({ kind: 'notFound', message: 'It is gone (HTTP 404).' })
+
+  const accessFailure = options.failure ?? options.accessFailure
 
   return Layer.succeed(
     Cloudflare,
@@ -248,8 +363,13 @@ export function CloudflareFake(
           'accessPolicies',
           application,
           () =>
-            policies.map(({ decision, id, name }) => ({ decision, id, name })),
-          options.failure ?? options.accessFailure
+            policies.map(({ decision, id, name, serviceTokenIds }) => ({
+              decision,
+              id,
+              name,
+              serviceTokenIds
+            })),
+          accessFailure
         ),
 
       accessPolicyEmails: () =>
@@ -261,7 +381,7 @@ export function CloudflareFake(
               .filter((policy) => policy.decision === 'allow')
               .flatMap((policy) => policy.include)
               .flatMap((rule) => (rule._tag === 'Email' ? [rule.email] : [])),
-          options.failure ?? options.accessFailure
+          accessFailure
         ),
 
       accessTeamDomain: () =>
@@ -269,7 +389,7 @@ export function CloudflareFake(
           'accessTeamDomain',
           '',
           () => options.teamDomain ?? 'acme.cloudflareaccess.com',
-          options.failure ?? options.accessFailure
+          accessFailure
         ),
 
       createAccessApplication: (hostname) =>
@@ -290,7 +410,10 @@ export function CloudflareFake(
             decision: policy.decision,
             id: nextId('policy'),
             include: policy.include,
-            name: policy.name
+            name: policy.name,
+            serviceTokenIds: policy.include.flatMap((rule) =>
+              rule._tag === 'ServiceToken' ? [rule.tokenId] : []
+            )
           })
         }),
 
@@ -312,6 +435,8 @@ export function CloudflareFake(
         call('createServiceToken', name, () => {
           const id = nextId('token')
 
+          tokens.set(id, { clientId: `client-${id}`, id, name })
+
           return {
             clientId: `client-${id}`,
             clientSecret: `secret-${id}`,
@@ -323,6 +448,10 @@ export function CloudflareFake(
         call('deleteDnsRecord', `${zone.domain} ${record}`, () => {
           const state = domainState(zone.domain)
 
+          if (!state.mxRecords.some((candidate) => candidate.id === record)) {
+            return gone()
+          }
+
           state.mxRecords = state.mxRecords.filter(
             (candidate) => candidate.id !== record
           )
@@ -332,9 +461,18 @@ export function CloudflareFake(
         call('deleteRoutingRule', `${zone.domain} ${rule}`, () => {
           const state = domainState(zone.domain)
 
+          if (!state.routingRules.some((candidate) => candidate.id === rule)) {
+            return gone()
+          }
+
           state.routingRules = state.routingRules.filter(
             (candidate) => candidate.id !== rule
           )
+        }),
+
+      deleteServiceToken: (token) =>
+        call('deleteServiceToken', token, () => {
+          tokens.delete(token)
         }),
 
       disableCatchAll: (zone) =>
@@ -349,7 +487,7 @@ export function CloudflareFake(
           return {
             catchAllPointsToWorker: state.catchAllPointsToWorker,
             domain,
-            foreignMxHosts: state.mxRecords.map((record) => record.content),
+            foreignMxHosts: state.mxRecords.map((record) => record.host),
             foreignRoutingRuleCount: state.routingRules.length,
             routingEnabled: state.routingEnabled,
             sendingOnboarded: state.sendingOnboarded,
@@ -367,7 +505,7 @@ export function CloudflareFake(
           'findAccessApplication',
           hostname,
           () => Option.fromNullishOr(applications.get(hostname)),
-          options.failure ?? options.accessFailure
+          accessFailure
         ),
 
       findBucket: (name) =>
@@ -379,19 +517,27 @@ export function CloudflareFake(
         ),
 
       foreignMxRecords: (zone) =>
-        call('foreignMxRecords', zone.domain, () => [
-          ...domainState(zone.domain).mxRecords
-        ]),
+        call('foreignMxRecords', zone.domain, () =>
+          domainState(zone.domain).mxRecords.map((record) => ({ ...record }))
+        ),
 
       onboardSending: (zone) =>
         call('onboardSending', zone.domain, () => {
           domainState(zone.domain).sendingOnboarded = true
         }),
 
+      revokeAccessSessions: (email) =>
+        call('revokeAccessSessions', email, () => {
+          revokedSessions.push(email)
+        }),
+
       routingRules: (zone) =>
         call('routingRules', zone.domain, () => [
           ...domainState(zone.domain).routingRules
         ]),
+
+      serviceTokens: () =>
+        call('serviceTokens', '', () => [...tokens.values()], accessFailure),
 
       setCatchAll: (zone) =>
         call('setCatchAll', zone.domain, () => {
@@ -405,8 +551,14 @@ export function CloudflareFake(
           if (found !== undefined) {
             found.include = input.include
             found.name = input.name
+            found.serviceTokenIds = input.include.flatMap((rule) =>
+              rule._tag === 'ServiceToken' ? [rule.tokenId] : []
+            )
           }
-        })
+        }),
+
+      workerExists: (name) =>
+        call('workerExists', name, () => workers.has(name))
     })
   )
 }

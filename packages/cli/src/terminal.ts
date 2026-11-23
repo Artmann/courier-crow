@@ -1,4 +1,4 @@
-import { createInterface } from 'node:readline/promises'
+import { createInterface } from 'node:readline'
 
 import { Context, Effect, Layer } from 'effect'
 
@@ -19,6 +19,9 @@ export class Terminal extends Context.Service<Terminal, TerminalShape>()(
 export interface TerminalFakeOptions {
   // The typed answers, one per question, in order.
   answers?: readonly string[]
+  // Runs when a question is asked, to change the world while the person
+  // thinks.
+  onAsk?: () => void
   stdinIsTerminal?: boolean
   stdoutIsTerminal?: boolean
 }
@@ -37,6 +40,7 @@ export function TerminalFake(
       ask: (question) =>
         Effect.sync(() => {
           lines.push(`? ${question}`)
+          options.onAsk?.()
 
           return answers.shift() ?? ''
         }),
@@ -53,22 +57,32 @@ export function TerminalFake(
 export const TerminalLive: Layer.Layer<Terminal> = Layer.succeed(
   Terminal,
   Terminal.of({
+    // A closed input and Ctrl+C answer with an empty string instead of
+    // waiting for ever.
     ask: (question) =>
-      Effect.promise(async () => {
-        const lines = createInterface({
-          input: process.stdin,
-          output: process.stdout
-        })
+      Effect.promise(
+        () =>
+          new Promise<string>((resolve) => {
+            const lines = createInterface({
+              input: process.stdin,
+              output: process.stdout
+            })
+            let answered = false
 
-        try {
-          return await lines.question(`${question} `)
-        } catch {
-          // The input ended before an answer.
-          return ''
-        } finally {
-          lines.close()
-        }
-      }),
+            const finish = (answer: string) => {
+              if (!answered) {
+                answered = true
+                resolve(answer)
+              }
+
+              lines.close()
+            }
+
+            lines.on('close', () => finish(''))
+            lines.on('SIGINT', () => finish(''))
+            lines.question(`${question} `, finish)
+          })
+      ),
     print: (text) =>
       Effect.sync(() => {
         console.log(text)

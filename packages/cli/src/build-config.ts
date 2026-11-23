@@ -1,4 +1,4 @@
-import { mkdir } from 'node:fs/promises'
+import { mkdir, stat } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 
 import { Effect } from 'effect'
@@ -22,6 +22,29 @@ export function bundlePaths(bundle: string) {
     main: join(bundle, 'worker', 'worker.js'),
     migrations: join(bundle, 'migrations')
   }
+}
+
+// Fails before anything is written when a part of the bundle is missing.
+export function checkBundle(bundle: string): Effect.Effect<void, DeployFailed> {
+  const paths = bundlePaths(bundle)
+
+  return Effect.forEach(
+    [
+      paths.config,
+      paths.main,
+      join(paths.assets, 'index.html'),
+      paths.migrations
+    ],
+    (path) =>
+      Effect.tryPromise({
+        try: () => stat(path),
+        catch: () =>
+          new DeployFailed({
+            message: `The mailbox package is incomplete (missing ${path}). Reinstall it and run deploy again.`
+          })
+      }),
+    { discard: true }
+  )
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -60,6 +83,8 @@ export function fillConfig(
       migrations_dir: from(paths.migrations)
     })),
     main: from(paths.main),
+    // The uploaded Worker is exactly the file the bundle script built.
+    no_bundle: true,
     r2_buckets: asRecords(config['r2_buckets']).map((bucket) => ({
       ...bucket,
       bucket_name: resourceName

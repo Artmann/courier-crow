@@ -1,0 +1,139 @@
+// Test helpers shared by the deploy tests: fakes that share one call log, and
+// a folder with a small bundle in it.
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+
+import { Effect, Layer, Option } from 'effect'
+import type { MailConfig } from '@mailbox/core'
+
+import { CloudflareFake } from './cloudflare/cloudflare-client'
+import type {
+  CloudflareFakeInspect,
+  CloudflareFakeOptions
+} from './cloudflare/cloudflare-client'
+import { deploy } from './deploy'
+import type { DeployOptions } from './deploy'
+import { MailboxApiFake } from './mailbox-api'
+import type {
+  MailboxApiFakeCalls,
+  MailboxApiFakeOptions
+} from './mailbox-api'
+import { TerminalFake } from './terminal'
+import type { TerminalFakeOptions } from './terminal'
+import { WranglerFake } from './wrangler'
+import type { WranglerError } from './wrangler'
+import packageJson from '../package.json'
+
+export const hostname = 'mail.acme.dev'
+
+const templatePath = resolve(
+  import.meta.dir,
+  '../../../apps/api/wrangler.jsonc'
+)
+
+// A temporary folder for the config file and a bundle next to it.
+export async function prepareDirectory(): Promise<{
+  bundleDirectory: string
+  directory: string
+}> {
+  const directory = await mkdtemp(join(tmpdir(), 'mailbox-deploy-'))
+  const bundleDirectory = join(directory, 'bundle')
+
+  await mkdir(join(bundleDirectory, 'worker'), { recursive: true })
+  await mkdir(join(bundleDirectory, 'web'))
+  await mkdir(join(bundleDirectory, 'migrations'))
+  await writeFile(
+    join(bundleDirectory, 'wrangler.jsonc'),
+    await readFile(templatePath, 'utf8')
+  )
+  await writeFile(join(bundleDirectory, 'worker', 'worker.js'), '')
+  await writeFile(join(bundleDirectory, 'web', 'index.html'), '')
+  await writeFile(join(bundleDirectory, 'migrations', '0001.sql'), '')
+
+  return { bundleDirectory, directory }
+}
+
+export interface World {
+  api: MailboxApiFakeOptions
+  // False: the app never answers, even after wrangler deploy.
+  appAnswers: boolean
+  bundleDirectory: string
+  calls: string[]
+  cloudflare: CloudflareFakeOptions
+  directory: string
+  logTerminal: boolean
+  options: Partial<DeployOptions>
+  // True: the state of the app stays hidden until wrangler deploy has run,
+  // like an app that rejects missing credentials.
+  stateNeedsDeploy: boolean
+  terminal: TerminalFakeOptions
+  wranglerFailures: Record<string, WranglerError>
+}
+
+// The app counts as deployed once wrangler deploy has run.
+export function setup(world: Partial<World> & { directory: string }) {
+  const calls = world.calls ?? []
+  // With logTerminal the printed lines and questions join the call log.
+  const lines: string[] = world.logTerminal === true ? calls : []
+  const inspect: Partial<CloudflareFakeInspect> = {}
+  const apiCalls: MailboxApiFakeCalls = {
+    appliedChanges: [],
+    log: calls,
+    purged: []
+  }
+  let deployed = false
+
+  // The answer before wrangler deploy has run.
+  const initialVersion = (): Option.Option<string> => {
+    const given = world.api?.version
+
+    return typeof given === 'function' ? given() : (given ?? Option.none())
+  }
+
+  const layer = Layer.mergeAll(
+    CloudflareFake(world.cloudflare, calls, inspect),
+    MailboxApiFake(
+      {
+        ...world.api,
+        ...(world.stateNeedsDeploy === true
+          ? { visible: () => deployed }
+          : {}),
+        version: () =>
+          deployed && world.appAnswers !== false
+            ? Option.some(packageJson.version)
+            : initialVersion()
+      },
+      apiCalls
+    ),
+    TerminalFake(world.terminal, lines),
+    WranglerFake(
+      {
+        failures: world.wranglerFailures ?? {},
+        onDeploy: () => {
+          deployed = true
+          inspect.workers?.add('mailbox')
+        }
+      },
+      calls
+    )
+  )
+
+  const run = (
+    target: MailConfig,
+    options: Partial<DeployOptions> = {}
+  ) =>
+    deploy(target, {
+      accountId: 'acct',
+      appWait: { everyMilliseconds: 1, upToMilliseconds: 20 },
+      bundleDirectory:
+        world.bundleDirectory ?? join(world.directory, 'bundle'),
+      directory: world.directory,
+      takeOver: false,
+      yes: true,
+      ...world.options,
+      ...options
+    }).pipe(Effect.provide(layer))
+
+  return { apiCalls, calls, inspect, layer, lines, run }
+}

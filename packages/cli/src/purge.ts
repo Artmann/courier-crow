@@ -50,7 +50,7 @@ export function purgeWithConfirmation(
   return Effect.gen(function* () {
     const terminal = yield* Terminal
 
-    if (!terminal.stdinIsTerminal) {
+    if (!terminal.stdinIsTerminal || !terminal.stdoutIsTerminal) {
       return yield* new PurgeRefused({ message: purgeNeedsTerminalMessage })
     }
 

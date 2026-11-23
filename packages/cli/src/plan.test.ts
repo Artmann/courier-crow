@@ -88,13 +88,53 @@ test('plans everything when nothing is deployed', async () => {
     app: 'deploy',
     cloudflare: [
       { _tag: 'EnableRouting', domain },
-      { _tag: 'OnboardSending', domain },
       { _tag: 'SetCatchAll', domain },
+      { _tag: 'OnboardSending', domain },
       { _tag: 'UpdateAccessPolicy', add: [chris, sam], remove: [] }
     ],
     currentPeople: [],
-    mail: planChanges(desired, { domains: [], mailboxes: [], people: [] })
+    mail: planChanges(desired, { domains: [], mailboxes: [], people: [] }),
+    resources: [
+      { _tag: 'Database', name: 'mailbox', state: 'create' },
+      { _tag: 'Bucket', name: 'mailbox', state: 'create' },
+      { _tag: 'AccessApplication', name: 'mail.acme.dev', state: 'create' }
+    ]
   })
+})
+
+test('plans to use what exists and to replace a foreign Worker', async () => {
+  const result = await plan(
+    {
+      accessApplications: {
+        'mail.acme.dev': { audience: 'a', id: 'application-0' }
+      },
+      buckets: ['mailbox'],
+      databases: ['mailbox'],
+      workers: ['mailbox']
+    },
+    { version: Option.some('0.0.0-old') }
+  )
+
+  expect(result.resources).toEqual([
+    { _tag: 'Database', name: 'mailbox', state: 'use' },
+    { _tag: 'Bucket', name: 'mailbox', state: 'use' },
+    { _tag: 'AccessApplication', name: 'mail.acme.dev', state: 'use' }
+  ])
+})
+
+const foreignWorker =
+  'A Worker named mailbox already exists in this account and is not a Mailbox app. Deploying would replace it. Run deploy with --take-over to replace it, or rename that Worker.'
+
+test('blocks a Worker named mailbox that is not ours', async () => {
+  expect(await failure({ workers: ['mailbox'] }, {})).toEqual(
+    new DeployBlocked({ message: foreignWorker })
+  )
+})
+
+test('plans to replace a foreign Worker with --take-over', async () => {
+  expect(
+    (await plan({ workers: ['mailbox'] }, {}, true)).resources.at(-1)
+  ).toEqual({ _tag: 'Worker', name: 'mailbox', state: 'replace' })
 })
 
 test('plans eight mail changes for the example config', async () => {
@@ -106,7 +146,8 @@ test('plans nothing when everything is in place', async () => {
     app: 'unchanged',
     cloudflare: [],
     currentPeople: desired.people,
-    mail: []
+    mail: [],
+    resources: []
   })
 })
 
@@ -208,11 +249,19 @@ test('blocks with one routing rule', async () => {
 
 test('plans an existing setup with --take-over', async () => {
   expect((await plan(existing, {}, true)).cloudflare).toEqual([
-    { _tag: 'ReplaceMxRecords', domain, hosts: ['aspmx.l.google.com'] },
-    { _tag: 'RemoveRoutingRules', count: 2, domain },
+    {
+      _tag: 'ReplaceMxRecords',
+      domain,
+      records: [{ host: 'aspmx.l.google.com', id: 'mx-acme.dev-0', priority: 10 }]
+    },
+    {
+      _tag: 'RemoveRoutingRules',
+      domain,
+      ruleIds: ['rule-acme.dev-0', 'rule-acme.dev-1']
+    },
     { _tag: 'EnableRouting', domain },
-    { _tag: 'OnboardSending', domain },
     { _tag: 'SetCatchAll', domain },
+    { _tag: 'OnboardSending', domain },
     { _tag: 'UpdateAccessPolicy', add: [chris, sam], remove: [] }
   ])
 })
@@ -227,7 +276,7 @@ test('explains a permission error', async () => {
     new CloudflareError({
       kind: 'forbidden',
       message:
-        'The Cloudflare API token is missing a permission for acme.dev. Create a token with Zone > DNS > Read, Zone > Email Routing Rules > Edit, Email Sending > Edit and Access: Apps and Policies > Edit, and set CLOUDFLARE_API_TOKEN.'
+        'The Cloudflare API token is missing a permission for acme.dev. It needs Zone > DNS > Edit, Zone > Email Routing Rules > Edit, Zone > Email Sending > Edit and Zone > Workers Routes > Edit. Update the token and run again.'
     })
   )
 })
@@ -248,7 +297,7 @@ test('explains a permission error on the Access reads', async () => {
     new CloudflareError({
       kind: 'forbidden',
       message:
-        'The Cloudflare API token cannot read Access applications. Create a token with Access: Apps and Policies > Edit, and set CLOUDFLARE_API_TOKEN.'
+        'The Cloudflare API token cannot manage Access applications in this account. Add the permission Account > Access: Apps and Policies > Edit to the token and run deploy again.'
     })
   )
 })

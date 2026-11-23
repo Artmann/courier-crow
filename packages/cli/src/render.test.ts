@@ -24,9 +24,15 @@ test('renders a first deploy', () => {
     currentPeople: [],
     cloudflare: [
       { _tag: 'EnableRouting', domain },
-      { _tag: 'OnboardSending', domain },
       { _tag: 'SetCatchAll', domain },
+      { _tag: 'OnboardSending', domain },
       { _tag: 'UpdateAccessPolicy', add: [chris, sam], remove: [] }
+    ],
+    resources: [
+      { _tag: 'Database', name: 'mailbox', state: 'create' },
+      { _tag: 'Bucket', name: 'mailbox', state: 'use' },
+      { _tag: 'AccessApplication', name: 'mail.acme.dev', state: 'create' },
+      { _tag: 'Worker', name: 'mailbox', state: 'replace' }
     ],
     mail: [
       { _tag: 'AddDomain', domain },
@@ -43,12 +49,16 @@ test('renders a first deploy', () => {
   expect(renderPlan(plan, config)).toEqual(
     [
       'App',
+      '  + create database mailbox',
+      '  ~ use existing bucket mailbox',
+      '  + create Access application for mail.acme.dev',
+      '  ~ replace existing Worker mailbox',
       '  + deploy mailbox app to mail.acme.dev',
       '',
       'acme.dev',
       '  + enable Email Routing',
-      '  + set up sending',
       '  + route all mail to the mailbox app',
+      '  + set up sending',
       '  + add domain',
       '  + add mailbox billing@acme.dev',
       '  + add mailbox hello@acme.dev',
@@ -71,6 +81,7 @@ test('renders removals, restores and renames', () => {
   const plan: DeployPlan = {
     app: 'unchanged',
     currentPeople: [{ email: sam, name: 'Sam' }],
+    resources: [],
     cloudflare: [
       { _tag: 'RemoveCatchAll', domain },
       { _tag: 'UpdateAccessPolicy', add: [], remove: [sam] }
@@ -107,7 +118,13 @@ test('renders removals, restores and renames', () => {
 test('renders an empty plan', () => {
   expect(
     renderPlan(
-      { app: 'unchanged', cloudflare: [], currentPeople: [], mail: [] },
+      {
+        app: 'unchanged',
+        cloudflare: [],
+        currentPeople: [],
+        mail: [],
+        resources: []
+      },
       config
     )
   ).toEqual('No changes. Everything matches mail.config.ts.')
@@ -122,13 +139,17 @@ test('says what --take-over replaces', () => {
           {
             _tag: 'ReplaceMxRecords',
             domain,
-            hosts: ['aspmx.l.google.com', 'alt1.aspmx.l.google.com']
+            records: [
+              { host: 'aspmx.l.google.com', id: 'r1', priority: 1 },
+              { host: 'alt1.aspmx.l.google.com', id: 'r2', priority: 5 }
+            ]
           },
-          { _tag: 'RemoveRoutingRules', count: 2, domain },
+          { _tag: 'RemoveRoutingRules', domain, ruleIds: ['a', 'b'] },
           { _tag: 'EnableRouting', domain }
         ],
         currentPeople: [],
-        mail: []
+        mail: [],
+        resources: []
       },
       config
     )
@@ -144,9 +165,10 @@ test('says what --take-over replaces', () => {
     renderPlan(
       {
         app: 'unchanged',
-        cloudflare: [{ _tag: 'RemoveRoutingRules', count: 1, domain }],
+        cloudflare: [{ _tag: 'RemoveRoutingRules', domain, ruleIds: ['a'] }],
         currentPeople: [],
-        mail: []
+        mail: [],
+        resources: []
       },
       config
     )
@@ -160,6 +182,7 @@ test('falls back to the email when the name of a removed person is unknown', () 
         app: 'unchanged',
         cloudflare: [],
         currentPeople: [],
+        resources: [],
         mail: [{ _tag: 'RemovePerson', email: sam }]
       },
       config

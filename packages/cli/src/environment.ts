@@ -5,6 +5,7 @@ import { Effect, Option, Schema } from 'effect'
 
 import { MailboxApiError } from './mailbox-api'
 import type { AccessCredentials } from './mailbox-api'
+import { tokenInstructions } from './permissions'
 
 export class MissingEnvironment extends Schema.TaggedError<MissingEnvironment>()(
   'MissingEnvironment',
@@ -25,7 +26,7 @@ export function readCloudflareSettings(
     ? Effect.succeed({ accountId, token })
     : Effect.fail(
         new MissingEnvironment({
-          message: `Set ${missing.join(' and ')} before running mailbox. Create a token in the Cloudflare dashboard under My Profile > API Tokens.`
+          message: `Set ${missing.join(' and ')} before running mailbox. ${tokenInstructions}`
         })
       )
 }

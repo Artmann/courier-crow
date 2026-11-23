@@ -132,7 +132,7 @@ test('says what is missing when D1 is forbidden', async () => {
     new CloudflareError({
       kind: 'forbidden',
       message:
-        'The Cloudflare API token cannot manage D1 databases in this account. Add the permission D1 Write to the token and run deploy again.'
+        'The Cloudflare API token cannot manage D1 databases in this account. Add the permission Account > D1 > Edit to the token and run deploy again.'
     })
   )
 })
@@ -167,7 +167,7 @@ test('creates a bucket and says what is missing when R2 is forbidden', async () 
     new CloudflareError({
       kind: 'forbidden',
       message:
-        'The Cloudflare API token cannot manage R2 buckets in this account. Add the permission Workers R2 Storage Write to the token and run deploy again.'
+        'The Cloudflare API token cannot manage R2 buckets in this account. Add the permission Account > Workers R2 Storage > Edit to the token and run deploy again.'
     })
   )
 })
@@ -222,7 +222,7 @@ test('says what is missing when Access is forbidden', async () => {
     new CloudflareError({
       kind: 'forbidden',
       message:
-        'The Cloudflare API token cannot manage Access applications in this account. Add the permission Access: Apps and Policies Write to the token and run deploy again.'
+        'The Cloudflare API token cannot manage Access applications in this account. Add the permission Account > Access: Apps and Policies > Edit to the token and run deploy again.'
     })
   )
 })
@@ -313,7 +313,7 @@ test('lists policies with their ids', async () => {
   })
 
   expect(await use(layer, (cloudflare) => cloudflare.accessPolicies('app-1'))).toEqual([
-    { decision: 'allow', id: 'policy-1', name: 'Mailbox people' }
+    { decision: 'allow', id: 'policy-1', name: 'Mailbox people', serviceTokenIds: [] }
   ])
 })
 
@@ -404,18 +404,30 @@ test('lists the other MX records and rules with their ids', async () => {
       body: {
         result: [
           { content: 'route1.mx.cloudflare.net', id: 'r1', name: 'acme.dev', type: 'MX' },
-          { content: 'aspmx.l.google.com', id: 'r2', name: 'acme.dev', type: 'MX' },
+          {
+            content: 'aspmx.l.google.com',
+            id: 'r2',
+            name: 'acme.dev',
+            priority: 10,
+            type: 'MX'
+          },
           { content: 'mx.other.example', id: 'r3', name: 'news.acme.dev', type: 'MX' }
         ]
       }
     },
     'GET /zones/zone-1/email/routing/rules': {
-      body: { result: [{ id: 'rule-1' }, { id: 'rule-2' }] }
+      body: {
+        result: [
+          { id: 'rule-1' },
+          { id: 'rule-2' },
+          { id: 'catch', matchers: [{ type: 'all' }] }
+        ]
+      }
     }
   })
 
   expect(await use(layer, (cloudflare) => cloudflare.foreignMxRecords(zone))).toEqual([
-    { content: 'aspmx.l.google.com', id: 'r2' }
+    { host: 'aspmx.l.google.com', id: 'r2', priority: 10 }
   ])
   expect(await use(layer, (cloudflare) => cloudflare.routingRules(zone))).toEqual([
     { id: 'rule-1' },
@@ -442,6 +454,162 @@ test('deletes a DNS record and a routing rule', async () => {
     'DELETE /zones/zone-1/dns_records/r2',
     'DELETE /zones/zone-1/email/routing/rules/rule-1'
   ])
+})
+
+test('reads a policy that lets a service token through', async () => {
+  const layer = cloudflareWith({
+    'GET /accounts/acct/access/apps/app-1/policies': {
+      body: {
+        result: [
+          {
+            decision: 'non_identity',
+            id: 'policy-2',
+            include: [{ service_token: { token_id: 'token-1' } }],
+            name: 'Mailbox deploy'
+          }
+        ]
+      }
+    }
+  })
+
+  expect(await use(layer, (cloudflare) => cloudflare.accessPolicies('app-1'))).toEqual([
+    {
+      decision: 'non_identity',
+      id: 'policy-2',
+      name: 'Mailbox deploy',
+      serviceTokenIds: ['token-1']
+    }
+  ])
+})
+
+test('lists service tokens and deletes one', async () => {
+  const sent: Sent[] = []
+  const layer = cloudflareWith(
+    {
+      'DELETE /accounts/acct/access/service_tokens/token-1': {
+        body: { result: { id: 'token-1' } }
+      },
+      'GET /accounts/acct/access/service_tokens': {
+        body: {
+          result: [{ client_id: 'id.access', id: 'token-1', name: 'mailbox deploy x' }]
+        }
+      }
+    },
+    sent
+  )
+
+  expect(await use(layer, (cloudflare) => cloudflare.serviceTokens())).toEqual([
+    { clientId: 'id.access', id: 'token-1', name: 'mailbox deploy x' }
+  ])
+  await use(layer, (cloudflare) => cloudflare.deleteServiceToken('token-1'))
+  expect(sent.at(-1)?.method).toEqual('DELETE')
+})
+
+test('says what is missing when service tokens are forbidden', async () => {
+  const layer = cloudflareWith({
+    'GET /accounts/acct/access/service_tokens': forbidden
+  })
+
+  expect(await failure(layer, (cloudflare) => cloudflare.serviceTokens())).toEqual(
+    new CloudflareError({
+      kind: 'forbidden',
+      message:
+        'The Cloudflare API token cannot manage Access service tokens in this account. Add the permission Account > Access: Service Tokens > Edit to the token and run deploy again.'
+    })
+  )
+})
+
+test('says what is missing when the Access organization cannot be read', async () => {
+  const layer = cloudflareWith({
+    'GET /accounts/acct/access/organizations': forbidden
+  })
+
+  expect(await failure(layer, (cloudflare) => cloudflare.accessTeamDomain())).toEqual(
+    new CloudflareError({
+      kind: 'forbidden',
+      message:
+        'The Cloudflare API token cannot read the Access organization. Add the permission Account > Access: Organizations, Identity Providers, and Groups > Read to the token and run deploy again.'
+    })
+  )
+})
+
+test('ends the open Access sessions of a person', async () => {
+  const sent: Sent[] = []
+  const layer = cloudflareWith(
+    {
+      'POST /accounts/acct/access/organizations/revoke_user': {
+        body: { result: true }
+      }
+    },
+    sent
+  )
+
+  await use(layer, (cloudflare) => cloudflare.revokeAccessSessions('old@example.com'))
+
+  expect(sent[0]?.body).toEqual({ email: 'old@example.com' })
+})
+
+test('checks whether a Worker exists', async () => {
+  const layer = cloudflareWith({
+    'GET /accounts/acct/workers/scripts/mailbox/settings': {
+      body: { result: {} }
+    }
+  })
+
+  expect(await use(layer, (cloudflare) => cloudflare.workerExists('mailbox'))).toEqual(true)
+  expect(await use(layer, (cloudflare) => cloudflare.workerExists('other'))).toEqual(false)
+  expect(
+    await failure(
+      cloudflareWith({
+        'GET /accounts/acct/workers/scripts/mailbox/settings': forbidden
+      }),
+      (cloudflare) => cloudflare.workerExists('mailbox')
+    )
+  ).toEqual(
+    new CloudflareError({
+      kind: 'forbidden',
+      message:
+        'The Cloudflare API token cannot manage Workers in this account. Add the permission Account > Workers Scripts > Edit to the token and run deploy again.'
+    })
+  )
+})
+
+test('encodes ids that go into a path', async () => {
+  const sent: Sent[] = []
+  const layer = cloudflareWith(
+    { 'DELETE /zones/zone-1/dns_records/a%2Fb': { body: { result: null } } },
+    sent
+  )
+
+  await use(layer, (cloudflare) => cloudflare.deleteDnsRecord(zone, 'a/b'))
+
+  expect(sent[0]?.path).toEqual('/zones/zone-1/dns_records/a%2Fb')
+})
+
+test('treats an already onboarded sending domain as alreadyExists', async () => {
+  const layer = cloudflareWith({
+    'POST /zones/zone-1/email/sending/subdomains': {
+      body: { errors: [{ code: 1, message: 'Subdomain already exists.' }] },
+      status: 409
+    }
+  })
+
+  expect(await failure(layer, (cloudflare) => cloudflare.onboardSending(zone))).toEqual(
+    new CloudflareError({ kind: 'alreadyExists', message: 'Subdomain already exists.' })
+  )
+})
+
+test('does not read a Workers Paid text outside the sending call', async () => {
+  const layer = cloudflareWith({
+    'POST /accounts/acct/d1/database': {
+      body: { errors: [{ code: 1, message: 'Needs the Workers Paid plan.' }] },
+      status: 400
+    }
+  })
+
+  expect((await failure(layer, (cloudflare) => cloudflare.createDatabase('mailbox'))).kind).toEqual(
+    'other'
+  )
 })
 
 test('maps an answer of the wrong shape to other', async () => {

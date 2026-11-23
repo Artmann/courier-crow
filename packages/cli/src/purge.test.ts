@@ -115,6 +115,31 @@ test('deletes nothing when the typed address does not match', async () => {
   expect(purged).toEqual([])
 })
 
+test('refuses when the output is not a terminal', async () => {
+  const { layer, lines, purged } = confirmed({ stdoutIsTerminal: false })
+
+  expect(
+    (
+      await Effect.runPromise(
+        purgeWithConfirmation(hello).pipe(Effect.flip, Effect.provide(layer))
+      )
+    ).message
+  ).toEqual(purgeNeedsTerminalMessage)
+  expect(lines).toEqual([])
+  expect(purged).toEqual([])
+})
+
+test('answers an input that ends like a wrong address', async () => {
+  const { layer, purged } = confirmed({ answers: [] })
+
+  expect(
+    await Effect.runPromise(
+      purgeWithConfirmation(hello).pipe(Effect.flip, Effect.provide(layer))
+    )
+  ).toBeInstanceOf(PurgeRefused)
+  expect(purged).toEqual([])
+})
+
 test('refuses without a terminal for input and does not ask', async () => {
   const { layer, lines, purged } = confirmed({ stdinIsTerminal: false })
 
