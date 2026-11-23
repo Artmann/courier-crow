@@ -1,4 +1,5 @@
 export * from './addresses'
+export * from './changes'
 export * from './config'
 export * from './desired-state'
 export * from './errors'

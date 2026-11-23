@@ -1,0 +1,190 @@
+import { Schema } from 'effect'
+
+import { DomainName, EmailAddress } from './addresses'
+import type { DesiredState } from './desired-state'
+
+export const CurrentState = Schema.Struct({
+  domains: Schema.Array(DomainName),
+  mailboxes: Schema.Array(
+    Schema.Struct({
+      address: EmailAddress,
+      domain: DomainName,
+      people: Schema.Array(EmailAddress),
+      state: Schema.Literals(['active', 'archived'])
+    })
+  ),
+  people: Schema.Array(Schema.Struct({ email: EmailAddress, name: Schema.String }))
+})
+export type CurrentState = typeof CurrentState.Type
+
+export const Change = Schema.Union([
+  Schema.TaggedStruct('AddDomain', { domain: DomainName }),
+  Schema.TaggedStruct('AddMailbox', {
+    address: EmailAddress,
+    domain: DomainName
+  }),
+  Schema.TaggedStruct('AddPerson', { email: EmailAddress, name: Schema.String }),
+  Schema.TaggedStruct('ArchiveMailbox', { address: EmailAddress }),
+  Schema.TaggedStruct('GrantAccess', {
+    mailbox: EmailAddress,
+    person: EmailAddress
+  }),
+  Schema.TaggedStruct('RemoveDomain', { domain: DomainName }),
+  Schema.TaggedStruct('RemovePerson', { email: EmailAddress }),
+  Schema.TaggedStruct('RenamePerson', {
+    email: EmailAddress,
+    name: Schema.String
+  }),
+  Schema.TaggedStruct('RestoreMailbox', { address: EmailAddress }),
+  Schema.TaggedStruct('RevokeAccess', {
+    mailbox: EmailAddress,
+    person: EmailAddress
+  })
+])
+export type Change = typeof Change.Type
+
+function compare(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+function sorted<Item>(
+  items: readonly Item[],
+  key: (item: Item) => string
+): Item[] {
+  return [...items].sort((left, right) => compare(key(left), key(right)))
+}
+
+export function planChanges(
+  desired: DesiredState,
+  current: CurrentState
+): readonly Change[] {
+  const currentDomains = new Set<string>(current.domains)
+  const currentMailboxes = new Map(
+    current.mailboxes.map((mailbox) => [mailbox.address, mailbox])
+  )
+  const currentPeople = new Map(
+    current.people.map((person) => [person.email, person])
+  )
+  const desiredDomains = new Set<string>(desired.domains)
+  const desiredMailboxes = new Map(
+    desired.mailboxes.map((mailbox) => [mailbox.address, mailbox])
+  )
+  const desiredPeople = new Map(
+    desired.people.map((person) => [person.email, person])
+  )
+
+  const addDomains = desired.domains
+    .filter((domain) => !currentDomains.has(domain))
+    .map((domain) => ({ _tag: 'AddDomain' as const, domain }))
+
+  const addPeople = desired.people
+    .filter((person) => !currentPeople.has(person.email))
+    .map((person) => ({
+      _tag: 'AddPerson' as const,
+      email: person.email,
+      name: person.name
+    }))
+
+  const renamePeople = desired.people.flatMap((person) => {
+    const existing = currentPeople.get(person.email)
+
+    return existing !== undefined && existing.name !== person.name
+      ? [
+          {
+            _tag: 'RenamePerson' as const,
+            email: person.email,
+            name: person.name
+          }
+        ]
+      : []
+  })
+
+  const addMailboxes = desired.mailboxes
+    .filter((mailbox) => !currentMailboxes.has(mailbox.address))
+    .map((mailbox) => ({
+      _tag: 'AddMailbox' as const,
+      address: mailbox.address,
+      domain: mailbox.domain
+    }))
+
+  const restoreMailboxes = desired.mailboxes
+    .filter(
+      (mailbox) => currentMailboxes.get(mailbox.address)?.state === 'archived'
+    )
+    .map((mailbox) => ({
+      _tag: 'RestoreMailbox' as const,
+      address: mailbox.address
+    }))
+
+  // Access changes for mailboxes that are active after the plan.
+  const grantAccess = desired.mailboxes.flatMap((mailbox) => {
+    const existing = new Set<string>(
+      currentMailboxes.get(mailbox.address)?.people ?? []
+    )
+
+    return mailbox.people
+      .filter((person) => !existing.has(person))
+      .map((person) => ({
+        _tag: 'GrantAccess' as const,
+        mailbox: mailbox.address,
+        person
+      }))
+  })
+
+  const revokeAccess = [
+    ...desired.mailboxes.flatMap((mailbox) => {
+      const wanted = new Set<string>(mailbox.people)
+
+      return (currentMailboxes.get(mailbox.address)?.people ?? [])
+        .filter((person) => !wanted.has(person))
+        .map((person) => ({
+          _tag: 'RevokeAccess' as const,
+          mailbox: mailbox.address,
+          person
+        }))
+    }),
+    ...current.mailboxes
+      .filter(
+        (mailbox) =>
+          mailbox.state === 'active' && !desiredMailboxes.has(mailbox.address)
+      )
+      .flatMap((mailbox) =>
+        mailbox.people.map((person) => ({
+          _tag: 'RevokeAccess' as const,
+          mailbox: mailbox.address,
+          person
+        }))
+      )
+  ]
+
+  const archiveMailboxes = current.mailboxes
+    .filter(
+      (mailbox) =>
+        mailbox.state === 'active' && !desiredMailboxes.has(mailbox.address)
+    )
+    .map((mailbox) => ({
+      _tag: 'ArchiveMailbox' as const,
+      address: mailbox.address
+    }))
+
+  const removePeople = current.people
+    .filter((person) => !desiredPeople.has(person.email))
+    .map((person) => ({ _tag: 'RemovePerson' as const, email: person.email }))
+
+  const removeDomains = current.domains
+    .filter((domain) => !desiredDomains.has(domain))
+    .map((domain) => ({ _tag: 'RemoveDomain' as const, domain }))
+
+  return [
+    ...sorted(addDomains, (change) => change.domain),
+    ...sorted(addPeople, (change) => change.email),
+    ...sorted(renamePeople, (change) => change.email),
+    ...sorted(addMailboxes, (change) => change.address),
+    ...sorted(restoreMailboxes, (change) => change.address),
+    ...sorted(grantAccess, (change) => `${change.mailbox}\n${change.person}`),
+    ...sorted(revokeAccess, (change) => `${change.mailbox}\n${change.person}`),
+    ...sorted(archiveMailboxes, (change) => change.address),
+    ...sorted(removePeople, (change) => change.email),
+    ...sorted(removeDomains, (change) => change.domain)
+  ]
+}
