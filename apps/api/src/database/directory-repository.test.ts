@@ -1,15 +1,21 @@
 import { expect, test } from 'bun:test'
 import { Effect, Layer, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
-import { EmailAddress } from '@mailbox/core'
+import { DomainName, EmailAddress } from '@mailbox/core'
 import type { Change } from '@mailbox/core'
 
-import { DirectoryRepository, MailboxNotArchived } from './directory-repository'
+import {
+  DirectoryRepository,
+  MailboxNotArchived,
+  MailboxNotFound
+} from './directory-repository'
 import { seedExampleDirectory, TestDatabase } from './test-database'
 
 const layer = DirectoryRepository.layer.pipe(Layer.provideMerge(TestDatabase))
 
+const decodeDomain = Schema.decodeUnknownSync(DomainName)
 const decodeEmail = Schema.decodeUnknownSync(EmailAddress)
+const acme = decodeDomain('acme.dev')
 const billing = decodeEmail('billing@acme.dev')
 const chris = decodeEmail('chris@example.com')
 const hello = decodeEmail('hello@acme.dev')
@@ -36,13 +42,13 @@ const exampleState = {
   ]
 }
 
-function run<A, E>(
-  program: Effect.Effect<A, E, DirectoryRepository | SqlClient>
-): Promise<A> {
+function run<Value, Failure>(
+  program: Effect.Effect<Value, Failure, DirectoryRepository | SqlClient>
+): Promise<Value> {
   return Effect.runPromise(
     Effect.scoped(
       program.pipe(Effect.provide(layer))
-    ) as Effect.Effect<A, E, never>
+    ) as Effect.Effect<Value, Failure, never>
   )
 }
 
@@ -60,12 +66,12 @@ test('applying the example plan gives the example current state', async () => {
 
 test('applying the same changes twice changes nothing', async () => {
   const changes: readonly Change[] = [
-    { _tag: 'AddDomain', domain: 'acme.dev' as never },
+    { _tag: 'AddDomain', domain: acme },
     { _tag: 'AddPerson', email: chris, name: 'Chris' },
-    { _tag: 'AddMailbox', address: hello, domain: 'acme.dev' as never },
+    { _tag: 'AddMailbox', address: hello, domain: acme },
     { _tag: 'GrantAccess', mailbox: hello, person: chris },
     { _tag: 'ArchiveMailbox', address: hello },
-    { _tag: 'RemoveDomain', domain: 'other.dev' as never }
+    { _tag: 'RemoveDomain', domain: decodeDomain('other.dev') }
   ]
 
   const states = await run(
@@ -175,6 +181,49 @@ test('purging an active mailbox fails with MailboxNotArchived', async () => {
   expect<unknown>(error).toEqual(new MailboxNotArchived({ address: hello }))
 })
 
+test('purging a mailbox that does not exist fails with MailboxNotFound', async () => {
+  const error = await run(
+    Effect.gen(function* () {
+      yield* seedExampleDirectory
+
+      return yield* Effect.flip(
+        (yield* DirectoryRepository).purgeMailbox(
+          decodeEmail('nobody@acme.dev')
+        )
+      )
+    })
+  )
+
+  expect<unknown>(error).toEqual(
+    new MailboxNotFound({ address: decodeEmail('nobody@acme.dev') })
+  )
+})
+
+test('findMailbox tells the state of a mailbox', async () => {
+  const states = await run(
+    Effect.gen(function* () {
+      const repository = yield* DirectoryRepository
+
+      yield* seedExampleDirectory
+      yield* repository.applyChanges([
+        { _tag: 'ArchiveMailbox', address: billing }
+      ])
+
+      return {
+        active: yield* repository.findMailbox(hello),
+        archived: yield* repository.findMailbox(billing),
+        missing: yield* repository.findMailbox(decodeEmail('nobody@acme.dev'))
+      }
+    })
+  )
+
+  expect<unknown>(states).toEqual({
+    active: Option.some('active'),
+    archived: Option.some('archived'),
+    missing: Option.none()
+  })
+})
+
 test('purging an archived mailbox removes its rows', async () => {
   const result = await run(
     Effect.gen(function* () {
@@ -185,13 +234,13 @@ test('purging an archived mailbox removes its rows', async () => {
       yield* repository.applyChanges([
         { _tag: 'ArchiveMailbox', address: billing }
       ])
-      const keys = yield* repository.purgeMailbox(billing)
+      const purged = yield* repository.purgeMailbox(billing)
       const state = yield* repository.currentState()
       const access = yield* sql<{ mailbox_address: string }>`
         SELECT mailbox_address FROM mailbox_access
       `
 
-      return { access, keys, state }
+      return { access, purged, state }
     })
   )
 
@@ -200,7 +249,7 @@ test('purging an archived mailbox removes its rows', async () => {
       { mailbox_address: 'hello@acme.dev' },
       { mailbox_address: 'hello@acme.dev' }
     ],
-    keys: [],
+    purged: { deletedMessages: 0 },
     state: {
       ...exampleState,
       mailboxes: [exampleState.mailboxes[1]]

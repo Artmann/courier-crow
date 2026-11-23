@@ -4,6 +4,8 @@ import { Clock, Context, Effect, Layer, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 import type { SqlError } from 'effect/sql/SqlError'
 
+import { timed } from './database-timeout'
+import type { DatabaseTimeout } from './database-timeout'
 import type {
   StoredMessage,
   StoredMessageDetails,
@@ -11,10 +13,21 @@ import type {
   ThreadWithMessages
 } from './types'
 
-// D1 has no transactions. saveMessage writes the thread, then the attachments,
-// and the message row last. The message row is the commit marker: the
-// duplicate check and every read look at message rows only, so a save that
-// fails midway shows nothing and saving the message again completes it.
+// D1 has no transactions, so saveMessage writes in an order where a failure
+// at any step shows nothing wrong and a retry completes the save:
+//
+//   1. Check that the thread, if it exists, belongs to the message's mailbox.
+//   2. Look for a duplicate (same mailbox and Message-ID) among message rows.
+//   3. Insert the thread if it is missing. It stays invisible: every read
+//      requires a message row in the thread.
+//   4. Replace the message's attachment rows.
+//   5. Write the message row. This is the commit marker. If another message
+//      with the same mailbox and Message-ID got there first, nothing is
+//      written, the empty rows from steps 3 and 4 are removed and the result
+//      is 'duplicate'.
+//   6. Only now update the existing thread's last_message_at and flags.
+//
+// Every public method fails with DatabaseTimeout after 10 seconds.
 
 export type {
   StoredMessage,
@@ -23,6 +36,11 @@ export type {
   ThreadWithMessages
 } from './types'
 
+export class ThreadInOtherMailbox extends Schema.TaggedError<ThreadInOtherMailbox>()(
+  'ThreadInOtherMailbox',
+  { mailbox: EmailAddress, threadId: Schema.String }
+) {}
+
 export interface ThreadQuery {
   cursor: string | null
   filter: 'archived' | 'open' | 'unread'
@@ -30,6 +48,7 @@ export interface ThreadQuery {
   search: string | null
 }
 
+const maxBodyBytes = 500_000
 const maxRfcIds = 50
 const pageSize = 50
 
@@ -56,6 +75,7 @@ interface MessageRow {
   html: string | null
   id: string
   is_parsed: number
+  is_truncated: number
   rfc_message_id: string | null
   sent_at: string | null
   state: StoredMessage['state']
@@ -101,6 +121,7 @@ function toStoredMessage(
     html: row.html,
     id: row.id as MessageId,
     isParsed: row.is_parsed === 1,
+    isTruncated: row.is_truncated === 1,
     rfcMessageId: row.rfc_message_id,
     sentAt: row.sent_at,
     state: row.state,
@@ -129,6 +150,34 @@ function messageTimes(
   }
 }
 
+// D1 limits a row to 2 MB and a message can be 25 MiB, so the text and the
+// HTML are cut at 500 KB each, measured in UTF-8 bytes. The cut never splits
+// a character.
+function limitBytes(value: string): { isTruncated: boolean; value: string } {
+  // A UTF-16 unit takes at most 3 bytes in UTF-8.
+  if (value.length * 3 <= maxBodyBytes) {
+    return { isTruncated: false, value }
+  }
+
+  const bytes = new TextEncoder().encode(value)
+
+  if (bytes.byteLength <= maxBodyBytes) {
+    return { isTruncated: false, value }
+  }
+
+  let end = maxBodyBytes
+
+  // Bytes of the form 10xxxxxx continue a character that started earlier.
+  while (end > 0 && ((bytes[end] ?? 0) & 0b1100_0000) === 0b1000_0000) {
+    end -= 1
+  }
+
+  return {
+    isTruncated: true,
+    value: new TextDecoder().decode(bytes.slice(0, end))
+  }
+}
+
 function encodeCursor(lastMessageAt: string, id: string): string {
   return btoa(JSON.stringify([lastMessageAt, id]))
 }
@@ -145,10 +194,12 @@ function readCursor(cursor: string): Option.Option<readonly [string, string]> {
   }
 }
 
-// Turns what a person typed into a safe FTS5 query: every word is quoted, so
-// operators and punctuation in the text have no special meaning.
+// Turns what a person typed into a safe FTS5 query: control characters are
+// dropped and every word is quoted, so operators and punctuation in the text
+// have no special meaning.
 function toSearchQuery(search: string): string | null {
   const words = search
+    .replaceAll(/\p{Cc}/gu, ' ')
     .split(/\s+/)
     .filter((word) => word !== '')
     .map((word) => `"${word.replaceAll('"', '""')}"`)
@@ -159,25 +210,31 @@ function toSearchQuery(search: string): string | null {
 interface ThreadRepositoryShape {
   findThread: (
     id: ThreadId
-  ) => Effect.Effect<Option.Option<ThreadWithMessages>, SqlError>
+  ) => Effect.Effect<
+    Option.Option<ThreadWithMessages>,
+    DatabaseTimeout | SqlError
+  >
   findThreadByRfcIds: (
     mailbox: EmailAddress,
     rfcIds: readonly string[]
-  ) => Effect.Effect<Option.Option<ThreadId>, SqlError>
+  ) => Effect.Effect<Option.Option<ThreadId>, DatabaseTimeout | SqlError>
   listThreads: (query: ThreadQuery) => Effect.Effect<
     { nextCursor: string | null; threads: readonly ThreadSummary[] },
-    SqlError
+    DatabaseTimeout | SqlError
   >
-  // The message row is written last. A failed save shows nothing, and saving
-  // the same message again completes it.
+  // Fails with ThreadInOtherMailbox, before writing anything, when the thread
+  // exists in another mailbox.
   saveMessage: (
     message: Message,
     extra: StoredMessageDetails
-  ) => Effect.Effect<'duplicate' | 'stored', SqlError>
+  ) => Effect.Effect<
+    'duplicate' | 'stored',
+    DatabaseTimeout | SqlError | ThreadInOtherMailbox
+  >
   setFlags: (
     id: ThreadId,
     flags: { isArchived?: boolean; isRead?: boolean }
-  ) => Effect.Effect<void, SqlError>
+  ) => Effect.Effect<void, DatabaseTimeout | SqlError>
 }
 
 export class ThreadRepository extends Context.Service<
@@ -191,7 +248,7 @@ export class ThreadRepository extends Context.Service<
         const sql = yield* SqlClient
 
         return ThreadRepository.of({
-          findThread: (id) =>
+          findThread: timed('findThread', (id: ThreadId) =>
             Effect.gen(function* () {
               const threads = yield* sql<{
                 id: string
@@ -211,11 +268,13 @@ export class ThreadRepository extends Context.Service<
 
               const messages = yield* sql<MessageRow>`
                 SELECT id, thread_id, state, rfc_message_id, from_address, from_name,
-                  to_json, cc_json, subject, text, html, is_parsed, authentication_json,
-                  failure_reason, created_at, sent_at
-                FROM messages WHERE thread_id = ${id}
+                  to_json, cc_json, subject, text, html, is_parsed, is_truncated,
+                  authentication_json, failure_reason, created_at, sent_at
+                FROM messages
+                WHERE thread_id = ${id} AND mailbox_address = ${thread.mailbox_address}
                 ORDER BY created_at, id
               `
+
               if (messages.length === 0) {
                 return Option.none()
               }
@@ -228,6 +287,7 @@ export class ThreadRepository extends Context.Service<
                 FROM attachments
                 JOIN messages ON messages.id = attachments.message_id
                 WHERE messages.thread_id = ${id}
+                  AND messages.mailbox_address = ${thread.mailbox_address}
                 ORDER BY attachments.id
               `
 
@@ -241,39 +301,43 @@ export class ThreadRepository extends Context.Service<
                 ),
                 subject: thread.subject
               })
-            }),
+            })
+          ),
 
-          findThreadByRfcIds: (mailbox, rfcIds) =>
-            Effect.gen(function* () {
-              // D1 allows 100 bound parameters per statement. A reply points
-              // at its parents first, so the first candidates are enough.
-              const candidates = rfcIds.slice(0, maxRfcIds)
+          findThreadByRfcIds: timed(
+            'findThreadByRfcIds',
+            (mailbox: EmailAddress, rfcIds: readonly string[]) =>
+              Effect.gen(function* () {
+                // D1 allows 100 bound parameters per statement. A reply points
+                // at its parents first, so the first candidates are enough.
+                const candidates = rfcIds.slice(0, maxRfcIds)
 
-              if (candidates.length === 0) {
-                return Option.none()
-              }
-
-              const rows = yield* sql<{
-                rfc_message_id: string
-                thread_id: string
-              }>`
-                SELECT rfc_message_id, thread_id FROM messages
-                WHERE mailbox_address = ${mailbox}
-                  AND ${sql.in('rfc_message_id', candidates)}
-              `
-
-              for (const rfcId of candidates) {
-                const match = rows.find((row) => row.rfc_message_id === rfcId)
-
-                if (match !== undefined) {
-                  return Option.some(match.thread_id as ThreadId)
+                if (candidates.length === 0) {
+                  return Option.none()
                 }
-              }
 
-              return Option.none()
-            }),
+                const rows = yield* sql<{
+                  rfc_message_id: string
+                  thread_id: string
+                }>`
+                  SELECT rfc_message_id, thread_id FROM messages
+                  WHERE mailbox_address = ${mailbox}
+                    AND ${sql.in('rfc_message_id', candidates)}
+                `
 
-          listThreads: (query) =>
+                for (const rfcId of candidates) {
+                  const match = rows.find((row) => row.rfc_message_id === rfcId)
+
+                  if (match !== undefined) {
+                    return Option.some(match.thread_id as ThreadId)
+                  }
+                }
+
+                return Option.none()
+              })
+          ),
+
+          listThreads: timed('listThreads', (query: ThreadQuery) =>
             Effect.gen(function* () {
               const conditions = [
                 sql`threads.mailbox_address = ${query.mailbox}`,
@@ -297,8 +361,8 @@ export class ThreadRepository extends Context.Service<
                 conditions.push(sql`threads.id IN (
                   SELECT messages.thread_id FROM messages
                   WHERE messages.mailbox_address = ${query.mailbox}
-                    AND messages.id IN (
-                      SELECT message_id FROM messages_search
+                    AND messages.rowid IN (
+                      SELECT rowid FROM messages_search
                       WHERE messages_search MATCH ${searchQuery}
                     )
                 )`)
@@ -339,12 +403,14 @@ export class ThreadRepository extends Context.Service<
                       from_name: string | null
                       thread_id: string
                     }>`
-                      SELECT thread_id, from_address, from_name FROM messages
-                      WHERE ${sql.in(
-                        'thread_id',
-                        page.map((row) => row.id)
-                      )}
-                      ORDER BY created_at, id
+                      SELECT messages.thread_id AS thread_id,
+                        messages.from_address AS from_address,
+                        messages.from_name AS from_name
+                      FROM messages
+                      JOIN threads ON threads.id = messages.thread_id
+                        AND threads.mailbox_address = messages.mailbox_address
+                      WHERE messages.thread_id IN ${sql.in(page.map((row) => row.id))}
+                      ORDER BY messages.created_at, messages.id
                     `
 
               return {
@@ -366,114 +432,158 @@ export class ThreadRepository extends Context.Service<
                   subject: row.subject
                 }))
               }
-            }),
+            })
+          ),
 
-          saveMessage: (message, extra) =>
-            Effect.gen(function* () {
-              if (extra.rfcMessageId !== null) {
-                const duplicates = yield* sql<{ id: string }>`
-                  SELECT id FROM messages
-                  WHERE mailbox_address = ${message.mailbox}
-                    AND rfc_message_id = ${extra.rfcMessageId}
-                    AND id <> ${message.id}
+          saveMessage: timed(
+            'saveMessage',
+            (message: Message, extra: StoredMessageDetails) =>
+              Effect.gen(function* () {
+                const owners = yield* sql<{ mailbox_address: string }>`
+                  SELECT mailbox_address FROM threads WHERE id = ${message.threadId}
+                `
+                const owner = owners[0]
+
+                if (owner !== undefined && owner.mailbox_address !== message.mailbox) {
+                  return yield* Effect.fail(
+                    new ThreadInOtherMailbox({
+                      mailbox: message.mailbox,
+                      threadId: message.threadId
+                    })
+                  )
+                }
+
+                if (extra.rfcMessageId !== null) {
+                  const duplicates = yield* sql<{ id: string }>`
+                    SELECT id FROM messages
+                    WHERE mailbox_address = ${message.mailbox}
+                      AND rfc_message_id = ${extra.rfcMessageId}
+                      AND id <> ${message.id}
+                  `
+
+                  if (duplicates.length > 0) {
+                    return 'duplicate' as const
+                  }
+                }
+
+                const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+                const { createdAt, sentAt } = messageTimes(message, now)
+                const isReceived = message.state === 'received' ? 1 : 0
+                const text = limitBytes(message.text)
+                const html = limitBytes(
+                  message.state === 'received' ? (message.html ?? '') : ''
+                )
+                const hasHtml =
+                  message.state === 'received' && message.html !== null
+                const isTruncated = text.isTruncated || html.isTruncated
+
+                yield* sql`
+                  INSERT INTO threads (
+                    id, mailbox_address, subject, last_message_at, is_read, is_archived
+                  ) VALUES (
+                    ${message.threadId}, ${message.mailbox}, ${message.subject},
+                    ${sentAt ?? createdAt}, ${isReceived === 1 ? 0 : 1}, 0
+                  )
+                  ON CONFLICT (id) DO NOTHING
                 `
 
-                if (duplicates.length > 0) {
-                  return 'duplicate' as const
+                yield* sql`DELETE FROM attachments WHERE message_id = ${message.id}`
+
+                for (const attachment of extra.attachments) {
+                  yield* sql`
+                    INSERT INTO attachments (
+                      id, message_id, mailbox_address, filename, content_type,
+                      size_in_bytes, storage_key
+                    ) VALUES (
+                      ${attachment.id}, ${message.id}, ${message.mailbox},
+                      ${attachment.filename}, ${attachment.contentType},
+                      ${attachment.sizeInBytes}, ${attachment.storageKey}
+                    )
+                  `
                 }
-              }
 
-              const now = new Date(yield* Clock.currentTimeMillis).toISOString()
-              const { createdAt, sentAt } = messageTimes(message, now)
-              const isReceived = message.state === 'received'
-
-              yield* sql`
-                INSERT INTO threads (
-                  id, mailbox_address, subject, last_message_at, is_read, is_archived
-                ) VALUES (
-                  ${message.threadId}, ${message.mailbox}, ${message.subject},
-                  ${sentAt ?? createdAt}, ${isReceived ? 0 : 1}, 0
-                )
-                ON CONFLICT (id) DO UPDATE SET
-                  last_message_at = max(threads.last_message_at, excluded.last_message_at),
-                  is_read = CASE WHEN ${isReceived ? 1 : 0} = 1 THEN 0 ELSE threads.is_read END,
-                  is_archived = CASE WHEN ${isReceived ? 1 : 0} = 1 THEN 0 ELSE threads.is_archived END
-              `
-
-              yield* sql`DELETE FROM attachments WHERE message_id = ${message.id}`
-
-              for (const attachment of extra.attachments) {
-                yield* sql`
-                  INSERT INTO attachments (
-                    id, message_id, mailbox_address, filename, content_type,
-                    size_in_bytes, storage_key
+                const written = yield* sql<{ id: string }>`
+                  INSERT INTO messages (
+                    id, thread_id, mailbox_address, state, rfc_message_id, in_reply_to,
+                    references_json, from_address, from_name, to_json, cc_json, subject,
+                    text, html, raw_key, is_parsed, is_truncated, authentication_json,
+                    provider_message_id, failure_reason, created_by, created_at, sent_at
                   ) VALUES (
-                    ${attachment.id}, ${message.id}, ${message.mailbox},
-                    ${attachment.filename}, ${attachment.contentType},
-                    ${attachment.sizeInBytes}, ${attachment.storageKey}
+                    ${message.id}, ${message.threadId}, ${message.mailbox}, ${message.state},
+                    ${extra.rfcMessageId}, ${extra.inReplyTo},
+                    ${JSON.stringify(extra.references)}, ${message.from.address},
+                    ${message.from.name}, ${JSON.stringify(message.to)},
+                    ${JSON.stringify(message.cc)}, ${message.subject}, ${text.value},
+                    ${hasHtml ? html.value : null},
+                    ${extra.rawKey},
+                    ${message.state === 'received' ? (message.isParsed ? 1 : 0) : 1},
+                    ${isTruncated ? 1 : 0},
+                    ${extra.authentication === null ? null : JSON.stringify(extra.authentication)},
+                    ${message.state === 'sent' ? message.providerMessageId : null},
+                    ${message.state === 'failed' ? message.reason : null},
+                    ${extra.createdBy}, ${createdAt}, ${sentAt}
                   )
                   ON CONFLICT (id) DO UPDATE SET
-                    message_id = excluded.message_id,
-                    mailbox_address = excluded.mailbox_address,
-                    filename = excluded.filename,
-                    content_type = excluded.content_type,
-                    size_in_bytes = excluded.size_in_bytes,
-                    storage_key = excluded.storage_key
+                    state = excluded.state,
+                    rfc_message_id = excluded.rfc_message_id,
+                    in_reply_to = excluded.in_reply_to,
+                    references_json = excluded.references_json,
+                    from_address = excluded.from_address,
+                    from_name = excluded.from_name,
+                    to_json = excluded.to_json,
+                    cc_json = excluded.cc_json,
+                    subject = excluded.subject,
+                    text = excluded.text,
+                    html = excluded.html,
+                    raw_key = excluded.raw_key,
+                    is_parsed = excluded.is_parsed,
+                    is_truncated = excluded.is_truncated,
+                    authentication_json = excluded.authentication_json,
+                    provider_message_id = excluded.provider_message_id,
+                    failure_reason = excluded.failure_reason,
+                    created_by = excluded.created_by,
+                    sent_at = excluded.sent_at
+                  ON CONFLICT (mailbox_address, rfc_message_id) DO NOTHING
+                  RETURNING id
                 `
-              }
 
-              // The message row goes last: it is what makes the save visible.
-              yield* sql`
-                INSERT INTO messages (
-                  id, thread_id, mailbox_address, state, rfc_message_id, in_reply_to,
-                  references_json, from_address, from_name, to_json, cc_json, subject,
-                  text, html, raw_key, is_parsed, authentication_json,
-                  provider_message_id, failure_reason, created_by, created_at, sent_at
-                ) VALUES (
-                  ${message.id}, ${message.threadId}, ${message.mailbox}, ${message.state},
-                  ${extra.rfcMessageId}, ${extra.inReplyTo},
-                  ${JSON.stringify(extra.references)}, ${message.from.address},
-                  ${message.from.name}, ${JSON.stringify(message.to)},
-                  ${JSON.stringify(message.cc)}, ${message.subject}, ${message.text},
-                  ${message.state === 'received' ? message.html : null},
-                  ${extra.rawKey},
-                  ${message.state === 'received' ? (message.isParsed ? 1 : 0) : 1},
-                  ${extra.authentication === null ? null : JSON.stringify(extra.authentication)},
-                  ${message.state === 'sent' ? message.providerMessageId : null},
-                  ${message.state === 'failed' ? message.reason : null},
-                  ${extra.createdBy}, ${createdAt}, ${sentAt}
-                )
-                ON CONFLICT (id) DO UPDATE SET
-                  state = excluded.state,
-                  rfc_message_id = excluded.rfc_message_id,
-                  in_reply_to = excluded.in_reply_to,
-                  references_json = excluded.references_json,
-                  from_address = excluded.from_address,
-                  from_name = excluded.from_name,
-                  to_json = excluded.to_json,
-                  cc_json = excluded.cc_json,
-                  subject = excluded.subject,
-                  text = excluded.text,
-                  html = excluded.html,
-                  raw_key = excluded.raw_key,
-                  is_parsed = excluded.is_parsed,
-                  authentication_json = excluded.authentication_json,
-                  provider_message_id = excluded.provider_message_id,
-                  failure_reason = excluded.failure_reason,
-                  created_by = excluded.created_by,
-                  sent_at = excluded.sent_at
-              `
+                if (written.length === 0) {                  yield* sql`
+                    DELETE FROM attachments
+                    WHERE message_id = ${message.id}
+                      AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.id = ${message.id})
+                  `
+                  yield* sql`
+                    DELETE FROM threads
+                    WHERE id = ${message.threadId}
+                      AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.thread_id = threads.id)
+                  `
 
-              return 'stored' as const
-            }),
+                  return 'duplicate' as const
+                }
 
-          setFlags: (id, flags) =>
-            sql`
-              UPDATE threads SET
-                is_archived = coalesce(${flags.isArchived === undefined ? null : flags.isArchived ? 1 : 0}, is_archived),
-                is_read = coalesce(${flags.isRead === undefined ? null : flags.isRead ? 1 : 0}, is_read)
-              WHERE id = ${id}
-            `.pipe(Effect.asVoid)
+                yield* sql`
+                  UPDATE threads SET
+                    last_message_at = max(last_message_at, ${sentAt ?? createdAt}),
+                    is_read = CASE WHEN ${isReceived} = 1 THEN 0 ELSE is_read END,
+                    is_archived = CASE WHEN ${isReceived} = 1 THEN 0 ELSE is_archived END
+                  WHERE id = ${message.threadId}
+                    AND mailbox_address = ${message.mailbox}
+                `
+
+                return 'stored' as const
+              })
+          ),
+
+          setFlags: timed(
+            'setFlags',
+            (id: ThreadId, flags: { isArchived?: boolean; isRead?: boolean }) =>
+              sql`
+                UPDATE threads SET
+                  is_archived = coalesce(${flags.isArchived === undefined ? null : flags.isArchived ? 1 : 0}, is_archived),
+                  is_read = coalesce(${flags.isRead === undefined ? null : flags.isRead ? 1 : 0}, is_read)
+                WHERE id = ${id}
+              `.pipe(Effect.asVoid)
+          )
         })
       })
     )

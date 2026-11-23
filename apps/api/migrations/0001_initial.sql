@@ -60,6 +60,7 @@ CREATE TABLE messages (
   html TEXT,
   raw_key TEXT,
   is_parsed INTEGER NOT NULL DEFAULT 1,
+  is_truncated INTEGER NOT NULL DEFAULT 0,
   authentication_json TEXT,
   provider_message_id TEXT,
   failure_reason TEXT,
@@ -90,8 +91,9 @@ CREATE INDEX attachments_by_message ON attachments (message_id);
 CREATE INDEX attachments_by_mailbox ON attachments (mailbox_address);
 -- statement-breakpoint
 
+-- The search row has the same rowid as the message row, so the triggers find
+-- it by rowid and never scan the index. An upsert keeps the message's rowid.
 CREATE VIRTUAL TABLE messages_search USING fts5 (
-  message_id UNINDEXED,
   subject,
   from_address,
   from_name,
@@ -101,20 +103,20 @@ CREATE VIRTUAL TABLE messages_search USING fts5 (
 
 CREATE TRIGGER messages_search_insert AFTER INSERT ON messages
 BEGIN
-  INSERT INTO messages_search (message_id, subject, from_address, from_name, text)
-  VALUES (new.id, new.subject, new.from_address, coalesce(new.from_name, ''), new.text);
+  INSERT INTO messages_search (rowid, subject, from_address, from_name, text)
+  VALUES (new.rowid, new.subject, new.from_address, coalesce(new.from_name, ''), new.text);
 END;
 -- statement-breakpoint
 
 CREATE TRIGGER messages_search_update AFTER UPDATE ON messages
 BEGIN
-  DELETE FROM messages_search WHERE message_id = old.id;
-  INSERT INTO messages_search (message_id, subject, from_address, from_name, text)
-  VALUES (new.id, new.subject, new.from_address, coalesce(new.from_name, ''), new.text);
+  DELETE FROM messages_search WHERE rowid = old.rowid;
+  INSERT INTO messages_search (rowid, subject, from_address, from_name, text)
+  VALUES (new.rowid, new.subject, new.from_address, coalesce(new.from_name, ''), new.text);
 END;
 -- statement-breakpoint
 
 CREATE TRIGGER messages_search_delete AFTER DELETE ON messages
 BEGIN
-  DELETE FROM messages_search WHERE message_id = old.id;
+  DELETE FROM messages_search WHERE rowid = old.rowid;
 END;

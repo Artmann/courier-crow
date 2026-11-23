@@ -8,13 +8,14 @@ export class StorageError extends Schema.TaggedError<StorageError>()(
 
 interface RawMailStoreShape {
   delete: (keys: readonly string[]) => Effect.Effect<void, StorageError>
+  // Deletes every object whose key starts with the prefix. Callers end the
+  // prefix with "/" so one mailbox never matches another.
+  deleteByPrefix: (prefix: string) => Effect.Effect<void, StorageError>
   get: (
     key: string
   ) => Effect.Effect<Option.Option<ReadableStream>, StorageError>
-  put: (
-    key: string,
-    body: ReadableStream | Uint8Array
-  ) => Effect.Effect<void, StorageError>
+  // Bytes only: R2 refuses a stream when it does not know the length.
+  put: (key: string, body: Uint8Array) => Effect.Effect<void, StorageError>
 }
 
 export class RawMailStore extends Context.Service<
@@ -36,6 +37,15 @@ export const RawMailStoreMemory: Layer.Layer<RawMailStore> = Layer.sync(
           }
         }),
 
+      deleteByPrefix: (prefix) =>
+        Effect.sync(() => {
+          for (const key of [...objects.keys()]) {
+            if (key.startsWith(prefix)) {
+              objects.delete(key)
+            }
+          }
+        }),
+
       get: (key) =>
         Effect.sync(() => {
           const body = objects.get(key)
@@ -46,31 +56,19 @@ export const RawMailStoreMemory: Layer.Layer<RawMailStore> = Layer.sync(
         }),
 
       put: (key, body) =>
-        Effect.tryPromise({
-          try: async () => {
-            objects.set(
-              key,
-              body instanceof Uint8Array
-                ? body
-                : new Uint8Array(await new Response(body).arrayBuffer())
-            )
-          },
-          catch: () =>
-            new StorageError({
-              message: `Could not store "${key}". Try again.`
-            })
+        Effect.sync(() => {
+          objects.set(key, body)
         })
     })
   }
 )
 
-const timeout = '30 seconds'
 const deleteBatchSize = 1000
 
-function guarded<A>(
+function guarded<Value>(
   action: string,
-  run: () => Promise<A>
-): Effect.Effect<A, StorageError> {
+  run: () => Promise<Value>
+): Effect.Effect<Value, StorageError> {
   return Effect.tryPromise({
     try: run,
     catch: (cause) =>
@@ -81,7 +79,7 @@ function guarded<A>(
       })
   }).pipe(
     Effect.timeoutOrElse({
-      duration: timeout,
+      duration: '30 seconds',
       orElse: () =>
         Effect.fail(
           new StorageError({
@@ -100,12 +98,42 @@ export const RawMailStoreR2 = (bucket: R2Bucket): Layer.Layer<RawMailStore> =>
         Effect.forEach(
           Array.from(
             { length: Math.ceil(keys.length / deleteBatchSize) },
-            (_, index) =>
+            (unused, index) =>
               keys.slice(index * deleteBatchSize, (index + 1) * deleteBatchSize)
           ),
           (batch) => guarded('delete messages', () => bucket.delete([...batch])),
           { discard: true }
         ),
+
+      deleteByPrefix: (prefix) =>
+        Effect.gen(function* () {
+          let cursor: string | undefined = undefined
+          let isDone = false
+
+          while (!isDone) {
+            const page: { cursor?: string; keys: string[]; truncated: boolean } =
+              yield* guarded('list messages', async () => {
+                const listed = await bucket.list({
+                  ...(cursor === undefined ? {} : { cursor }),
+                  limit: deleteBatchSize,
+                  prefix
+                })
+
+                return {
+                  ...(listed.truncated ? { cursor: listed.cursor } : {}),
+                  keys: listed.objects.map((object) => object.key),
+                  truncated: listed.truncated
+                }
+              })
+
+            if (page.keys.length > 0) {
+              yield* guarded('delete messages', () => bucket.delete(page.keys))
+            }
+
+            cursor = page.cursor
+            isDone = !page.truncated
+          }
+        }),
 
       get: (key) =>
         guarded('read a message', () => bucket.get(key)).pipe(
@@ -117,11 +145,8 @@ export const RawMailStoreR2 = (bucket: R2Bucket): Layer.Layer<RawMailStore> =>
         ),
 
       put: (key, body) =>
-        guarded('save a message', () =>
-          bucket.put(
-            key,
-            body as unknown as Parameters<R2Bucket['put']>[1]
-          )
-        ).pipe(Effect.asVoid)
+        guarded('save a message', () => bucket.put(key, body)).pipe(
+          Effect.asVoid
+        )
     })
   )

@@ -23,6 +23,8 @@ export interface StoredMessage {
   html: string | null
   id: MessageId
   isParsed: boolean
+  // True when the text or the HTML was cut at 500 KB.
+  isTruncated: boolean
   rfcMessageId: string | null
   sentAt: string | null
   state: 'draft' | 'failed' | 'queued' | 'received' | 'sent'

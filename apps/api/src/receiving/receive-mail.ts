@@ -8,9 +8,13 @@ import type { MessageId, ReceivedMessage, ThreadId } from '@mailbox/core'
 import { Effect, Option, Schema } from 'effect'
 import type { SqlError } from 'effect/sql/SqlError'
 
+import type { DatabaseTimeout } from '../database/database-timeout'
 import { DirectoryRepository } from '../database/directory-repository'
 import { ThreadRepository } from '../database/thread-repository'
-import type { StoredMessageDetails } from '../database/thread-repository'
+import type {
+  StoredMessageDetails,
+  ThreadInOtherMailbox
+} from '../database/thread-repository'
 import { RawMailStore } from '../storage/raw-mail-store'
 import type { StorageError } from '../storage/raw-mail-store'
 import { parseMail } from './parse-mail'
@@ -72,7 +76,7 @@ export function receiveMail(
   input: ReceiveInput
 ): Effect.Effect<
   ReceiveOutcome,
-  SqlError | StorageError,
+  DatabaseTimeout | SqlError | StorageError | ThreadInOtherMailbox,
   DirectoryRepository | RawMailStore | ThreadRepository
 > {
   return Effect.gen(function* () {

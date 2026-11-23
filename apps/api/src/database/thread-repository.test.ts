@@ -1,37 +1,44 @@
 import { expect, test } from 'bun:test'
-import { Effect, Layer, Option, Schema } from 'effect'
-import { SqlClient } from 'effect/sql/SqlClient'
-import { EmailAddress } from '@mailbox/core'
+import { DomainName, EmailAddress } from '@mailbox/core'
 import type {
   Message,
   MessageId,
   ReceivedMessage,
   ThreadId
 } from '@mailbox/core'
+import { Effect, Layer, Option, Schema } from 'effect'
+import { SqlClient } from 'effect/sql/SqlClient'
+import { TestClock } from 'effect/testing'
 
 import { DirectoryRepository } from './directory-repository'
 import { seedExampleDirectory, TestDatabase } from './test-database'
-import { ThreadRepository } from './thread-repository'
-import type { StoredMessageDetails } from './thread-repository'
+import { ThreadInOtherMailbox, ThreadRepository } from './thread-repository'
+import type {
+  StoredMessage,
+  StoredMessageDetails,
+  ThreadSummary
+} from './thread-repository'
 
 const layer = Layer.mergeAll(
   DirectoryRepository.layer,
   ThreadRepository.layer
 ).pipe(Layer.provideMerge(TestDatabase))
 
+const decodeDomain = Schema.decodeUnknownSync(DomainName)
 const decodeEmail = Schema.decodeUnknownSync(EmailAddress)
+const acme = decodeDomain('acme.dev')
 const billing = decodeEmail('billing@acme.dev')
 const chris = decodeEmail('chris@example.com')
 const hello = decodeEmail('hello@acme.dev')
 const stripe = decodeEmail('support@stripe.com')
 
-function run<A, E>(
+function run<Value, Failure>(
   program: Effect.Effect<
-    A,
-    E,
+    Value,
+    Failure,
     DirectoryRepository | SqlClient | ThreadRepository
   >
-): Promise<A> {
+): Promise<Value> {
   return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -39,7 +46,7 @@ function run<A, E>(
 
         return yield* program
       }).pipe(Effect.provide(layer))
-    ) as Effect.Effect<A, E, never>
+    ) as Effect.Effect<Value, Failure, never>
   )
 }
 
@@ -58,9 +65,14 @@ function details(
   }
 }
 
+function minutesPast(number: number): string {
+  return new Date(Date.UTC(2026, 0, 1, 0, number)).toISOString()
+}
+
 function received(
   number: number,
   overrides: Partial<{
+    html: string | null
     mailbox: typeof hello
     subject: string
     text: string
@@ -70,7 +82,7 @@ function received(
   return {
     cc: [],
     from: { address: stripe, name: 'Stripe' },
-    html: null,
+    html: overrides.html ?? null,
     id: `message-${number}` as MessageId,
     isParsed: true,
     mailbox: overrides.mailbox ?? hello,
@@ -83,6 +95,66 @@ function received(
   }
 }
 
+function draft(): Message {
+  return {
+    cc: [],
+    from: { address: hello, name: null },
+    id: 'draft-1' as MessageId,
+    mailbox: hello,
+    state: 'draft',
+    subject: 'Hello',
+    text: 'Hi',
+    threadId: 'thread-draft' as ThreadId,
+    to: [stripe]
+  }
+}
+
+function summary(number: number): ThreadSummary {
+  return {
+    id: `thread-${number}` as ThreadId,
+    isRead: false,
+    lastMessageAt: minutesPast(number),
+    participants: ['Stripe'],
+    subject: `Subject ${number}`
+  }
+}
+
+function storedMessage(number: number): StoredMessage {
+  return {
+    attachments: [],
+    authentication: null,
+    cc: [],
+    createdAt: minutesPast(number),
+    failureReason: null,
+    from: { address: stripe, name: 'Stripe' },
+    html: null,
+    id: `message-${number}` as MessageId,
+    isParsed: true,
+    isTruncated: false,
+    rfcMessageId: null,
+    sentAt: null,
+    state: 'received',
+    subject: `Subject ${number}`,
+    text: `Text ${number}`,
+    to: [hello]
+  }
+}
+
+const openQuery = {
+  cursor: null,
+  filter: 'open' as const,
+  mailbox: hello,
+  search: null
+}
+
+const attachment = {
+  contentType: 'text/plain',
+  filename: 'a.txt',
+  id: 'attachment-1',
+  sizeInBytes: 1,
+  storageKey: 'attachments/hello@acme.dev/1'
+}
+
 test('saving the same Message-ID twice stores once and reports a duplicate', async () => {
   const result = await run(
     Effect.gen(function* () {
@@ -93,15 +165,73 @@ test('saving the same Message-ID twice stores once and reports a duplicate', asy
       const first = yield* repository.saveMessage(received(1), extra)
       const second = yield* repository.saveMessage(received(2), extra)
       const rows = yield* sql<{ id: string }>`SELECT id FROM messages`
+      const threads = yield* sql<{ id: string }>`SELECT id FROM threads`
 
-      return { first, rows, second }
+      return { first, rows, second, threads }
     })
   )
 
   expect<unknown>(result).toEqual({
     first: 'stored',
     rows: [{ id: 'message-1' }],
-    second: 'duplicate'
+    second: 'duplicate',
+    threads: [{ id: 'thread-1' }]
+  })
+})
+
+test('losing a race for the same mail is a duplicate and leaves the first thread as it was', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+      const sql = yield* SqlClient
+      const snapshot = Effect.all({
+        attachments: sql<Record<string, unknown>>`SELECT * FROM attachments`,
+        messages: sql<Record<string, unknown>>`SELECT id, thread_id FROM messages`,
+        threads: sql<Record<string, unknown>>`SELECT * FROM threads`
+      })
+
+      // The other save has finished its message row, but the thread flags are
+      // as it left them. The trigger plays the other save: it writes its
+      // message right after this save has made its thread, which is after
+      // this save looked for a duplicate and before it writes its message.
+      yield* sql`
+        INSERT INTO threads (
+          id, mailbox_address, subject, last_message_at, is_read, is_archived
+        ) VALUES ('thread-first', 'hello@acme.dev', 'First', '2026-01-01T00:00:00.000Z', 1, 0)
+      `
+      yield* sql`
+        CREATE TRIGGER other_save AFTER INSERT ON threads WHEN new.id = 'thread-1'
+        BEGIN
+          INSERT INTO messages (
+            id, thread_id, mailbox_address, state, rfc_message_id, from_address,
+            to_json, cc_json, subject, text, created_at
+          ) VALUES (
+            'message-first', 'thread-first', 'hello@acme.dev', 'received',
+            '<one@stripe.com>', 'support@stripe.com', '[]', '[]', 'First', 'First',
+            '2026-01-01T00:00:00.000Z'
+          );
+        END
+      `
+      const before = yield* snapshot
+
+      const outcome = yield* repository.saveMessage(
+        received(1),
+        details({
+          attachments: [attachment],
+          rfcMessageId: '<one@stripe.com>'
+        })
+      )
+      const after = yield* snapshot
+
+      return { after, before, outcome }
+    })
+  )
+
+  expect<unknown>(result.outcome).toEqual('duplicate')
+  expect<unknown>(result.after).toEqual({
+    attachments: [],
+    messages: [{ id: 'message-first', thread_id: 'thread-first' }],
+    threads: result.before.threads
   })
 })
 
@@ -140,38 +270,70 @@ test('saving the same message id again updates it', async () => {
   const thread = await run(
     Effect.gen(function* () {
       const repository = yield* ThreadRepository
-      const draft: Message = {
-        cc: [],
-        from: { address: hello, name: null },
-        id: 'draft-1' as MessageId,
-        mailbox: hello,
-        state: 'draft',
-        subject: 'Hello',
-        text: 'Hi',
-        threadId: 'thread-draft' as ThreadId,
-        to: [stripe]
-      }
+      const queued: Message = { ...draft(), state: 'queued' }
 
-      yield* repository.saveMessage(draft, details({ createdBy: chris }))
-      yield* repository.saveMessage(
-        { ...draft, state: 'queued' },
-        details({ createdBy: chris })
-      )
+      yield* repository.saveMessage(draft(), details({ createdBy: chris }))
+      yield* repository.saveMessage(queued, details({ createdBy: chris }))
 
       return yield* repository.findThread('thread-draft' as ThreadId)
-    })
+    }).pipe(Effect.provide(TestClock.layer()))
   )
 
-  expect(Option.map(thread, (found) => found.messages.map((m) => m.state))).toEqual(
-    Option.some(['queued'])
+  expect<unknown>(thread).toEqual(
+    Option.some({
+      id: 'thread-draft',
+      isArchived: false,
+      isRead: true,
+      mailbox: hello,
+      messages: [
+        {
+          attachments: [],
+          authentication: null,
+          cc: [],
+          createdAt: '1970-01-01T00:00:00.000Z',
+          failureReason: null,
+          from: { address: hello, name: null },
+          html: null,
+          id: 'draft-1',
+          isParsed: true,
+          isTruncated: false,
+          rfcMessageId: null,
+          sentAt: null,
+          state: 'queued',
+          subject: 'Hello',
+          text: 'Hi',
+          to: [stripe]
+        }
+      ],
+      subject: 'Hello'
+    })
   )
+})
+
+test('created_at of an outgoing message comes from the clock', async () => {
+  const thread = await run(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+
+      yield* TestClock.setTime(Date.UTC(2026, 5, 1, 12))
+      yield* repository.saveMessage(draft(), details({ createdBy: chris }))
+
+      return yield* repository.findThread('thread-draft' as ThreadId)
+    }).pipe(Effect.provide(TestClock.layer()))
+  )
+
+  expect<unknown>(
+    Option.map(thread, (found) =>
+      found.messages.map((message) => message.createdAt)
+    )
+  ).toEqual(Option.some(['2026-06-01T12:00:00.000Z']))
 })
 
 test('a received message creates an unread thread and stores everything', async () => {
   const thread = await run(
     Effect.gen(function* () {
       const repository = yield* ThreadRepository
-      const message: Message = {
+      const message: ReceivedMessage = {
         ...received(1),
         html: '<p>Text 1</p>',
         isParsed: false
@@ -186,11 +348,11 @@ test('a received message creates an unread thread and stores everything', async 
               filename: 'invoice.pdf',
               id: 'attachment-1',
               sizeInBytes: 12,
-              storageKey: 'attachments/1'
+              storageKey: 'attachments/hello@acme.dev/1'
             }
           ],
           authentication: { dkim: 'pass', dmarc: 'pass', spf: 'fail' },
-          rawKey: 'raw/1',
+          rawKey: 'raw/hello@acme.dev/1',
           rfcMessageId: '<one@stripe.com>'
         })
       )
@@ -207,6 +369,7 @@ test('a received message creates an unread thread and stores everything', async 
       mailbox: hello,
       messages: [
         {
+          ...storedMessage(1),
           attachments: [
             {
               contentType: 'application/pdf',
@@ -216,19 +379,9 @@ test('a received message creates an unread thread and stores everything', async 
             }
           ],
           authentication: { dkim: 'pass', dmarc: 'pass', spf: 'fail' },
-          cc: [],
-          createdAt: '2026-01-01T00:01:00.000Z',
-          failureReason: null,
-          from: { address: stripe, name: 'Stripe' },
           html: '<p>Text 1</p>',
-          id: 'message-1',
           isParsed: false,
-          rfcMessageId: '<one@stripe.com>',
-          sentAt: null,
-          state: 'received',
-          subject: 'Subject 1',
-          text: 'Text 1',
-          to: [hello]
+          rfcMessageId: '<one@stripe.com>'
         }
       ],
       subject: 'Subject 1'
@@ -237,32 +390,37 @@ test('a received message creates an unread thread and stores everything', async 
 })
 
 test('a received message reopens an archived, read thread', async () => {
-  const thread = await run(
+  const result = await run(
     Effect.gen(function* () {
       const repository = yield* ThreadRepository
       const id = 'thread-1' as ThreadId
+      const flags = (found: Option.Option<{ isArchived: boolean; isRead: boolean }>) =>
+        Option.map(found, ({ isArchived, isRead }) => ({ isArchived, isRead }))
 
       yield* repository.saveMessage(received(1), details())
       yield* repository.setFlags(id, { isArchived: true, isRead: true })
-      const flagged = yield* repository.findThread(id)
+      const flagged = flags(yield* repository.findThread(id))
       yield* repository.saveMessage(
         received(2, { threadId: 'thread-1' }),
         details()
       )
       const reopened = yield* repository.findThread(id)
 
-      return { flagged, reopened }
+      return {
+        flagged,
+        reopened: flags(reopened),
+        subjects: Option.map(reopened, (found) =>
+          found.messages.map((message) => message.id)
+        )
+      }
     })
   )
 
-  expect<unknown>([
-    Option.map(thread.flagged, (found) => [found.isArchived, found.isRead]),
-    Option.map(thread.reopened, (found) => [
-      found.isArchived,
-      found.isRead,
-      found.messages.length
-    ])
-  ]).toEqual([Option.some([true, true]), Option.some([false, false, 2])])
+  expect<unknown>(result).toEqual({
+    flagged: Option.some({ isArchived: true, isRead: true }),
+    reopened: Option.some({ isArchived: false, isRead: false }),
+    subjects: Option.some(['message-1', 'message-2'])
+  })
 })
 
 test('setFlags changes only the flags it is given', async () => {
@@ -278,9 +436,9 @@ test('setFlags changes only the flags it is given', async () => {
     })
   )
 
-  expect(Option.map(thread, (found) => [found.isArchived, found.isRead])).toEqual(
-    Option.some([false, true])
-  )
+  expect<unknown>(
+    Option.map(thread, ({ isArchived, isRead }) => ({ isArchived, isRead }))
+  ).toEqual(Option.some({ isArchived: false, isRead: true }))
 })
 
 test('findThreadByRfcIds returns the thread of the first candidate that matches', async () => {
@@ -318,6 +476,37 @@ test('findThreadByRfcIds returns the thread of the first candidate that matches'
   })
 })
 
+test('findThreadByRfcIds looks at the first 50 candidates', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+
+      yield* repository.saveMessage(
+        received(1),
+        details({ rfcMessageId: '<id-3@stripe.com>' })
+      )
+      yield* repository.saveMessage(
+        received(2),
+        details({ rfcMessageId: '<id-100@stripe.com>' })
+      )
+
+      const ids = [...Array(120).keys()].map(
+        (index) => `<id-${index + 1}@stripe.com>`
+      )
+
+      return {
+        early: yield* repository.findThreadByRfcIds(hello, ids),
+        late: yield* repository.findThreadByRfcIds(hello, ids.slice(3))
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    early: Option.some('thread-1'),
+    late: Option.none()
+  })
+})
+
 test('listThreads pages 50 at a time, newest first', async () => {
   const pages = await run(
     Effect.gen(function* () {
@@ -327,15 +516,9 @@ test('listThreads pages 50 at a time, newest first', async () => {
         yield* repository.saveMessage(received(number), details())
       }
 
-      const query = {
-        cursor: null,
-        filter: 'open' as const,
-        mailbox: hello,
-        search: null
-      }
-      const first = yield* repository.listThreads(query)
+      const first = yield* repository.listThreads(openQuery)
       const second = yield* repository.listThreads({
-        ...query,
+        ...openQuery,
         cursor: first.nextCursor
       })
 
@@ -343,19 +526,40 @@ test('listThreads pages 50 at a time, newest first', async () => {
     })
   )
 
-  expect(pages.first.threads.length).toEqual(50)
-  expect<unknown>(pages.first.threads[0]?.id).toEqual('thread-55')
-  expect<unknown>(pages.first.threads[49]?.id).toEqual('thread-6')
-  expect(pages.first.nextCursor === null).toEqual(false)
+  const newestFirst = [...Array(55).keys()].map((index) => 55 - index)
+
+  expect<unknown>(pages.first.threads).toEqual(
+    newestFirst.slice(0, 50).map((number) => summary(number))
+  )
+  expect<unknown>(typeof pages.first.nextCursor).toEqual('string')
   expect<unknown>(pages.second).toEqual({
     nextCursor: null,
-    threads: [5, 4, 3, 2, 1].map((number) => ({
-      id: `thread-${number}`,
-      isRead: false,
-      lastMessageAt: new Date(Date.UTC(2026, 0, 1, 0, number)).toISOString(),
-      participants: ['Stripe'],
-      subject: `Subject ${number}`
-    }))
+    threads: newestFirst.slice(50).map((number) => summary(number))
+  })
+})
+
+test('listThreads starts from the top when the cursor is not one it made', async () => {
+  const pages = await run(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+
+      yield* repository.saveMessage(received(1), details())
+      yield* repository.saveMessage(received(2), details())
+
+      return {
+        broken: yield* repository.listThreads({
+          ...openQuery,
+          cursor: 'not-a-cursor'
+        }),
+        none: yield* repository.listThreads(openQuery)
+      }
+    })
+  )
+
+  expect<unknown>(pages.broken).toEqual(pages.none)
+  expect<unknown>(pages.none).toEqual({
+    nextCursor: null,
+    threads: [summary(2), summary(1)]
   })
 })
 
@@ -370,28 +574,32 @@ test('listThreads filters by archived and unread', async () => {
       yield* repository.setFlags('thread-1' as ThreadId, { isArchived: true })
       yield* repository.setFlags('thread-2' as ThreadId, { isRead: true })
 
-      const list = (filter: 'archived' | 'open' | 'unread') =>
-        repository
-          .listThreads({ cursor: null, filter, mailbox: hello, search: null })
-          .pipe(Effect.map((page) => page.threads.map((thread) => thread.id)))
-
       return {
-        archived: yield* list('archived'),
-        open: yield* list('open'),
-        unread: yield* list('unread')
+        archived: yield* repository.listThreads({
+          ...openQuery,
+          filter: 'archived'
+        }),
+        open: yield* repository.listThreads(openQuery),
+        unread: yield* repository.listThreads({
+          ...openQuery,
+          filter: 'unread'
+        })
       }
     })
   )
 
   expect<unknown>(lists).toEqual({
-    archived: ['thread-1'],
-    open: ['thread-3', 'thread-2'],
-    unread: ['thread-3']
+    archived: { nextCursor: null, threads: [summary(1)] },
+    open: {
+      nextCursor: null,
+      threads: [summary(3), { ...summary(2), isRead: true }]
+    },
+    unread: { nextCursor: null, threads: [summary(3)] }
   })
 })
 
 test('listThreads searches message text', async () => {
-  const ids = await run(
+  const page = await run(
     Effect.gen(function* () {
       const repository = yield* ThreadRepository
 
@@ -404,43 +612,47 @@ test('listThreads searches message text', async () => {
         details()
       )
 
-      const page = yield* repository.listThreads({
-        cursor: null,
-        filter: 'open',
-        mailbox: hello,
-        search: 'payout'
-      })
-
-      return page.threads.map((thread) => thread.id)
+      return yield* repository.listThreads({ ...openQuery, search: 'payout' })
     })
   )
 
-  expect<unknown>(ids).toEqual(['thread-1'])
+  expect<unknown>(page).toEqual({ nextCursor: null, threads: [summary(1)] })
 })
 
-test('listThreads takes punctuation in a search as plain text', async () => {
-  const ids = await run(
+test('listThreads takes punctuation and control characters in a search as plain text', async () => {
+  const pages = await run(
     Effect.gen(function* () {
       const repository = yield* ThreadRepository
 
-      yield* repository.saveMessage(received(1), details())
+      yield* repository.saveMessage(
+        received(1, { text: 'Your payout is on the way' }),
+        details()
+      )
 
-      const page = yield* repository.listThreads({
-        cursor: null,
-        filter: 'open',
-        mailbox: hello,
-        search: 'AND "payout" OR *'
-      })
+      const search = (text: string) =>
+        repository.listThreads({ ...openQuery, search: text })
 
-      return page.threads.map((thread) => thread.id)
+      return {
+        control: yield* search('pay\u0000out'),
+        controlOnly: yield* search('\u0000'),
+        operators: yield* search('AND "payout" OR *'),
+        quote: yield* search('"'),
+        word: yield* search('payout\u0001')
+      }
     })
   )
 
-  expect<unknown>(ids).toEqual([])
+  expect<unknown>(pages).toEqual({
+    control: { nextCursor: null, threads: [] },
+    controlOnly: { nextCursor: null, threads: [summary(1)] },
+    operators: { nextCursor: null, threads: [] },
+    quote: { nextCursor: null, threads: [] },
+    word: { nextCursor: null, threads: [summary(1)] }
+  })
 })
 
 test('archived mailboxes keep their threads', async () => {
-  const ids = await run(
+  const page = await run(
     Effect.gen(function* () {
       const directory = yield* DirectoryRepository
       const repository = yield* ThreadRepository
@@ -450,75 +662,57 @@ test('archived mailboxes keep their threads', async () => {
         { _tag: 'ArchiveMailbox', address: hello }
       ])
 
-      const page = yield* repository.listThreads({
-        cursor: null,
-        filter: 'open',
-        mailbox: hello,
-        search: null
-      })
-
-      return page.threads.map((thread) => thread.id)
+      return yield* repository.listThreads(openQuery)
     })
   )
 
-  expect<unknown>(ids).toEqual(['thread-1'])
+  expect<unknown>(page).toEqual({ nextCursor: null, threads: [summary(1)] })
 })
 
-test('purging a mailbox returns its storage keys and removes its mail', async () => {
+test('removing a domain leaves its archived mailboxes and their mail', async () => {
   const result = await run(
     Effect.gen(function* () {
       const directory = yield* DirectoryRepository
       const repository = yield* ThreadRepository
-      const sql = yield* SqlClient
 
-      yield* repository.saveMessage(
-        received(1, { mailbox: billing }),
-        details({
-          attachments: [
-            {
-              contentType: 'text/plain',
-              filename: 'a.txt',
-              id: 'attachment-1',
-              sizeInBytes: 1,
-              storageKey: 'attachments/1'
-            }
-          ],
-          rawKey: 'raw/1'
-        })
-      )
-      yield* repository.saveMessage(received(2), details({ rawKey: 'raw/2' }))
+      yield* repository.saveMessage(received(1), details())
       yield* directory.applyChanges([
-        { _tag: 'ArchiveMailbox', address: billing }
+        { _tag: 'ArchiveMailbox', address: hello },
+        { _tag: 'RemoveDomain', domain: acme }
       ])
 
-      const keys = yield* directory.purgeMailbox(billing)
-      const messages = yield* sql<{ id: string }>`SELECT id FROM messages`
-      const threads = yield* sql<{ id: string }>`SELECT id FROM threads`
-      const attachments = yield* sql<{ id: string }>`SELECT id FROM attachments`
-      const search = yield* sql<{ message_id: string }>`
-        SELECT message_id FROM messages_search
-      `
-
-      return { attachments, keys: [...keys].sort(), messages, search, threads }
+      return {
+        state: yield* directory.currentState(),
+        threads: yield* repository.listThreads(openQuery)
+      }
     })
   )
 
   expect<unknown>(result).toEqual({
-    attachments: [],
-    keys: ['attachments/1', 'raw/1'],
-    messages: [{ id: 'message-2' }],
-    search: [{ message_id: 'message-2' }],
-    threads: [{ id: 'thread-2' }]
+    state: {
+      domains: [],
+      mailboxes: [
+        {
+          address: 'billing@acme.dev',
+          domain: 'acme.dev',
+          people: ['chris@example.com'],
+          state: 'active'
+        },
+        {
+          address: 'hello@acme.dev',
+          domain: 'acme.dev',
+          people: ['chris@example.com', 'sam@example.com'],
+          state: 'archived'
+        }
+      ],
+      people: [
+        { email: 'chris@example.com', name: 'Chris' },
+        { email: 'sam@example.com', name: 'Sam' }
+      ]
+    },
+    threads: { nextCursor: null, threads: [summary(1)] }
   })
 })
-
-const attachment = {
-  contentType: 'text/plain',
-  filename: 'a.txt',
-  id: 'attachment-1',
-  sizeInBytes: 1,
-  storageKey: 'attachments/1'
-}
 
 test('a save that fails before the message row leaves nothing visible and can be retried', async () => {
   const result = await run(
@@ -530,50 +724,44 @@ test('a save that fails before the message row leaves nothing visible and can be
         attachments: [attachment],
         rfcMessageId: '<one@stripe.com>'
       })
-      const page = repository.listThreads({
-        cursor: null,
-        filter: 'open',
-        mailbox: hello,
-        search: null
-      })
 
-      // An unknown state fails the message insert, after the attachments.
+      // A missing sender fails the message insert, after the attachments.
       const failure = yield* Effect.flip(
-        repository.saveMessage({ ...message, state: 'bogus' as never }, extra)
+        repository.saveMessage(
+          { ...message, from: { address: null as never, name: null } },
+          extra
+        )
       )
-      const attachmentsAfterFailure = yield* sql<{ id: string }>`
-        SELECT id FROM attachments
-      `
-      const listedAfterFailure = yield* page
-      const foundAfterFailure = yield* repository.findThread(message.threadId)
+      const afterFailure = {
+        attachments: yield* sql<{ id: string }>`SELECT id FROM attachments`,
+        found: yield* repository.findThread(message.threadId),
+        listed: yield* repository.listThreads(openQuery)
+      }
 
       const retried = yield* repository.saveMessage(message, extra)
-      const messages = yield* sql<{ id: string }>`SELECT id FROM messages`
-      const attachments = yield* sql<{ id: string; mailbox_address: string }>`
-        SELECT id, mailbox_address FROM attachments
-      `
-      const listed = yield* page
 
       return {
-        attachmentsAfterFailure,
+        afterFailure,
+        attachments: yield* sql<{ id: string; mailbox_address: string }>`
+          SELECT id, mailbox_address FROM attachments
+        `,
         failed: failure._tag,
-        foundAfterFailure,
-        listed: listed.threads.map((thread) => thread.id),
-        listedAfterFailure,
-        messages,
-        attachments,
+        listed: yield* repository.listThreads(openQuery),
+        messages: yield* sql<{ id: string }>`SELECT id FROM messages`,
         retried
       }
     })
   )
 
   expect<unknown>(result).toEqual({
+    afterFailure: {
+      attachments: [{ id: 'attachment-1' }],
+      found: Option.none(),
+      listed: { nextCursor: null, threads: [] }
+    },
     attachments: [{ id: 'attachment-1', mailbox_address: 'hello@acme.dev' }],
-    attachmentsAfterFailure: [{ id: 'attachment-1' }],
     failed: 'SqlError',
-    foundAfterFailure: Option.none(),
-    listed: ['thread-1'],
-    listedAfterFailure: { nextCursor: null, threads: [] },
+    listed: { nextCursor: null, threads: [summary(1)] },
     messages: [{ id: 'message-1' }],
     retried: 'stored'
   })
@@ -584,23 +772,12 @@ test('a draft that becomes sent leaves one row and one set of attachments', asyn
     Effect.gen(function* () {
       const repository = yield* ThreadRepository
       const sql = yield* SqlClient
-      const draft: Message = {
-        cc: [],
-        from: { address: hello, name: null },
-        id: 'draft-1' as MessageId,
-        mailbox: hello,
-        state: 'draft',
-        subject: 'Hello',
-        text: 'Hi',
-        threadId: 'thread-draft' as ThreadId,
-        to: [stripe]
-      }
       const extra = details({ attachments: [attachment], createdBy: chris })
 
-      yield* repository.saveMessage(draft, extra)
+      yield* repository.saveMessage(draft(), extra)
       yield* repository.saveMessage(
         {
-          ...draft,
+          ...draft(),
           providerMessageId: 'provider-1',
           sentAt: new Date(Date.UTC(2026, 0, 2)),
           state: 'sent'
@@ -625,6 +802,28 @@ test('a draft that becomes sent leaves one row and one set of attachments', asyn
   })
 })
 
+test('an attachment id that belongs to another message fails loudly', async () => {
+  const error = await run(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+
+      yield* repository.saveMessage(
+        received(1),
+        details({ attachments: [attachment] })
+      )
+
+      return yield* Effect.flip(
+        repository.saveMessage(
+          received(2),
+          details({ attachments: [attachment] })
+        )
+      )
+    })
+  )
+
+  expect<unknown>(error._tag).toEqual('SqlError')
+})
+
 test('saving a received message twice gives the same thread row', async () => {
   const rows = await run(
     Effect.gen(function* () {
@@ -643,96 +842,164 @@ test('saving a received message twice gives the same thread row', async () => {
   expect<unknown>(rows.second).toEqual(rows.first)
 })
 
-test('findThreadByRfcIds looks at the first 50 candidates', async () => {
+test('saving into the thread of another mailbox fails and changes nothing', async () => {
   const result = await run(
     Effect.gen(function* () {
       const repository = yield* ThreadRepository
+      const sql = yield* SqlClient
+      const snapshot = Effect.all({
+        attachments: sql<Record<string, unknown>>`SELECT * FROM attachments`,
+        messages: sql<Record<string, unknown>>`SELECT * FROM messages`,
+        threads: sql<Record<string, unknown>>`SELECT * FROM threads`
+      })
 
-      yield* repository.saveMessage(
-        received(1),
-        details({ rfcMessageId: '<id-3@stripe.com>' })
-      )
-      yield* repository.saveMessage(
-        received(2),
-        details({ rfcMessageId: '<id-100@stripe.com>' })
+      yield* repository.saveMessage(received(1, { mailbox: billing }), details())
+      yield* repository.setFlags('thread-1' as ThreadId, {
+        isArchived: true,
+        isRead: true
+      })
+      const before = yield* snapshot
+
+      const error = yield* Effect.flip(
+        repository.saveMessage(
+          received(2, { threadId: 'thread-1' }),
+          details({ attachments: [attachment] })
+        )
       )
 
-      const ids = Array.from(
-        { length: 120 },
-        (_, index) => `<id-${index + 1}@stripe.com>`
-      )
-
-      return {
-        early: yield* repository.findThreadByRfcIds(hello, ids),
-        late: yield* repository.findThreadByRfcIds(hello, ids.slice(3))
-      }
+      return { after: yield* snapshot, before, error }
     })
   )
 
-  expect<unknown>(result).toEqual({
-    early: Option.some('thread-1'),
-    late: Option.none()
-  })
+  expect<unknown>(result.error).toEqual(
+    new ThreadInOtherMailbox({ mailbox: hello, threadId: 'thread-1' })
+  )
+  expect<unknown>(result.after).toEqual(result.before)
 })
 
-test('removing a domain leaves its archived mailboxes and their mail', async () => {
+test('messages of another mailbox in a thread are not shown', async () => {
   const result = await run(
     Effect.gen(function* () {
-      const directory = yield* DirectoryRepository
       const repository = yield* ThreadRepository
+      const sql = yield* SqlClient
 
-      yield* repository.saveMessage(received(1), details())
-      yield* directory.applyChanges([
-        { _tag: 'ArchiveMailbox', address: hello },
-        { _tag: 'RemoveDomain', domain: 'acme.dev' as never }
-      ])
+      yield* repository.saveMessage(received(1, { mailbox: billing }), details())
+      yield* sql`
+        INSERT INTO messages (
+          id, thread_id, mailbox_address, state, from_address, from_name, to_json,
+          cc_json, subject, text, created_at
+        ) VALUES (
+          'intruder', 'thread-1', 'hello@acme.dev', 'received', 'x@evil.com',
+          'Intruder', '[]', '[]', 'Hi', 'Hi', '2026-01-01T00:05:00.000Z'
+        )
+      `
 
-      const state = yield* directory.currentState()
-      const page = yield* repository.listThreads({
-        cursor: null,
-        filter: 'open',
-        mailbox: hello,
-        search: null
+      const found = yield* repository.findThread('thread-1' as ThreadId)
+      const listed = yield* repository.listThreads({
+        ...openQuery,
+        mailbox: billing
       })
 
       return {
-        domains: state.domains,
-        mailboxes: state.mailboxes.map((mailbox) => mailbox.address),
-        threads: page.threads.map((thread) => thread.id)
+        ids: Option.map(found, (thread) =>
+          thread.messages.map((message) => message.id)
+        ),
+        listed
       }
     })
   )
 
   expect<unknown>(result).toEqual({
-    domains: [],
-    mailboxes: ['billing@acme.dev', 'hello@acme.dev'],
-    threads: ['thread-1']
+    ids: Option.some(['message-1']),
+    listed: { nextCursor: null, threads: [summary(1)] }
   })
 })
 
-test('purging twice does not fail the second time', async () => {
+test('a text of 3 MB is cut at 500 KB on a character boundary and stays searchable', async () => {
+  const text = `payout ${'é'.repeat(1_500_000)}`
+  const html = `<p>${'a'.repeat(600_000)}</p>`
+
   const result = await run(
     Effect.gen(function* () {
-      const directory = yield* DirectoryRepository
       const repository = yield* ThreadRepository
 
-      yield* repository.saveMessage(
-        received(1, { mailbox: billing }),
-        details({ attachments: [attachment], rawKey: 'raw/1' })
-      )
-      yield* directory.applyChanges([
-        { _tag: 'ArchiveMailbox', address: billing }
-      ])
+      yield* repository.saveMessage(received(1, { html, text }), details())
 
       return {
-        first: [...(yield* directory.purgeMailbox(billing))].sort(),
-        second: yield* directory.purgeMailbox(billing)
+        found: yield* repository.findThread('thread-1' as ThreadId),
+        listed: yield* repository.listThreads({
+          ...openQuery,
+          search: 'payout'
+        })
       }
     })
   )
 
+  // 7 bytes for "payout ", then 2 bytes per character: 499 999 bytes fit.
   expect<unknown>(result).toEqual({
-    first: ['attachments/1', 'raw/1'],
-    second: []
+    found: Option.some({
+      id: 'thread-1',
+      isArchived: false,
+      isRead: false,
+      mailbox: hello,
+      messages: [
+        {
+          ...storedMessage(1),
+          html: html.slice(0, 500_000),
+          isTruncated: true,
+          text: `payout ${'é'.repeat(249_996)}`
+        }
+      ],
+      subject: 'Subject 1'
+    }),
+    listed: { nextCursor: null, threads: [summary(1)] }
+  })
+})
+
+test('unread counts ignore a thread without messages', async () => {
+  const mailboxes = await run(
+    Effect.gen(function* () {
+      const directory = yield* DirectoryRepository
+      const repository = yield* ThreadRepository
+      const sql = yield* SqlClient
+
+      yield* repository.saveMessage(received(1), details())
+      yield* sql`
+        INSERT INTO threads (
+          id, mailbox_address, subject, last_message_at, is_read, is_archived
+        ) VALUES ('half', 'hello@acme.dev', 'Half', '2026-01-01T00:09:00.000Z', 0, 0)
+      `
+
+      return yield* directory.mailboxesFor(chris)
+    })
+  )
+
+  expect<unknown>(mailboxes).toEqual([
+    { address: billing, unreadCount: 0 },
+    { address: hello, unreadCount: 1 }
+  ])
+})
+
+test('deleting from the search index looks the row up by rowid', async () => {
+  const plans = await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+      const plan = (statement: string) =>
+        sql
+          .unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${statement}`)
+          .pipe(Effect.map((rows) => rows.map((row) => row.detail)))
+
+      return {
+        byRowid: yield* plan('DELETE FROM messages_search WHERE rowid = 1'),
+        byText: yield* plan("DELETE FROM messages_search WHERE text = 'x'")
+      }
+    })
+  )
+
+  // The "=" after the colon is the FTS5 rowid lookup. Without it the whole
+  // index is scanned.
+  expect<unknown>(plans).toEqual({
+    byRowid: ['SCAN messages_search VIRTUAL TABLE INDEX 0:='],
+    byText: ['SCAN messages_search VIRTUAL TABLE INDEX 0:']
   })
 })
