@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { Effect, Option, Schema } from 'effect'
@@ -33,6 +34,23 @@ const credentialsFile = Schema.Struct({
   clientId: Schema.String,
   clientSecret: Schema.String
 })
+
+// The same file, read when it is needed. Deploy writes it while it runs, so
+// the API client reads it again for every request. A file that is missing or
+// not valid counts as no credentials.
+export function readCredentialsSync(
+  directory: string
+): Option.Option<AccessCredentials> {
+  try {
+    const content: unknown = JSON.parse(
+      readFileSync(join(directory, '.mailbox', 'credentials.json'), 'utf8')
+    )
+
+    return Schema.decodeUnknownOption(credentialsFile)(content)
+  } catch {
+    return Option.none()
+  }
+}
 
 // The Access service token that deploy saved. Without the file the app is
 // treated as not deployed.

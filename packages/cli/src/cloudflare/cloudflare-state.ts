@@ -15,6 +15,10 @@ export type CloudflareChange =
   | { _tag: 'EnableRouting'; domain: DomainName }
   | { _tag: 'OnboardSending'; domain: DomainName }
   | { _tag: 'RemoveCatchAll'; domain: DomainName }
+  // Only with --take-over: other Email Routing rules and MX records that
+  // were there before Mailbox.
+  | { _tag: 'RemoveRoutingRules'; count: number; domain: DomainName }
+  | { _tag: 'ReplaceMxRecords'; domain: DomainName; hosts: readonly string[] }
   | { _tag: 'SetCatchAll'; domain: DomainName }
   | {
       _tag: 'UpdateAccessPolicy'
@@ -57,8 +61,29 @@ export function hasExistingSetup(setup: DomainSetup): boolean {
 }
 
 // What has to change for a domain that the config lists.
-export function domainChanges(setup: DomainSetup): readonly CloudflareChange[] {
+export function domainChanges(
+  setup: DomainSetup,
+  takeOver = false
+): readonly CloudflareChange[] {
   return [
+    ...(takeOver && setup.foreignMxHosts.length > 0
+      ? [
+          {
+            _tag: 'ReplaceMxRecords' as const,
+            domain: setup.domain,
+            hosts: setup.foreignMxHosts
+          }
+        ]
+      : []),
+    ...(takeOver && setup.foreignRoutingRuleCount > 0
+      ? [
+          {
+            _tag: 'RemoveRoutingRules' as const,
+            count: setup.foreignRoutingRuleCount,
+            domain: setup.domain
+          }
+        ]
+      : []),
     ...(setup.routingEnabled
       ? []
       : [{ _tag: 'EnableRouting' as const, domain: setup.domain }]),

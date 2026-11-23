@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 
 import { apiFetch } from './client'
-import type { Me, ThreadFilter, ThreadPage } from './types'
+import type { Me, Thread, ThreadFilter, ThreadPage } from './types'
 
 // Polling pauses by itself while the tab is hidden: TanStack Query does not
 // refetch on an interval in the background unless asked to.
@@ -13,6 +13,14 @@ export function useMe() {
     queryKey: ['me'],
     refetchInterval: pollingIntervalInMilliseconds,
     refetchIntervalInBackground: false
+  })
+}
+
+export function useThread(id: string) {
+  return useQuery({
+    queryFn: ({ signal }) =>
+      apiFetch<Thread>(`/api/threads/${encodeURIComponent(id)}`, { signal }),
+    queryKey: ['thread', id]
   })
 }
 

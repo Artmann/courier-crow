@@ -19,6 +19,10 @@ function cloudflareLine(change: CloudflareChange): string | undefined {
       return '+ set up sending'
     case 'RemoveCatchAll':
       return `- stop receiving mail for ${change.domain}`
+    case 'RemoveRoutingRules':
+      return `- remove ${change.count} other Email Routing ${change.count === 1 ? 'rule' : 'rules'}`
+    case 'ReplaceMxRecords':
+      return `- replace MX records pointing to ${change.hosts.join(', ')}`
     case 'SetCatchAll':
       return '+ route all mail to the mailbox app'
     case 'UpdateAccessPolicy':

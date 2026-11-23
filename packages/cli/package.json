@@ -7,12 +7,14 @@
     "mailbox": "./src/bin.ts"
   },
   "scripts": {
+    "bundle": "bun scripts/bundle.ts",
     "check": "tsc",
     "lint": "oxlint --config ../../.oxlintrc.json src",
     "test": "bun test"
   },
   "dependencies": {
     "@mailbox/core": "workspace:*",
-    "effect": "^4.1.5"
+    "effect": "^4.1.5",
+    "wrangler": "^4.166.0"
   }
 }

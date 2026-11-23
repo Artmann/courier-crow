@@ -1,4 +1,6 @@
 export { Button, buttonVariants, type ButtonProps } from './button'
+export { Dialog } from './dialog'
 export { Input } from './input'
 export { Skeleton } from './skeleton'
+export { Textarea } from './textarea'
 export { cn } from './utils'

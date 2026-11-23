@@ -3,7 +3,10 @@ import { render } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { MemoryRouter } from 'react-router'
 
-export type FetchHandler = (url: URL, init: RequestInit | undefined) => Response
+export type FetchHandler = (
+  url: URL,
+  init: RequestInit | undefined
+) => Promise<Response> | Response
 
 export function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {

@@ -1,0 +1,663 @@
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+
+import {
+  desiredState,
+  DomainName,
+  EmailAddress,
+  exampleConfig,
+  planChanges,
+  validateMailConfig
+} from '@mailbox/core'
+import type { MailConfig } from '@mailbox/core'
+import { Effect, Layer, Option } from 'effect'
+import { Schema } from 'effect'
+import { afterEach, beforeEach, expect, test } from 'bun:test'
+
+import { CloudflareError, CloudflareFake } from './cloudflare/cloudflare-client'
+import type { CloudflareFakeOptions } from './cloudflare/cloudflare-client'
+import { DeployBlocked } from './cloudflare/cloudflare-state'
+import { paidPlanMessage } from './cloudflare/cloudflare-live'
+import {
+  credentialsMissingMessage,
+  deployPolicyName
+} from './cloudflare/first-run'
+import { deploy, mailBatchSize, needsYesMessage } from './deploy'
+import type { DeployOptions } from './deploy'
+import { MailboxApiError, MailboxApiFake } from './mailbox-api'
+import type {
+  MailboxApiFakeCalls,
+  MailboxApiFakeOptions
+} from './mailbox-api'
+import { buildPlan, missingPermissionMessage } from './plan'
+import { TerminalFake } from './terminal'
+import type { TerminalFakeOptions } from './terminal'
+import { WranglerError, WranglerFake } from './wrangler'
+import packageJson from '../package.json'
+
+const config: MailConfig = await Effect.runPromise(
+  validateMailConfig(exampleConfig)
+)
+const desired = desiredState(config)
+const domain = Schema.decodeUnknownSync(DomainName)('acme.dev')
+const chris = Schema.decodeUnknownSync(EmailAddress)('chris@example.com')
+const sam = Schema.decodeUnknownSync(EmailAddress)('sam@example.com')
+const hostname = 'mail.acme.dev'
+const templatePath = resolve(
+  import.meta.dir,
+  '../../../apps/api/wrangler.jsonc'
+)
+
+let directory = ''
+let bundleDirectory = ''
+
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'mailbox-deploy-'))
+  bundleDirectory = join(directory, 'bundle')
+
+  await mkdir(bundleDirectory)
+  await writeFile(
+    join(bundleDirectory, 'wrangler.jsonc'),
+    await readFile(templatePath, 'utf8')
+  )
+})
+
+afterEach(async () => {
+  await rm(directory, { force: true, recursive: true })
+})
+
+interface World {
+  // False: the app never answers, even after wrangler deploy.
+  appAnswers: boolean
+  calls: string[]
+  cloudflare: CloudflareFakeOptions
+  api: MailboxApiFakeOptions
+  options: Partial<DeployOptions>
+  terminal: TerminalFakeOptions
+  wranglerFailures: Record<string, WranglerError>
+}
+
+// Fakes that share one call log. The app counts as deployed once wrangler
+// deploy has run.
+function setup(world: Partial<World> = {}) {
+  const calls = world.calls ?? []
+  const lines: string[] = []
+  const apiCalls: MailboxApiFakeCalls = {
+    appliedChanges: [],
+    log: calls,
+    purged: []
+  }
+  let deployed = false
+
+  // The answer before wrangler deploy has run.
+  const initialVersion = (): Option.Option<string> => {
+    const given = world.api?.version
+
+    return typeof given === 'function' ? given() : (given ?? Option.none())
+  }
+
+  const layer = Layer.mergeAll(
+    CloudflareFake(world.cloudflare, calls),
+    MailboxApiFake(
+      {
+        ...world.api,
+        version: () =>
+          deployed && world.appAnswers !== false
+            ? Option.some(packageJson.version)
+            : initialVersion()
+      },
+      apiCalls
+    ),
+    TerminalFake(world.terminal, lines),
+    WranglerFake(
+      {
+        failures: world.wranglerFailures ?? {},
+        onDeploy: () => {
+          deployed = true
+        }
+      },
+      calls
+    )
+  )
+
+  const run = (
+    target: MailConfig = config,
+    options: Partial<DeployOptions> = {}
+  ) =>
+    deploy(target, {
+      appWait: { everyMilliseconds: 1, upToMilliseconds: 3 },
+      bundleDirectory,
+      directory,
+      takeOver: false,
+      yes: true,
+      ...world.options,
+      ...options
+    }).pipe(Effect.provide(layer))
+
+  return { apiCalls, calls, layer, lines, run }
+}
+
+const buildConfigPath = () => join(directory, '.mailbox', 'build', 'wrangler.json')
+
+test('applies a first deploy in order and leaves nothing to plan', async () => {
+  const { calls, layer, run } = setup()
+  const result = await Effect.runPromise(run())
+
+  expect(result.applied).toEqual(true)
+  expect(result.warnings).toEqual([])
+  expect(calls).toEqual([
+    'version',
+    'currentState',
+    'domainSetup acme.dev',
+    'accessPolicyEmails',
+    'findDatabase mailbox',
+    'createDatabase mailbox',
+    'findBucket mailbox',
+    'createBucket mailbox',
+    'accessTeamDomain',
+    'findAccessApplication mail.acme.dev',
+    'createAccessApplication mail.acme.dev',
+    'accessPolicies application-1',
+    'createServiceToken Mailbox deploy',
+    'createAccessPolicy application-1 Mailbox deploy',
+    'createAccessPolicy application-1 Mailbox people',
+    `wrangler applyMigrations ${buildConfigPath()}`,
+    `wrangler deploy ${buildConfigPath()}`,
+    'domainSetup acme.dev',
+    'enableRouting acme.dev',
+    'onboardSending acme.dev',
+    'setCatchAll acme.dev',
+    'version',
+    'applyChanges 8'
+  ])
+
+  const again = await Effect.runPromise(
+    buildPlan(config, { takeOver: false }).pipe(Effect.provide(layer))
+  )
+
+  expect(again).toEqual({
+    app: 'unchanged',
+    cloudflare: [],
+    currentPeople: desired.people,
+    mail: []
+  })
+})
+
+test('shows the plan before it changes anything', async () => {
+  const { lines, run } = setup()
+
+  await Effect.runPromise(run())
+
+  expect(lines[0]).toContain('+ deploy mailbox app to mail.acme.dev')
+  expect(lines.at(-1)).toEqual('Deploy finished.')
+})
+
+test('does nothing for a blocked plan', async () => {
+  const { calls, run } = setup({
+    cloudflare: {
+      domains: { 'acme.dev': { foreignMxHosts: ['aspmx.l.google.com'] } }
+    }
+  })
+  const error = await Effect.runPromise(Effect.flip(run()))
+
+  expect(error).toBeInstanceOf(DeployBlocked)
+  expect(calls).toEqual(['version', 'currentState', 'domainSetup acme.dev'])
+})
+
+test('writes the credentials with mode 600 and ignores .mailbox', async () => {
+  const { run } = setup()
+
+  await Effect.runPromise(run())
+
+  const path = join(directory, '.mailbox', 'credentials.json')
+
+  expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({
+    clientId: 'client-token-2',
+    clientSecret: 'secret-token-2'
+  })
+  expect((await stat(path)).mode & 0o777).toEqual(0o600)
+  expect(await readFile(join(directory, '.gitignore'), 'utf8')).toEqual(
+    '.mailbox/\n'
+  )
+})
+
+test('fills the Worker config in .mailbox/build', async () => {
+  const { run } = setup()
+
+  await Effect.runPromise(run())
+
+  const filled: Record<string, unknown> = JSON.parse(
+    await readFile(buildConfigPath(), 'utf8')
+  )
+
+  expect({
+    assets: filled['assets'],
+    d1: filled['d1_databases'],
+    main: filled['main'],
+    r2: filled['r2_buckets'],
+    routes: filled['routes'],
+    vars: filled['vars']
+  }).toEqual({
+    assets: {
+      binding: 'ASSETS',
+      directory: '../../bundle/web',
+      not_found_handling: 'single-page-application',
+      run_worker_first: ['/api', '/api/*']
+    },
+    d1: [
+      {
+        binding: 'DATABASE',
+        database_id: 'database-mailbox',
+        database_name: 'mailbox',
+        migrations_dir: '../../bundle/migrations'
+      }
+    ],
+    main: '../../bundle/worker/worker.js',
+    r2: [{ binding: 'MAIL_STORE', bucket_name: 'mailbox' }],
+    routes: [{ custom_domain: true, pattern: hostname }],
+    vars: {
+      ACCESS_AUDIENCE: 'audience-mail.acme.dev',
+      ACCESS_TEAM_DOMAIN: 'acme.cloudflareaccess.com',
+      AUTHENTICATION_HOST: '',
+      DEPLOY_CLIENT_ID: 'client-token-2'
+    }
+  })
+})
+
+test('reuses what exists: database, bucket, application and credentials', async () => {
+  await mkdir(join(directory, '.mailbox'))
+  await writeFile(
+    join(directory, '.mailbox', 'credentials.json'),
+    JSON.stringify({ clientId: 'stored-id', clientSecret: 'stored-secret' })
+  )
+
+  const { calls, run } = setup({
+    api: { version: Option.some('0.0.0-old') },
+    cloudflare: {
+      accessApplications: {
+        [hostname]: { audience: 'old-audience', id: 'application-0' }
+      },
+      buckets: ['mailbox'],
+      databases: ['mailbox']
+    }
+  })
+
+  await Effect.runPromise(run())
+
+  expect(calls.filter((call) => call.startsWith('create'))).toEqual([
+    'createAccessPolicy application-0 Mailbox people'
+  ])
+
+  const filled: { vars: Record<string, string> } = JSON.parse(
+    await readFile(buildConfigPath(), 'utf8')
+  )
+
+  expect(filled.vars).toEqual({
+    ACCESS_AUDIENCE: 'old-audience',
+    ACCESS_TEAM_DOMAIN: 'acme.cloudflareaccess.com',
+    AUTHENTICATION_HOST: '',
+    DEPLOY_CLIENT_ID: 'stored-id'
+  })
+})
+
+test('creates new deploy credentials when the file is missing', async () => {
+  const { calls, lines, run } = setup({
+    api: { version: Option.some('0.0.0-old') },
+    cloudflare: {
+      accessApplications: {
+        [hostname]: { audience: 'old-audience', id: 'application-0' }
+      }
+    }
+  })
+
+  await Effect.runPromise(run())
+
+  expect(calls).toContain('createServiceToken Mailbox deploy')
+  expect(calls).not.toContain('createAccessApplication mail.acme.dev')
+  expect(lines).toContain(credentialsMissingMessage)
+  expect(
+    JSON.parse(await readFile(join(directory, '.mailbox', 'credentials.json'), 'utf8'))
+  ).toEqual({ clientId: 'client-token-1', clientSecret: 'secret-token-1' })
+
+  const filled: { vars: Record<string, string> } = JSON.parse(
+    await readFile(buildConfigPath(), 'utf8')
+  )
+
+  expect(filled.vars['DEPLOY_CLIENT_ID']).toEqual('client-token-1')
+})
+
+test('does not mention new credentials on a first deploy', async () => {
+  const { lines, run } = setup()
+
+  await Effect.runPromise(run())
+
+  expect(lines).not.toContain(credentialsMissingMessage)
+})
+
+test('updates the policies it made when they exist', async () => {
+  const { calls, run } = setup({
+    cloudflare: {
+      accessApplications: {
+        [hostname]: { audience: 'old-audience', id: 'application-0' }
+      },
+      accessPolicyEmails: [chris]
+    }
+  })
+
+  await Effect.runPromise(run())
+
+  expect(
+    calls.filter(
+      (call) => call.startsWith('createAccessPolicy') || call.startsWith('updateAccessPolicy')
+    )
+  ).toEqual([
+    `createAccessPolicy application-0 ${deployPolicyName}`,
+    'updateAccessPolicy application-0 policy-seed'
+  ])
+})
+
+test('applies Cloudflare and mail changes without the app when it is current', async () => {
+  const { calls, layer, run } = setup({
+    api: {
+      state: Option.some({
+        domains: desired.domains,
+        mailboxes: desired.mailboxes.map((mailbox) => ({
+          ...mailbox,
+          state: 'active' as const
+        })),
+        people: desired.people
+      }),
+      version: Option.some(packageJson.version)
+    },
+    cloudflare: {
+      accessApplications: {
+        [hostname]: { audience: 'audience', id: 'application-0' }
+      },
+      accessPolicyEmails: [chris],
+      domains: {
+        'acme.dev': {
+          catchAllPointsToWorker: true,
+          routingEnabled: true,
+          sendingOnboarded: true
+        }
+      }
+    }
+  })
+
+  await Effect.runPromise(run())
+
+  expect(calls.slice(4)).toEqual([
+    'findAccessApplication mail.acme.dev',
+    'accessPolicies application-0',
+    'updateAccessPolicy application-0 policy-seed'
+  ])
+  expect(
+    await Effect.runPromise(
+      buildPlan(config, { takeOver: false }).pipe(Effect.provide(layer))
+    )
+  ).toEqual({
+    app: 'unchanged',
+    cloudflare: [],
+    currentPeople: desired.people,
+    mail: []
+  })
+})
+
+test('warns about Workers Paid and still applies routing and mail', async () => {
+  const { calls, run } = setup({
+    cloudflare: {
+      failures: {
+        onboardSending: new CloudflareError({
+          kind: 'paidPlanRequired',
+          message: paidPlanMessage
+        })
+      }
+    }
+  })
+  const result = await Effect.runPromise(run())
+
+  expect(result.warnings).toEqual([
+    'Sending mail needs the Workers Paid plan ($5 a month). Upgrade the account in the Cloudflare dashboard, then run deploy again. Receiving works without it.'
+  ])
+  expect(calls).toContain('enableRouting acme.dev')
+  expect(calls).toContain('setCatchAll acme.dev')
+  expect(calls.at(-1)).toEqual('applyChanges 8')
+})
+
+test('says that sending needs a few minutes after onboarding', async () => {
+  const { lines, run } = setup()
+
+  await Effect.runPromise(run())
+
+  expect(lines).toContain(
+    'Sending for acme.dev is set up. DNS changes can take 5 to 15 minutes before sending works.'
+  )
+})
+
+test('fails on other Cloudflare errors while onboarding sending', async () => {
+  const failure = new CloudflareError({ kind: 'other', message: 'Boom.' })
+  const { run } = setup({ cloudflare: { failures: { onboardSending: failure } } })
+
+  expect(await Effect.runPromise(Effect.flip(run()))).toEqual(failure)
+})
+
+test('names the missing permission when a zone call is forbidden', async () => {
+  const { calls, run } = setup({
+    cloudflare: {
+      failures: {
+        enableRouting: new CloudflareError({
+          kind: 'forbidden',
+          message: 'HTTP 403'
+        })
+      }
+    }
+  })
+
+  expect(await Effect.runPromise(Effect.flip(run()))).toEqual(
+    new CloudflareError({
+      kind: 'forbidden',
+      message: missingPermissionMessage(domain)
+    })
+  )
+  expect(calls).not.toContain('applyChanges 8')
+})
+
+test('names the step when posting mail changes fails', async () => {
+  const { run } = setup({
+    api: { applyFailure: new MailboxApiError({ message: 'The API said no.' }) }
+  })
+
+  expect(await Effect.runPromise(Effect.flip(run()))).toEqual(
+    new MailboxApiError({
+      message:
+        'The mail changes could not be applied (batch 1 of 1). The API said no. Run deploy again. Steps already applied are skipped.'
+    })
+  )
+})
+
+test('posts mail changes in batches of 500 in plan order', async () => {
+  const many = await Effect.runPromise(
+    validateMailConfig({
+      app: { hostname },
+      domains: {
+        'acme.dev': {
+          mailboxes: Object.fromEntries(
+            Array.from({ length: 600 }, (_, index) => [
+              `box${index}`,
+              { people: ['chris'] }
+            ])
+          )
+        }
+      },
+      people: { chris: { email: 'chris@example.com', name: 'Chris' } }
+    })
+  )
+  const { apiCalls, run } = setup()
+  const result = await Effect.runPromise(run(many))
+
+  expect(mailBatchSize).toEqual(500)
+  expect(apiCalls.appliedChanges.map((batch) => batch.length)).toEqual([
+    500, 500, 202
+  ])
+  expect(apiCalls.appliedChanges.flat()).toEqual([...result.plan.mail])
+  expect(result.plan.mail).toEqual(
+    planChanges(desiredState(many), { domains: [], mailboxes: [], people: [] })
+  )
+})
+
+test('fails when the app does not answer after it was deployed', async () => {
+  const { calls, run } = setup({ appAnswers: false })
+
+  expect(await Effect.runPromise(Effect.flip(run()))).toEqual(
+    new MailboxApiError({
+      message:
+        'The mailbox app was deployed but is not answering at mail.acme.dev yet. DNS for a new hostname can take a few minutes. Run deploy again.'
+    })
+  )
+  expect(calls).not.toContain('applyChanges 8')
+})
+
+test('stops when wrangler fails and changes no domain', async () => {
+  const failure = new WranglerError({
+    message: 'wrangler deploy failed. See the output above.'
+  })
+  const { calls, run } = setup({ wranglerFailures: { deploy: failure } })
+
+  expect(await Effect.runPromise(Effect.flip(run()))).toEqual(failure)
+  expect(calls).not.toContain('enableRouting acme.dev')
+})
+
+test('does not deploy when migrations fail', async () => {
+  const failure = new WranglerError({
+    message: 'wrangler d1 migrations apply failed. See the output above.'
+  })
+  const { calls, run } = setup({
+    wranglerFailures: { applyMigrations: failure }
+  })
+
+  expect(await Effect.runPromise(Effect.flip(run()))).toEqual(failure)
+  expect(calls.some((call) => call.startsWith('wrangler deploy'))).toEqual(false)
+})
+
+test('says what --take-over replaces, then replaces it', async () => {
+  const { calls, layer, lines, run } = setup({
+    cloudflare: {
+      domains: {
+        'acme.dev': {
+          foreignMxHosts: ['aspmx.l.google.com'],
+          foreignRoutingRuleCount: 2
+        }
+      }
+    }
+  })
+
+  await Effect.runPromise(run(config, { takeOver: true }))
+
+  expect(lines[0]).toContain('  - replace MX records pointing to aspmx.l.google.com')
+  expect(lines[0]).toContain('  - remove 2 other Email Routing rules')
+  expect(calls.filter((call) => /^(delete|enableRouting)/.test(call))).toEqual([
+    'deleteDnsRecord acme.dev mx-acme.dev-0',
+    'deleteRoutingRule acme.dev rule-acme.dev-0',
+    'deleteRoutingRule acme.dev rule-acme.dev-1',
+    'enableRouting acme.dev'
+  ])
+  expect(
+    (
+      await Effect.runPromise(
+        buildPlan(config, { takeOver: false }).pipe(Effect.provide(layer))
+      )
+    ).cloudflare
+  ).toEqual([])
+})
+
+test('names the permission when removing old MX records is forbidden', async () => {
+  const { run } = setup({
+    cloudflare: {
+      domains: { 'acme.dev': { foreignMxHosts: ['aspmx.l.google.com'] } },
+      failures: {
+        deleteDnsRecord: new CloudflareError({
+          kind: 'forbidden',
+          message: 'HTTP 403'
+        })
+      }
+    }
+  })
+
+  expect(
+    await Effect.runPromise(Effect.flip(run(config, { takeOver: true })))
+  ).toEqual(
+    new CloudflareError({
+      kind: 'forbidden',
+      message:
+        'The Cloudflare API token cannot remove the old MX records of acme.dev. Add the permission Zone > DNS > Edit to the token and run deploy again.'
+    })
+  )
+})
+
+test('stops without a question when stdout is not a terminal and --yes is missing', async () => {
+  const { calls, run } = setup({ terminal: { stdoutIsTerminal: false } })
+
+  expect(await Effect.runPromise(Effect.flip(run(config, { yes: false })))).toEqual(
+    new DeployBlocked({ message: needsYesMessage })
+  )
+  expect(needsYesMessage).toEqual(
+    'Run deploy with --yes to apply changes without a prompt.'
+  )
+  expect(calls.some((call) => call.startsWith('create'))).toEqual(false)
+})
+
+test('applies without a terminal when --yes is given', async () => {
+  const { run } = setup({ terminal: { stdoutIsTerminal: false } })
+
+  expect((await Effect.runPromise(run())).applied).toEqual(true)
+})
+
+test('asks for confirmation and applies on yes', async () => {
+  const { lines, run } = setup({ terminal: { answers: ['yes'] } })
+  const result = await Effect.runPromise(run(config, { yes: false }))
+
+  expect(result.applied).toEqual(true)
+  expect(lines[1]).toEqual('? Apply these changes? (yes/no)')
+})
+
+test('stops with Nothing was changed. unless the answer is yes', async () => {
+  for (const answer of ['no', '', 'y']) {
+    const { calls, lines, run } = setup({ terminal: { answers: [answer] } })
+    const result = await Effect.runPromise(run(config, { yes: false }))
+
+    expect(result.applied).toEqual(false)
+    expect(lines.at(-1)).toEqual('Nothing was changed.')
+    expect(calls.some((call) => call.startsWith('create'))).toEqual(false)
+  }
+})
+
+test('prints the no-changes line and does not ask when the plan is empty', async () => {
+  const { lines, run } = setup({
+    api: {
+      state: Option.some({
+        domains: desired.domains,
+        mailboxes: desired.mailboxes.map((mailbox) => ({
+          ...mailbox,
+          state: 'active' as const
+        })),
+        people: desired.people
+      }),
+      version: Option.some(packageJson.version)
+    },
+    cloudflare: {
+      accessPolicyEmails: [chris, sam],
+      domains: {
+        'acme.dev': {
+          catchAllPointsToWorker: true,
+          routingEnabled: true,
+          sendingOnboarded: true
+        }
+      }
+    }
+  })
+  const result = await Effect.runPromise(run(config, { yes: false }))
+
+  expect(result.applied).toEqual(false)
+  expect(lines).toEqual(['No changes. Everything matches mail.config.ts.'])
+})

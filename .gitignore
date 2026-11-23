@@ -4,6 +4,10 @@ node_modules
 # output
 out
 dist
+packages/cli/bundle
+
+# files that mailbox deploy writes next to a config file
+.mailbox
 *.tgz
 
 # code coverage

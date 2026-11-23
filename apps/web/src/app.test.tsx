@@ -91,12 +91,15 @@ describe('AppRoutes', () => {
     ).toEqual('/')
   })
 
-  it('shows the placeholder for the compose and thread routes', async () => {
+  it('shows the compose form with a back control on the compose route', async () => {
     serve(me([{ address: 'hello@acme.dev', state: 'active', unreadCount: 0 }]))
 
     renderApp('/hello@acme.dev/compose')
 
-    expect(await screen.findByText('Coming in the next step.')).not.toBeNull()
+    expect(await screen.findByRole('form', { name: 'New message' })).not.toBeNull()
+    expect(
+      screen.getByRole('link', { name: 'Back to hello@acme.dev' }).getAttribute('href')
+    ).toEqual('/hello@acme.dev')
   })
 
   it('shows the message of a failed /api/me request', async () => {

@@ -207,10 +207,14 @@ test('blocks with one routing rule', async () => {
 })
 
 test('plans an existing setup with --take-over', async () => {
-  expect((await plan(existing, {}, true)).cloudflare[0]).toEqual({
-    _tag: 'EnableRouting',
-    domain
-  })
+  expect((await plan(existing, {}, true)).cloudflare).toEqual([
+    { _tag: 'ReplaceMxRecords', domain, hosts: ['aspmx.l.google.com'] },
+    { _tag: 'RemoveRoutingRules', count: 2, domain },
+    { _tag: 'EnableRouting', domain },
+    { _tag: 'OnboardSending', domain },
+    { _tag: 'SetCatchAll', domain },
+    { _tag: 'UpdateAccessPolicy', add: [chris, sam], remove: [] }
+  ])
 })
 
 test('explains a permission error', async () => {

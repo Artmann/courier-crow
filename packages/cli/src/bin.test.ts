@@ -1,6 +1,13 @@
+import { EmailAddress } from '@mailbox/core'
+import { Schema } from 'effect'
 import { expect, test } from 'bun:test'
 
-import { configNeedsPath, parseArguments, usage } from './bin'
+import {
+  configNeedsPath,
+  parseArguments,
+  purgeNeedsAddress,
+  usage
+} from './bin'
 
 test('parses plan with defaults', () => {
   expect(parseArguments(['plan'])).toEqual({
@@ -32,6 +39,52 @@ test('prints usage for an unknown command or flag', () => {
   const expected = { _tag: 'Usage' as const, message: usage }
 
   expect(parseArguments([])).toEqual(expected)
-  expect(parseArguments(['deploy'])).toEqual(expected)
+  expect(parseArguments(['nope'])).toEqual(expected)
   expect(parseArguments(['plan', '--nope'])).toEqual(expected)
+  expect(parseArguments(['plan', '--yes'])).toEqual(expected)
+  expect(parseArguments(['deploy', '--nope'])).toEqual(expected)
+  expect(parseArguments(['purge', 'hello@acme.dev', '--take-over'])).toEqual(
+    expected
+  )
+})
+
+test('parses deploy with its flags', () => {
+  expect(parseArguments(['deploy'])).toEqual({
+    _tag: 'Deploy',
+    configPath: './mail.config.ts',
+    takeOver: false,
+    yes: false
+  })
+  expect(
+    parseArguments(['deploy', '--yes', '--take-over', '--config', 'a/mail.ts'])
+  ).toEqual({
+    _tag: 'Deploy',
+    configPath: 'a/mail.ts',
+    takeOver: true,
+    yes: true
+  })
+})
+
+test('parses purge with an address and has no --yes', () => {
+  expect(
+    parseArguments(['purge', 'hello@acme.dev', '--config', 'a/mail.ts'])
+  ).toEqual({
+    _tag: 'Purge',
+    address: Schema.decodeUnknownSync(EmailAddress)('hello@acme.dev'),
+    configPath: 'a/mail.ts'
+  })
+  expect(parseArguments(['purge', 'hello@acme.dev', '--yes'])).toEqual({
+    _tag: 'Usage',
+    message: usage
+  })
+})
+
+test('asks for a valid address when purge has none', () => {
+  const expected = { _tag: 'Usage' as const, message: purgeNeedsAddress }
+
+  expect(parseArguments(['purge'])).toEqual(expected)
+  expect(parseArguments(['purge', 'not-an-address'])).toEqual(expected)
+  expect(parseArguments(['purge', 'a@acme.dev', 'b@acme.dev'])).toEqual(
+    expected
+  )
 })

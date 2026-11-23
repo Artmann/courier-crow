@@ -3,5 +3,5 @@
   "compilerOptions": {
     "resolveJsonModule": true
   },
-  "include": ["src", "package.json"]
+  "include": ["scripts", "src", "package.json"]
 }

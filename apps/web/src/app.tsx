@@ -17,7 +17,8 @@ import type { Me } from './api/types'
 import { MailboxSwitcher } from './mailboxes/mailbox-switcher'
 import { ThreadList } from './mailboxes/thread-list'
 import { useUnreadTitle } from './mailboxes/use-unread-title'
-import { Placeholder } from './placeholder'
+import { ComposePage } from './threads/compose-page'
+import { ThreadView } from './threads/thread-view'
 
 export function AppRoutes() {
   return (
@@ -26,8 +27,8 @@ export function AppRoutes() {
         <Route element={<FirstMailbox />} index />
 
         <Route element={<MailboxRoute />} path=":address">
-          <Route element={<Placeholder />} path="compose" />
-          <Route element={<Placeholder />} path=":threadId" />
+          <Route element={<ComposePage />} path="compose" />
+          <Route element={<ThreadView />} path=":threadId" />
         </Route>
       </Route>
     </Routes>

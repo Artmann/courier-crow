@@ -36,35 +36,196 @@ export class MailboxApi extends Context.Service<MailboxApi, MailboxApiShape>()(
 // Fake
 
 export interface MailboxApiFakeOptions {
-  // none: the app is not deployed.
+  // Fails applyChanges, or purgeMailbox.
+  applyFailure?: MailboxApiError
+  // How many messages a purge reports.
+  deletedMessages?: number
+  purgeFailure?: MailboxApiError
+  // none: the app is not deployed. Applied changes are added to it.
   state?: Option.Option<CurrentState>
-  version?: Option.Option<string>
+  // A function lets a test change the answer while it runs, for example when
+  // the app gets deployed.
+  version?: Option.Option<string> | (() => Option.Option<string>)
 }
 
 export interface MailboxApiFakeCalls {
   appliedChanges: Change[][]
+  // Every call in order, for tests that also record other services.
+  log?: string[]
   purged: EmailAddress[]
+}
+
+function sorted<Item extends string>(items: readonly Item[]): Item[] {
+  return [...items].sort()
+}
+
+// What the real API does with one change, for the fake's state.
+function applyChange(state: CurrentState, change: Change): CurrentState {
+  switch (change._tag) {
+    case 'AddDomain':
+      return state.domains.includes(change.domain)
+        ? state
+        : { ...state, domains: sorted([...state.domains, change.domain]) }
+    case 'AddMailbox':
+      return state.mailboxes.some((mailbox) => mailbox.address === change.address)
+        ? state
+        : {
+            ...state,
+            mailboxes: [
+              ...state.mailboxes,
+              {
+                address: change.address,
+                domain: change.domain,
+                people: [],
+                state: 'active' as const
+              }
+            ]
+          }
+    case 'AddPerson':
+      return state.people.some((person) => person.email === change.email)
+        ? state
+        : {
+            ...state,
+            people: [...state.people, { email: change.email, name: change.name }]
+          }
+    case 'ArchiveMailbox':
+      return {
+        ...state,
+        mailboxes: state.mailboxes.map((mailbox) =>
+          mailbox.address === change.address
+            ? { ...mailbox, state: 'archived' as const }
+            : mailbox
+        )
+      }
+    case 'GrantAccess':
+      return {
+        ...state,
+        mailboxes: state.mailboxes.map((mailbox) =>
+          mailbox.address === change.mailbox &&
+          !mailbox.people.includes(change.person)
+            ? { ...mailbox, people: sorted([...mailbox.people, change.person]) }
+            : mailbox
+        )
+      }
+    case 'RemoveDomain':
+      return {
+        ...state,
+        domains: state.domains.filter((domain) => domain !== change.domain),
+        mailboxes: state.mailboxes.map((mailbox) =>
+          mailbox.domain === change.domain
+            ? { ...mailbox, state: 'archived' as const }
+            : mailbox
+        )
+      }
+    case 'RemovePerson':
+      return {
+        ...state,
+        mailboxes: state.mailboxes.map((mailbox) => ({
+          ...mailbox,
+          people: mailbox.people.filter((person) => person !== change.email)
+        })),
+        people: state.people.filter((person) => person.email !== change.email)
+      }
+    case 'RenamePerson':
+      return {
+        ...state,
+        people: state.people.map((person) =>
+          person.email === change.email
+            ? { ...person, name: change.name }
+            : person
+        )
+      }
+    case 'RestoreMailbox':
+      return {
+        ...state,
+        mailboxes: state.mailboxes.map((mailbox) =>
+          mailbox.address === change.address
+            ? { ...mailbox, state: 'active' as const }
+            : mailbox
+        )
+      }
+    case 'RevokeAccess':
+      return {
+        ...state,
+        mailboxes: state.mailboxes.map((mailbox) =>
+          mailbox.address === change.mailbox
+            ? {
+                ...mailbox,
+                people: mailbox.people.filter(
+                  (person) => person !== change.person
+                )
+              }
+            : mailbox
+        )
+      }
+  }
 }
 
 export function MailboxApiFake(
   options: MailboxApiFakeOptions = {},
   calls: MailboxApiFakeCalls = { appliedChanges: [], purged: [] }
 ): Layer.Layer<MailboxApi> {
+  let state = options.state ?? Option.none<CurrentState>()
+
+  const log = (entry: string) => {
+    calls.log?.push(entry)
+  }
+
   return Layer.succeed(
     MailboxApi,
     MailboxApi.of({
       applyChanges: (changes) =>
-        Effect.sync(() => {
-          calls.appliedChanges.push([...changes])
-        }),
-      currentState: () => Effect.succeed(options.state ?? Option.none()),
-      purgeMailbox: (address) =>
-        Effect.sync(() => {
-          calls.purged.push(address)
+        Effect.suspend(() => {
+          log(`applyChanges ${changes.length}`)
 
-          return { deletedMessages: 0 }
+          if (options.applyFailure !== undefined) {
+            return Effect.fail(options.applyFailure)
+          }
+
+          return Effect.sync(() => {
+            calls.appliedChanges.push([...changes])
+            state = Option.some(
+              changes.reduce(
+                applyChange,
+                Option.getOrElse(state, () => ({
+                  domains: [],
+                  mailboxes: [],
+                  people: []
+                }))
+              )
+            )
+          })
         }),
-      version: () => Effect.succeed(options.version ?? Option.none())
+      currentState: () =>
+        Effect.sync(() => {
+          log('currentState')
+
+          return state
+        }),
+      purgeMailbox: (address) =>
+        Effect.suspend(() => {
+          log(`purgeMailbox ${address}`)
+
+          if (options.purgeFailure !== undefined) {
+            return Effect.fail(options.purgeFailure)
+          }
+
+          return Effect.sync(() => {
+            calls.purged.push(address)
+
+            return { deletedMessages: options.deletedMessages ?? 0 }
+          })
+        }),
+      version: () =>
+        Effect.sync(() => {
+          log('version')
+
+          const version = options.version
+
+          return typeof version === 'function'
+            ? version()
+            : (version ?? Option.none())
+        })
     })
   )
 }
@@ -85,7 +246,9 @@ export interface AccessCredentials {
 
 export interface MailboxApiSettings {
   // Without credentials every read answers "not deployed" and writes fail.
-  credentials: Option.Option<AccessCredentials>
+  credentials:
+    | Option.Option<AccessCredentials>
+    | (() => Option.Option<AccessCredentials>)
   hostname: string
 }
 
@@ -195,6 +358,13 @@ export function MailboxApiLive(
 ): Layer.Layer<MailboxApi, never, HttpClient.HttpClient> {
   const { hostname } = settings
 
+  // A function is read on every request: deploy creates the credentials
+  // while it runs.
+  const credentials = (): Option.Option<AccessCredentials> =>
+    typeof settings.credentials === 'function'
+      ? settings.credentials()
+      : settings.credentials
+
   return Layer.effect(
     MailboxApi,
     Effect.gen(function* () {
@@ -203,14 +373,16 @@ export function MailboxApiLive(
           request.pipe(
             HttpClientRequest.prependUrl(`https://${hostname}`),
             HttpClientRequest.acceptJson,
-            (withUrl) =>
-              Option.isSome(settings.credentials)
+            (withUrl) => {
+              const current = credentials()
+
+              return Option.isSome(current)
                 ? HttpClientRequest.setHeaders(withUrl, {
-                    'CF-Access-Client-Id': settings.credentials.value.clientId,
-                    'CF-Access-Client-Secret':
-                      settings.credentials.value.clientSecret
+                    'CF-Access-Client-Id': current.value.clientId,
+                    'CF-Access-Client-Secret': current.value.clientSecret
                   })
                 : withUrl
+            }
           )
         )
       )
@@ -263,7 +435,7 @@ export function MailboxApiLive(
         schema: Value
       ) =>
         Effect.gen(function* () {
-          if (Option.isNone(settings.credentials)) {
+          if (Option.isNone(credentials())) {
             return yield* new MailboxApiError({
               message:
                 'No Access service token found in .mailbox/credentials.json. Run deploy to create one.'
@@ -289,7 +461,7 @@ export function MailboxApiLive(
         MailboxApiError,
         Value['DecodingServices']
       > =>
-        Option.isNone(settings.credentials)
+        Option.isNone(credentials())
           ? Effect.succeed(Option.none())
           : send(request, schema).pipe(
               Effect.map((reply) =>

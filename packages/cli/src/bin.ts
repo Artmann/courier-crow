@@ -1,43 +1,65 @@
 #!/usr/bin/env bun
 import { dirname, resolve } from 'node:path'
 
-import { Effect, Layer } from 'effect'
+import { EmailAddress } from '@mailbox/core'
+import { Effect, Layer, Schema } from 'effect'
 import { FetchHttpClient } from 'effect/http'
 
 import { CloudflareLive } from './cloudflare/cloudflare-live'
-import { readCloudflareSettings, readCredentials } from './environment'
+import { deploy } from './deploy'
+import {
+  readCloudflareSettings,
+  readCredentials,
+  readCredentialsSync
+} from './environment'
 import { defaultConfigPath, loadConfig } from './load-config'
 import { MailboxApiLive } from './mailbox-api'
 import { buildPlan } from './plan'
+import { purgeWithConfirmation } from './purge'
 import { renderPlan } from './render'
+import { TerminalLive } from './terminal'
+import { WranglerLive } from './wrangler'
 
-export const usage = `Usage: mailbox plan [--config <path>] [--take-over]
+export const usage = `Usage: mailbox <command> [--config <path>]
 
 Commands:
-  plan    Show what deploy would change. Nothing is changed.`
+  plan [--take-over]           Show what deploy would change. Nothing is changed.
+  deploy [--take-over] [--yes] Apply the changes. --yes skips the question.
+  purge <address>              Delete an archived mailbox and all its mail for good.`
 
 export const configNeedsPath =
   '--config needs a path, for example --config ./mail.config.ts'
 
+export const purgeNeedsAddress =
+  'purge needs the address of an archived mailbox, for example: mailbox purge hello@acme.dev'
+
 export type Command =
+  | { _tag: 'Deploy'; configPath: string; takeOver: boolean; yes: boolean }
   | { _tag: 'Plan'; configPath: string; takeOver: boolean }
+  | { _tag: 'Purge'; address: EmailAddress; configPath: string }
   | { _tag: 'Usage'; message: string }
+
+const decodeEmailAddress = Schema.decodeUnknownOption(EmailAddress)
 
 export function parseArguments(argv: readonly string[]): Command {
   const [command, ...rest] = argv
 
-  if (command !== 'plan') {
+  if (command !== 'plan' && command !== 'deploy' && command !== 'purge') {
     return { _tag: 'Usage', message: usage }
   }
 
   let configPath = defaultConfigPath
   let takeOver = false
+  let yes = false
+  const positional: string[] = []
 
   for (let index = 0; index < rest.length; index += 1) {
-    const argument = rest[index]
+    const argument = rest[index] ?? ''
 
-    if (argument === '--take-over') {
+    if (argument === '--take-over' && command !== 'purge') {
       takeOver = true
+    } else if (argument === '--yes' && command === 'deploy') {
+      yes = true
     } else if (argument === '--config') {
       const value = rest[index + 1]
 
@@ -47,12 +69,35 @@ export function parseArguments(argv: readonly string[]): Command {
 
       configPath = value
       index += 1
+    } else if (command === 'purge' && !argument.startsWith('--')) {
+      positional.push(argument)
     } else {
       return { _tag: 'Usage', message: usage }
     }
   }
 
-  return { _tag: 'Plan', configPath, takeOver }
+  if (command === 'plan') {
+    return { _tag: 'Plan', configPath, takeOver }
+  }
+
+  if (command === 'deploy') {
+    return { _tag: 'Deploy', configPath, takeOver, yes }
+  }
+
+  const address = decodeEmailAddress(positional[0])
+
+  if (positional.length !== 1 || address._tag === 'None') {
+    return { _tag: 'Usage', message: purgeNeedsAddress }
+  }
+
+  return { _tag: 'Purge', address: address.value, configPath }
+}
+
+// What a finished command leaves for the person: text for stdout and
+// warnings for stderr.
+interface Outcome {
+  text: string | undefined
+  warnings: readonly string[]
 }
 
 function runPlan(command: Extract<Command, { _tag: 'Plan' }>) {
@@ -73,7 +118,69 @@ function runPlan(command: Extract<Command, { _tag: 'Plan' }>) {
       )
     )
 
-    return renderPlan(plan, config)
+    const outcome: Outcome = { text: renderPlan(plan, config), warnings: [] }
+
+    return outcome
+  })
+}
+
+function runDeploy(command: Extract<Command, { _tag: 'Deploy' }>) {
+  return Effect.gen(function* () {
+    const config = yield* loadConfig(command.configPath)
+    const settings = yield* readCloudflareSettings(process.env)
+    const directory = dirname(resolve(command.configPath))
+
+    const result = yield* deploy(config, {
+      bundleDirectory: resolve(import.meta.dir, '..', 'bundle'),
+      directory,
+      takeOver: command.takeOver,
+      yes: command.yes
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mergeAll(
+            CloudflareLive({ ...settings, hostname: config.app.hostname }),
+            // Deploy creates the credentials while it runs.
+            MailboxApiLive({
+              credentials: () => readCredentialsSync(directory),
+              hostname: config.app.hostname
+            })
+          ).pipe(Layer.provide(FetchHttpClient.layer)),
+          WranglerLive(settings),
+          TerminalLive
+        )
+      )
+    )
+
+    const outcome: Outcome = { text: undefined, warnings: result.warnings }
+
+    return outcome
+  })
+}
+
+function runPurge(command: Extract<Command, { _tag: 'Purge' }>) {
+  return Effect.gen(function* () {
+    const config = yield* loadConfig(command.configPath)
+    const directory = dirname(resolve(command.configPath))
+
+    const result = yield* purgeWithConfirmation(command.address).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          MailboxApiLive({
+            credentials: () => readCredentialsSync(directory),
+            hostname: config.app.hostname
+          }).pipe(Layer.provide(FetchHttpClient.layer)),
+          TerminalLive
+        )
+      )
+    )
+
+    const outcome: Outcome = {
+      text: `Deleted ${command.address} and ${result.deletedMessages} messages.`,
+      warnings: []
+    }
+
+    return outcome
   })
 }
 
@@ -86,11 +193,18 @@ async function main(): Promise<void> {
   }
 
   try {
+    const running: Effect.Effect<Outcome, { message: string }> =
+      command._tag === 'Plan'
+        ? runPlan(command)
+        : command._tag === 'Deploy'
+          ? runDeploy(command)
+          : runPurge(command)
+
     const result = await Effect.runPromise(
-      runPlan(command).pipe(
+      running.pipe(
         Effect.match({
           onFailure: (error) => ({ _tag: 'Failed' as const, error }),
-          onSuccess: (text) => ({ _tag: 'Printed' as const, text })
+          onSuccess: (outcome) => ({ _tag: 'Done' as const, outcome })
         })
       )
     )
@@ -100,7 +214,13 @@ async function main(): Promise<void> {
       process.exit(1)
     }
 
-    console.log(result.text)
+    for (const warning of result.outcome.warnings) {
+      console.error(warning)
+    }
+
+    if (result.outcome.text !== undefined) {
+      console.log(result.outcome.text)
+    }
   } catch (defect) {
     // Only a bug gets here: every expected failure is an Effect error above.
     const message = defect instanceof Error ? defect.message : String(defect)

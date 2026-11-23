@@ -113,6 +113,46 @@ test('renders an empty plan', () => {
   ).toEqual('No changes. Everything matches mail.config.ts.')
 })
 
+test('says what --take-over replaces', () => {
+  expect(
+    renderPlan(
+      {
+        app: 'unchanged',
+        cloudflare: [
+          {
+            _tag: 'ReplaceMxRecords',
+            domain,
+            hosts: ['aspmx.l.google.com', 'alt1.aspmx.l.google.com']
+          },
+          { _tag: 'RemoveRoutingRules', count: 2, domain },
+          { _tag: 'EnableRouting', domain }
+        ],
+        currentPeople: [],
+        mail: []
+      },
+      config
+    )
+  ).toEqual(
+    [
+      'acme.dev',
+      '  - replace MX records pointing to aspmx.l.google.com, alt1.aspmx.l.google.com',
+      '  - remove 2 other Email Routing rules',
+      '  + enable Email Routing'
+    ].join('\n')
+  )
+  expect(
+    renderPlan(
+      {
+        app: 'unchanged',
+        cloudflare: [{ _tag: 'RemoveRoutingRules', count: 1, domain }],
+        currentPeople: [],
+        mail: []
+      },
+      config
+    )
+  ).toEqual('acme.dev\n  - remove 1 other Email Routing rule')
+})
+
 test('falls back to the email when the name of a removed person is unknown', () => {
   expect(
     renderPlan(

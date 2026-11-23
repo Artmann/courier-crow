@@ -31,7 +31,7 @@ export interface DeployPlan {
 
 const emptyState: CurrentState = { domains: [], mailboxes: [], people: [] }
 
-function missingPermissionMessage(domain: DomainName): string {
+export function missingPermissionMessage(domain: DomainName): string {
   return `The Cloudflare API token is missing a permission for ${domain}. Create a token with Zone > DNS > Read, Zone > Email Routing Rules > Edit, Email Sending > Edit and Access: Apps and Policies > Edit, and set CLOUDFLARE_API_TOKEN.`
 }
 
@@ -86,7 +86,7 @@ export function buildPlan(
         })
       }
 
-      changes.push(...domainChanges(setup))
+      changes.push(...domainChanges(setup, options.takeOver))
     }
 
     // Domains that left the config stop receiving mail.

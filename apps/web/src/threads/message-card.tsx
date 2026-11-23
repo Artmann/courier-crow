@@ -1,0 +1,420 @@
+import { Button, cn, Dialog } from '@mailbox/ui'
+import { ChevronDown, ChevronRight } from 'lucide-react'
+import { useState } from 'react'
+
+import { retryMessage } from '../api/actions'
+import type { Authentication, Message, OutgoingMessage } from '../api/types'
+import { formatThreadTime } from '../mailboxes/format-thread'
+import { AttachmentList } from './attachment-list'
+import { HtmlFrame } from './html-frame'
+
+type MessageCardProps = {
+  isExpanded: boolean
+  message: Message
+  // The text the API gave when this message failed to send, if it is known.
+  failureNotice?: string | undefined
+  now: Date
+  onEditDraft: (message: Message) => void
+  onRetried: (result: OutgoingMessage) => void
+  onToggle: () => void
+}
+
+type CheckResult = 'Failed' | 'Not checked' | 'Passed'
+
+const failedResults = new Set(['fail', 'permerror', 'softfail', 'temperror'])
+
+export function MessageCard({
+  failureNotice,
+  isExpanded,
+  message,
+  now,
+  onEditDraft,
+  onRetried,
+  onToggle
+}: MessageCardProps) {
+  if (message.state === 'draft') {
+    return <DraftRow message={message} onEdit={onEditDraft} />
+  }
+
+  const time = message.sentAt ?? message.createdAt
+  const sender = senderLabel(message)
+
+  return (
+    <article
+      aria-label={`Message from ${sender.name}`}
+      className="rounded-lg border border-border bg-surface"
+    >
+      <button
+        aria-expanded={isExpanded}
+        className="flex min-h-14 w-full items-center gap-3 rounded-lg px-4 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset"
+        onClick={onToggle}
+        type="button"
+      >
+        {isExpanded ? (
+          <ChevronDown
+            aria-hidden="true"
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+        ) : (
+          <ChevronRight
+            aria-hidden="true"
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+        )}
+
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-sm font-semibold">{sender.name}</span>
+
+          {isExpanded ? (
+            <span className="truncate text-xs text-muted-foreground">
+              {sender.address}
+            </span>
+          ) : (
+            <span className="truncate text-sm text-muted-foreground">
+              {snippet(message)}
+            </span>
+          )}
+        </span>
+
+        <MessageTime now={now} value={time} />
+      </button>
+
+      {isExpanded ? (
+        <div className="flex flex-col gap-4 border-t border-border px-4 py-4">
+          <Details message={message} />
+
+          <MessageBody
+            failureNotice={failureNotice}
+            message={message}
+            onRetried={onRetried}
+          />
+
+          <AttachmentList attachments={message.attachments} />
+        </div>
+      ) : null}
+    </article>
+  )
+}
+
+function authenticationResult(value: string | null | undefined): CheckResult {
+  if (value === null || value === undefined) {
+    return 'Not checked'
+  }
+
+  const result = value.toLowerCase()
+
+  if (result === 'pass') {
+    return 'Passed'
+  }
+
+  return failedResults.has(result) ? 'Failed' : 'Not checked'
+}
+
+function DetailRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex gap-2">
+      <dt className="w-16 shrink-0 text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 break-words">{value}</dd>
+    </div>
+  )
+}
+
+function Details({ message }: { message: Message }) {
+  const [isOpen, setIsOpen] = useState(false)
+  const authentication: Authentication | null = message.authentication
+
+  return (
+    <div className="flex flex-col gap-2">
+      <button
+        aria-expanded={isOpen}
+        className="inline-flex min-h-11 w-fit items-center gap-1 rounded-md pr-2 text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent md:min-h-8"
+        onClick={() => {
+          setIsOpen((open) => !open)
+        }}
+        type="button"
+      >
+        {isOpen ? (
+          <ChevronDown aria-hidden="true" className="size-4" />
+        ) : (
+          <ChevronRight aria-hidden="true" className="size-4" />
+        )}
+        Details
+      </button>
+
+      {isOpen ? (
+        <dl className="flex flex-col gap-1 rounded-md bg-muted px-3 py-2 text-sm">
+          <DetailRow label="From" value={senderText(message)} />
+          <DetailRow label="To" value={message.to.join(', ')} />
+
+          {message.cc.length > 0 ? (
+            <DetailRow label="Cc" value={message.cc.join(', ')} />
+          ) : null}
+
+          <DetailRow
+            label="Date"
+            value={fullTime(message.sentAt ?? message.createdAt)}
+          />
+          <DetailRow label="SPF" value={authenticationResult(authentication?.spf)} />
+          <DetailRow
+            label="DKIM"
+            value={authenticationResult(authentication?.dkim)}
+          />
+          <DetailRow
+            label="DMARC"
+            value={authenticationResult(authentication?.dmarc)}
+          />
+        </dl>
+      ) : null}
+    </div>
+  )
+}
+
+function DraftRow({
+  message,
+  onEdit
+}: {
+  message: Message
+  onEdit: (message: Message) => void
+}) {
+  return (
+    <article
+      aria-label="Draft"
+      className="flex items-center gap-3 rounded-lg border border-dashed border-border bg-surface px-4 py-2"
+    >
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="text-sm font-semibold">Draft</span>
+
+        <span className="truncate text-sm text-muted-foreground">
+          {message.to.length > 0 ? `To ${message.to.join(', ')}. ` : ''}
+          {snippet(message)}
+        </span>
+      </span>
+
+      <Button
+        onClick={() => {
+          onEdit(message)
+        }}
+        variant="outline"
+      >
+        Edit draft
+      </Button>
+    </article>
+  )
+}
+
+function failureText(message: Message, notice: string | undefined): string {
+  if (notice !== undefined) {
+    return notice
+  }
+
+  const first = message.to[0] ?? 'the recipient'
+  const others = message.to.length + message.cc.length - 1
+  const recipients = others > 0 ? `${first} and ${others} more` : first
+
+  if (message.isOutcomeUncertain) {
+    return `We could not confirm that the message to ${recipients} was sent. Check with the recipient before sending it again.`
+  }
+
+  return `The message to ${recipients} was not sent: ${message.failureReason ?? 'the reason is unknown'}.`
+}
+
+function FailedActions({
+  message,
+  onRetried
+}: {
+  message: Message
+  onRetried: (result: OutgoingMessage) => void
+}) {
+  const [error, setError] = useState<string | null>(null)
+  const [isConfirming, setIsConfirming] = useState(false)
+  const [isRetrying, setIsRetrying] = useState(false)
+
+  async function retry(confirmPossibleDuplicate: boolean) {
+    setError(null)
+    setIsRetrying(true)
+
+    try {
+      onRetried(await retryMessage(message.id, { confirmPossibleDuplicate }))
+    } catch (caught) {
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : 'The message could not be sent. Try again.'
+      )
+    } finally {
+      setIsRetrying(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-col items-start gap-2">
+      {message.isOutcomeUncertain ? (
+        <Button
+          disabled={isRetrying}
+          onClick={() => {
+            setIsConfirming(true)
+          }}
+        >
+          Send again
+        </Button>
+      ) : (
+        <Button
+          disabled={isRetrying}
+          onClick={() => {
+            void retry(false)
+          }}
+        >
+          Retry
+        </Button>
+      )}
+
+      {error === null ? null : (
+        <p className="text-sm text-red-700 dark:text-red-300" role="alert">
+          {error}
+        </p>
+      )}
+
+      <Dialog
+        description="This message may already have been sent. Sending again could deliver it twice."
+        onClose={() => {
+          setIsConfirming(false)
+        }}
+        open={isConfirming}
+        title="Send again?"
+      >
+        <Button
+          onClick={() => {
+            setIsConfirming(false)
+          }}
+          variant="outline"
+        >
+          Cancel
+        </Button>
+
+        <Button
+          onClick={() => {
+            setIsConfirming(false)
+            void retry(true)
+          }}
+        >
+          Send again
+        </Button>
+      </Dialog>
+    </div>
+  )
+}
+
+function fullTime(value: string): string {
+  return new Date(value).toLocaleString(undefined, {
+    dateStyle: 'full',
+    timeStyle: 'short'
+  })
+}
+
+function MessageBody({
+  failureNotice,
+  message,
+  onRetried
+}: {
+  failureNotice: string | undefined
+  message: Message
+  onRetried: (result: OutgoingMessage) => void
+}) {
+  const originalLink = (
+    <a
+      className="text-sm font-medium text-accent underline underline-offset-2"
+      download
+      href={`/api/messages/${encodeURIComponent(message.id)}/raw`}
+    >
+      Download original
+    </a>
+  )
+
+  if (message.state === 'queued') {
+    return (
+      <p className="text-sm text-muted-foreground" role="status">
+        Sending…
+      </p>
+    )
+  }
+
+  if (!message.isParsed) {
+    return (
+      <div className="flex flex-col items-start gap-2">
+        <p className="text-sm">This message could not be displayed.</p>
+        {originalLink}
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      {message.state === 'failed' ? (
+        <div
+          className="flex flex-col gap-3 rounded-md border border-red-300 bg-red-50 p-3 text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100"
+          role="alert"
+        >
+          <p className="text-sm">{failureText(message, failureNotice)}</p>
+
+          <FailedActions message={message} onRetried={onRetried} />
+        </div>
+      ) : null}
+
+      {message.html !== null && message.html !== '' ? (
+        <HtmlFrame
+          html={message.html}
+          title={`Message from ${senderLabel(message).name}`}
+        />
+      ) : (
+        <p
+          className={cn(
+            'text-sm leading-relaxed break-words whitespace-pre-wrap',
+            message.text === '' && 'text-muted-foreground'
+          )}
+        >
+          {message.text === '' ? 'This message has no text.' : message.text}
+        </p>
+      )}
+
+      {message.isTruncated ? (
+        <div className="flex flex-col items-start gap-2">
+          <p className="text-sm text-muted-foreground">
+            This message is too large to show in full.
+          </p>
+          {originalLink}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function MessageTime({ now, value }: { now: Date; value: string }) {
+  return (
+    <time
+      className="shrink-0 text-xs text-muted-foreground tabular-nums"
+      dateTime={value}
+      title={fullTime(value)}
+    >
+      {formatThreadTime(value, { now })}
+    </time>
+  )
+}
+
+function senderLabel(message: Message): { address: string; name: string } {
+  return {
+    address: message.from.address,
+    name: message.from.name ?? message.from.address
+  }
+}
+
+function senderText(message: Message): string {
+  return message.from.name === null
+    ? message.from.address
+    : `${message.from.name} <${message.from.address}>`
+}
+
+function snippet(message: Message): string {
+  const text = message.text.replaceAll(/\s+/g, ' ').trim()
+
+  return text === '' ? 'No text' : text.slice(0, 120)
+}

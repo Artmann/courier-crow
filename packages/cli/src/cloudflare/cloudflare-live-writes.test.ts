@@ -1,0 +1,459 @@
+import { DomainName, EmailAddress } from '@mailbox/core'
+import { Effect, Layer, Option, Schema } from 'effect'
+import { HttpClient, HttpClientResponse } from 'effect/http'
+import { expect, test } from 'bun:test'
+
+import { Cloudflare, CloudflareError } from './cloudflare-client'
+import type { Zone } from './cloudflare-client'
+import { CloudflareLive, paidPlanMessage } from './cloudflare-live'
+
+const domain = Schema.decodeUnknownSync(DomainName)('acme.dev')
+const chris = Schema.decodeUnknownSync(EmailAddress)('chris@example.com')
+const zone: Zone = { domain, id: 'zone-1' }
+
+interface Sent {
+  body: unknown
+  method: string
+  path: string
+  query: string
+}
+
+interface Answer {
+  body: unknown
+  status?: number
+}
+
+// Cloudflare with canned answers by "METHOD /path". Every request is recorded.
+function cloudflareWith(answers: Record<string, Answer>, sent: Sent[] = []) {
+  const client = Layer.succeed(
+    HttpClient.HttpClient,
+    HttpClient.make((request, url) => {
+      const path = url.pathname.replace('/client/v4', '')
+      const answer = answers[`${request.method} ${path}`] ?? {
+        body: {},
+        status: 404
+      }
+
+      const body =
+        request.body._tag === 'Uint8Array'
+          ? new TextDecoder().decode(request.body.body)
+          : undefined
+
+      sent.push({
+        body: body === undefined ? undefined : JSON.parse(body),
+        method: request.method,
+        path,
+        query: url.searchParams.toString()
+      })
+
+      return Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          new Response(JSON.stringify(answer.body), {
+            headers: { 'content-type': 'application/json' },
+            status: answer.status ?? 200
+          })
+        )
+      )
+    })
+  )
+
+  return CloudflareLive({
+    accountId: 'acct',
+    hostname: 'mail.acme.dev',
+    token: 'secret'
+  }).pipe(Layer.provide(client))
+}
+
+function use<Value>(
+  layer: Layer.Layer<Cloudflare>,
+  run: (cloudflare: Cloudflare['Service']) => Effect.Effect<Value, CloudflareError>
+) {
+  return Effect.runPromise(Cloudflare.use(run).pipe(Effect.provide(layer)))
+}
+
+function failure<Value>(
+  layer: Layer.Layer<Cloudflare>,
+  run: (cloudflare: Cloudflare['Service']) => Effect.Effect<Value, CloudflareError>
+) {
+  return Effect.runPromise(
+    Cloudflare.use(run).pipe(Effect.flip, Effect.provide(layer))
+  )
+}
+
+const forbidden = { body: { errors: [{ message: 'no' }] }, status: 403 }
+
+test('creates a database and reads its uuid', async () => {
+  const sent: Sent[] = []
+  const layer = cloudflareWith(
+    {
+      'POST /accounts/acct/d1/database': {
+        body: { result: { name: 'mailbox', uuid: 'db-1' }, success: true }
+      }
+    },
+    sent
+  )
+
+  expect(await use(layer, (cloudflare) => cloudflare.createDatabase('mailbox'))).toEqual('db-1')
+  expect(sent).toEqual([
+    {
+      body: { name: 'mailbox' },
+      method: 'POST',
+      path: '/accounts/acct/d1/database',
+      query: ''
+    }
+  ])
+})
+
+test('finds a database by exact name', async () => {
+  const layer = cloudflareWith({
+    'GET /accounts/acct/d1/database': {
+      body: {
+        result: [
+          { name: 'mailbox-old', uuid: 'db-0' },
+          { name: 'mailbox', uuid: 'db-1' }
+        ]
+      }
+    }
+  })
+
+  expect(await use(layer, (cloudflare) => cloudflare.findDatabase('mailbox'))).toEqual(
+    Option.some('db-1')
+  )
+  expect(await use(layer, (cloudflare) => cloudflare.findDatabase('other'))).toEqual(
+    Option.none()
+  )
+})
+
+test('says what is missing when D1 is forbidden', async () => {
+  const layer = cloudflareWith({ 'POST /accounts/acct/d1/database': forbidden })
+
+  expect(await failure(layer, (cloudflare) => cloudflare.createDatabase('mailbox'))).toEqual(
+    new CloudflareError({
+      kind: 'forbidden',
+      message:
+        'The Cloudflare API token cannot manage D1 databases in this account. Add the permission D1 Write to the token and run deploy again.'
+    })
+  )
+})
+
+test('finds a bucket, and treats 404 as no bucket', async () => {
+  const layer = cloudflareWith({
+    'GET /accounts/acct/r2/buckets/mailbox': {
+      body: { result: { name: 'mailbox' } }
+    }
+  })
+
+  expect(await use(layer, (cloudflare) => cloudflare.findBucket('mailbox'))).toEqual(true)
+  expect(await use(layer, (cloudflare) => cloudflare.findBucket('other'))).toEqual(false)
+})
+
+test('creates a bucket and says what is missing when R2 is forbidden', async () => {
+  const sent: Sent[] = []
+  const created = cloudflareWith(
+    { 'POST /accounts/acct/r2/buckets': { body: { result: { name: 'mailbox' } } } },
+    sent
+  )
+
+  await use(created, (cloudflare) => cloudflare.createBucket('mailbox'))
+
+  expect(sent[0]?.body).toEqual({ name: 'mailbox' })
+  expect(
+    await failure(
+      cloudflareWith({ 'POST /accounts/acct/r2/buckets': forbidden }),
+      (cloudflare) => cloudflare.createBucket('mailbox')
+    )
+  ).toEqual(
+    new CloudflareError({
+      kind: 'forbidden',
+      message:
+        'The Cloudflare API token cannot manage R2 buckets in this account. Add the permission Workers R2 Storage Write to the token and run deploy again.'
+    })
+  )
+})
+
+test('creates a self-hosted Access application with a one month session', async () => {
+  const sent: Sent[] = []
+  const layer = cloudflareWith(
+    {
+      'POST /accounts/acct/access/apps': {
+        body: { result: { aud: 'audience-1', domain: 'mail.acme.dev', id: 'app-1' } }
+      }
+    },
+    sent
+  )
+
+  expect(
+    await use(layer, (cloudflare) => cloudflare.createAccessApplication('mail.acme.dev'))
+  ).toEqual({ audience: 'audience-1', id: 'app-1' })
+  expect(sent[0]?.body).toEqual({
+    domain: 'mail.acme.dev',
+    name: 'Mailbox',
+    session_duration: '720h',
+    type: 'self_hosted'
+  })
+})
+
+test('finds the Access application of the hostname with its audience', async () => {
+  const layer = cloudflareWith({
+    'GET /accounts/acct/access/apps': {
+      body: {
+        result: [
+          { aud: 'other', domain: 'other.acme.dev', id: 'app-0' },
+          { aud: 'audience-1', domain: 'mail.acme.dev', id: 'app-1' }
+        ]
+      }
+    }
+  })
+
+  expect(
+    await use(layer, (cloudflare) => cloudflare.findAccessApplication('mail.acme.dev'))
+  ).toEqual(Option.some({ audience: 'audience-1', id: 'app-1' }))
+})
+
+test('says what is missing when Access is forbidden', async () => {
+  const layer = cloudflareWith({
+    'POST /accounts/acct/access/apps': forbidden
+  })
+
+  expect(
+    await failure(layer, (cloudflare) => cloudflare.createAccessApplication('mail.acme.dev'))
+  ).toEqual(
+    new CloudflareError({
+      kind: 'forbidden',
+      message:
+        'The Cloudflare API token cannot manage Access applications in this account. Add the permission Access: Apps and Policies Write to the token and run deploy again.'
+    })
+  )
+})
+
+test('reads the team domain', async () => {
+  const layer = cloudflareWith({
+    'GET /accounts/acct/access/organizations': {
+      body: { result: { auth_domain: 'acme.cloudflareaccess.com' } }
+    }
+  })
+
+  expect(await use(layer, (cloudflare) => cloudflare.accessTeamDomain())).toEqual(
+    'acme.cloudflareaccess.com'
+  )
+})
+
+test('creates a service token that never expires', async () => {
+  const sent: Sent[] = []
+  const layer = cloudflareWith(
+    {
+      'POST /accounts/acct/access/service_tokens': {
+        body: {
+          result: { client_id: 'id.access', client_secret: 'shh', id: 'token-1' }
+        }
+      }
+    },
+    sent
+  )
+
+  expect(
+    await use(layer, (cloudflare) => cloudflare.createServiceToken('Mailbox deploy'))
+  ).toEqual({ clientId: 'id.access', clientSecret: 'shh', id: 'token-1' })
+  expect(sent[0]?.body).toEqual({ duration: 'forever', name: 'Mailbox deploy' })
+})
+
+test('creates and updates policies for people and for the service token', async () => {
+  const sent: Sent[] = []
+  const layer = cloudflareWith(
+    {
+      'POST /accounts/acct/access/apps/app-1/policies': { body: { result: {} } },
+      'PUT /accounts/acct/access/apps/app-1/policies/policy-1': {
+        body: { result: {} }
+      }
+    },
+    sent
+  )
+
+  await use(layer, (cloudflare) =>
+    cloudflare.createAccessPolicy('app-1', {
+      decision: 'allow',
+      include: [{ _tag: 'Email', email: chris }],
+      name: 'Mailbox people'
+    })
+  )
+  await use(layer, (cloudflare) =>
+    cloudflare.updateAccessPolicy('app-1', 'policy-1', {
+      decision: 'non_identity',
+      include: [{ _tag: 'ServiceToken', tokenId: 'token-1' }],
+      name: 'Mailbox deploy'
+    })
+  )
+
+  expect(sent.map(({ body, method }) => ({ body, method }))).toEqual([
+    {
+      body: {
+        decision: 'allow',
+        include: [{ email: { email: 'chris@example.com' } }],
+        name: 'Mailbox people'
+      },
+      method: 'POST'
+    },
+    {
+      body: {
+        decision: 'non_identity',
+        include: [{ service_token: { token_id: 'token-1' } }],
+        name: 'Mailbox deploy'
+      },
+      method: 'PUT'
+    }
+  ])
+})
+
+test('lists policies with their ids', async () => {
+  const layer = cloudflareWith({
+    'GET /accounts/acct/access/apps/app-1/policies': {
+      body: { result: [{ decision: 'allow', id: 'policy-1', name: 'Mailbox people' }] }
+    }
+  })
+
+  expect(await use(layer, (cloudflare) => cloudflare.accessPolicies('app-1'))).toEqual([
+    { decision: 'allow', id: 'policy-1', name: 'Mailbox people' }
+  ])
+})
+
+test('enables routing, sets and disables the catch-all rule', async () => {
+  const sent: Sent[] = []
+  const layer = cloudflareWith(
+    {
+      'POST /zones/zone-1/email/routing/dns': { body: { result: [] } },
+      'PUT /zones/zone-1/email/routing/rules/catch_all': { body: { result: {} } }
+    },
+    sent
+  )
+
+  await use(layer, (cloudflare) => cloudflare.enableRouting(zone))
+  await use(layer, (cloudflare) => cloudflare.setCatchAll(zone))
+  await use(layer, (cloudflare) => cloudflare.disableCatchAll(zone))
+
+  expect(sent.map(({ body, method, path }) => ({ body, method, path }))).toEqual([
+    {
+      body: { name: 'acme.dev' },
+      method: 'POST',
+      path: '/zones/zone-1/email/routing/dns'
+    },
+    {
+      body: {
+        actions: [{ type: 'worker', value: ['mailbox'] }],
+        enabled: true,
+        matchers: [{ type: 'all' }],
+        name: 'Mailbox catch-all'
+      },
+      method: 'PUT',
+      path: '/zones/zone-1/email/routing/rules/catch_all'
+    },
+    {
+      body: {
+        actions: [{ type: 'drop' }],
+        enabled: false,
+        matchers: [{ type: 'all' }],
+        name: 'Mailbox catch-all'
+      },
+      method: 'PUT',
+      path: '/zones/zone-1/email/routing/rules/catch_all'
+    }
+  ])
+})
+
+test('onboards a sending domain', async () => {
+  const sent: Sent[] = []
+  const layer = cloudflareWith(
+    {
+      'POST /zones/zone-1/email/sending/subdomains': {
+        body: { result: { enabled: true, name: 'acme.dev', tag: 't' } }
+      }
+    },
+    sent
+  )
+
+  await use(layer, (cloudflare) => cloudflare.onboardSending(zone))
+
+  expect(sent).toEqual([
+    {
+      body: { name: 'acme.dev' },
+      method: 'POST',
+      path: '/zones/zone-1/email/sending/subdomains',
+      query: ''
+    }
+  ])
+})
+
+test('maps a Workers Paid answer to paidPlanRequired', async () => {
+  const layer = cloudflareWith({
+    'POST /zones/zone-1/email/sending/subdomains': {
+      body: {
+        errors: [{ code: 1, message: 'Email Sending requires the Workers Paid plan.' }]
+      },
+      status: 400
+    }
+  })
+
+  expect(await failure(layer, (cloudflare) => cloudflare.onboardSending(zone))).toEqual(
+    new CloudflareError({ kind: 'paidPlanRequired', message: paidPlanMessage })
+  )
+})
+
+test('lists the other MX records and rules with their ids', async () => {
+  const layer = cloudflareWith({
+    'GET /zones/zone-1/dns_records': {
+      body: {
+        result: [
+          { content: 'route1.mx.cloudflare.net', id: 'r1', name: 'acme.dev', type: 'MX' },
+          { content: 'aspmx.l.google.com', id: 'r2', name: 'acme.dev', type: 'MX' },
+          { content: 'mx.other.example', id: 'r3', name: 'news.acme.dev', type: 'MX' }
+        ]
+      }
+    },
+    'GET /zones/zone-1/email/routing/rules': {
+      body: { result: [{ id: 'rule-1' }, { id: 'rule-2' }] }
+    }
+  })
+
+  expect(await use(layer, (cloudflare) => cloudflare.foreignMxRecords(zone))).toEqual([
+    { content: 'aspmx.l.google.com', id: 'r2' }
+  ])
+  expect(await use(layer, (cloudflare) => cloudflare.routingRules(zone))).toEqual([
+    { id: 'rule-1' },
+    { id: 'rule-2' }
+  ])
+})
+
+test('deletes a DNS record and a routing rule', async () => {
+  const sent: Sent[] = []
+  const layer = cloudflareWith(
+    {
+      'DELETE /zones/zone-1/dns_records/r2': { body: { result: { id: 'r2' } } },
+      'DELETE /zones/zone-1/email/routing/rules/rule-1': {
+        body: { result: null }
+      }
+    },
+    sent
+  )
+
+  await use(layer, (cloudflare) => cloudflare.deleteDnsRecord(zone, 'r2'))
+  await use(layer, (cloudflare) => cloudflare.deleteRoutingRule(zone, 'rule-1'))
+
+  expect(sent.map(({ method, path }) => `${method} ${path}`)).toEqual([
+    'DELETE /zones/zone-1/dns_records/r2',
+    'DELETE /zones/zone-1/email/routing/rules/rule-1'
+  ])
+})
+
+test('maps an answer of the wrong shape to other', async () => {
+  const layer = cloudflareWith({
+    'POST /accounts/acct/d1/database': { body: { result: { id: 'no-uuid' } } }
+  })
+
+  expect(await failure(layer, (cloudflare) => cloudflare.createDatabase('mailbox'))).toEqual(
+    new CloudflareError({
+      kind: 'other',
+      message:
+        'Cloudflare answered in a format Mailbox does not understand. Update the mailbox CLI and try again.'
+    })
+  )
+})
