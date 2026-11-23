@@ -5,6 +5,16 @@
   "type": "module",
   "scripts": {
     "check": "tsc",
-    "lint": "oxlint --config ../../.oxlintrc.json src"
+    "lint": "oxlint --config ../../.oxlintrc.json src",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@effect/sql-d1": "4.1.5",
+    "@effect/sql-sqlite-bun": "4.1.5",
+    "@mailbox/core": "workspace:*",
+    "effect": "^4.1.5"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "latest"
   }
 }

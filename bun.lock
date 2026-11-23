@@ -14,6 +14,15 @@
     "apps/api": {
       "name": "@mailbox/api",
       "version": "0.0.0",
+      "dependencies": {
+        "@effect/sql-d1": "4.1.5",
+        "@effect/sql-sqlite-bun": "4.1.5",
+        "@mailbox/core": "workspace:*",
+        "effect": "^4.1.5",
+      },
+      "devDependencies": {
+        "@cloudflare/workers-types": "latest",
+      },
     },
     "apps/web": {
       "name": "@mailbox/web",
@@ -36,6 +45,12 @@
     },
   },
   "packages": {
+    "@cloudflare/workers-types": ["@cloudflare/workers-types@5.20261123.1", "", {}, "sha512-T5ZYVByysoCFgJytSwsGBLS0ebNhxFYLSbsERdVZ04YErfmpBGlvYErvUmKT+mjNR/xAl4fxCedpjqLgYIyWSg=="],
+
+    "@effect/sql-d1": ["@effect/sql-d1@4.1.5", "", { "dependencies": { "@cloudflare/workers-types": "^5.20261114.1" }, "peerDependencies": { "effect": "^4.1.5" } }, "sha512-UBGAoDhy26GR2W0KvBtCASJRvYpM4Wadng1MaJbMEvwbasEbQ+KKiZpWICVe0JpSLp3vxbQTD+1l1JYzp30V2g=="],
+
+    "@effect/sql-sqlite-bun": ["@effect/sql-sqlite-bun@4.1.5", "", { "peerDependencies": { "effect": "^4.1.5" } }, "sha512-HkO/wJTOFuZjGYLA1kJWod21C5JkCKdCPJ/IZ+Hey6xYx2cob0A01fFxenazXfQca4xnCqNnfbO3joNowIJByw=="],
+
     "@mailbox/api": ["@mailbox/api@workspace:apps/api"],
 
     "@mailbox/cli": ["@mailbox/cli@workspace:packages/cli"],

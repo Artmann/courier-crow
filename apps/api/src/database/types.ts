@@ -1,0 +1,64 @@
+import type { EmailAddress, MessageId, ThreadId } from '@mailbox/core'
+
+export interface Authentication {
+  dkim: string | null
+  dmarc: string | null
+  spf: string | null
+}
+
+export interface StoredAttachment {
+  contentType: string
+  filename: string
+  id: string
+  sizeInBytes: number
+}
+
+export interface StoredMessage {
+  attachments: readonly StoredAttachment[]
+  authentication: Authentication | null
+  cc: readonly EmailAddress[]
+  createdAt: string
+  failureReason: string | null
+  from: { address: EmailAddress; name: string | null }
+  html: string | null
+  id: MessageId
+  isParsed: boolean
+  rfcMessageId: string | null
+  sentAt: string | null
+  state: 'draft' | 'failed' | 'queued' | 'received' | 'sent'
+  subject: string
+  text: string
+  to: readonly EmailAddress[]
+}
+
+export interface StoredMessageDetails {
+  attachments: readonly (StoredAttachment & { storageKey: string })[]
+  authentication: Authentication | null
+  // The person who wrote an outgoing message. Null for received mail.
+  createdBy: EmailAddress | null
+  inReplyTo: string | null
+  // R2 key of the raw message. Null for outgoing mail.
+  rawKey: string | null
+  references: readonly string[]
+  // The Message-ID header. Null when the message has none.
+  rfcMessageId: string | null
+}
+
+export interface ThreadSummary {
+  id: ThreadId
+  isRead: boolean
+  lastMessageAt: string
+  // Distinct sender names (or addresses when there is no name), oldest first.
+  participants: readonly string[]
+  subject: string
+}
+
+export interface ThreadWithMessages {
+  id: ThreadId
+  isArchived: boolean
+  isRead: boolean
+  mailbox: EmailAddress
+  // Oldest first.
+  messages: readonly StoredMessage[]
+  subject: string
+}

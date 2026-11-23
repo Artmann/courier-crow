@@ -1,0 +1,226 @@
+import { CurrentState, EmailAddress } from '@mailbox/core'
+import type { Change } from '@mailbox/core'
+import { Context, Effect, Layer, Option, Schema } from 'effect'
+import { SqlClient } from 'effect/sql/SqlClient'
+import type { SqlError } from 'effect/sql/SqlError'
+
+export class MailboxNotArchived extends Schema.TaggedError<MailboxNotArchived>()(
+  'MailboxNotArchived',
+  { address: EmailAddress }
+) {}
+
+const decodeCurrentState = Schema.decodeUnknownSync(CurrentState)
+const decodeEmailAddress = Schema.decodeUnknownSync(EmailAddress)
+
+interface DirectoryRepositoryShape {
+  // Safe to run twice: every change is an upsert or a delete that tolerates
+  // missing rows. D1 has no interactive transactions, so a failed run is
+  // repaired by running the same changes again.
+  applyChanges: (changes: readonly Change[]) => Effect.Effect<void, SqlError>
+  currentState: () => Effect.Effect<CurrentState, SqlError>
+  findActiveMailbox: (
+    address: EmailAddress
+  ) => Effect.Effect<Option.Option<{ address: EmailAddress }>, SqlError>
+  mailboxesFor: (
+    person: EmailAddress
+  ) => Effect.Effect<
+    readonly { address: EmailAddress; unreadCount: number }[],
+    SqlError
+  >
+  // Returns every R2 key that belonged to the mailbox so the caller can
+  // delete the objects.
+  purgeMailbox: (
+    address: EmailAddress
+  ) => Effect.Effect<readonly string[], MailboxNotArchived | SqlError>
+}
+
+export class DirectoryRepository extends Context.Service<
+  DirectoryRepository,
+  DirectoryRepositoryShape
+>()('DirectoryRepository') {
+  static readonly layer: Layer.Layer<DirectoryRepository, never, SqlClient> =
+    Layer.effect(
+      DirectoryRepository,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient
+
+        const applyChange = (change: Change): Effect.Effect<void, SqlError> => {
+          switch (change._tag) {
+            case 'AddDomain':
+              return sql`
+                INSERT INTO domains (name, state) VALUES (${change.domain}, 'active')
+                ON CONFLICT (name) DO UPDATE SET state = 'active'
+              `.pipe(Effect.asVoid)
+
+            case 'AddMailbox':
+              return sql`
+                INSERT INTO mailboxes (address, domain, state)
+                VALUES (${change.address}, ${change.domain}, 'active')
+                ON CONFLICT (address) DO NOTHING
+              `.pipe(Effect.asVoid)
+
+            case 'AddPerson':
+              return sql`
+                INSERT INTO people (email, name) VALUES (${change.email}, ${change.name})
+                ON CONFLICT (email) DO UPDATE SET name = excluded.name
+              `.pipe(Effect.asVoid)
+
+            case 'ArchiveMailbox':
+              return sql`
+                UPDATE mailboxes SET state = 'archived' WHERE address = ${change.address}
+              `.pipe(Effect.asVoid)
+
+            case 'GrantAccess':
+              return sql`
+                INSERT INTO mailbox_access (mailbox_address, person_email)
+                VALUES (${change.mailbox}, ${change.person})
+                ON CONFLICT DO NOTHING
+              `.pipe(Effect.asVoid)
+
+            case 'RemoveDomain':
+              return sql`DELETE FROM domains WHERE name = ${change.domain}`.pipe(
+                Effect.asVoid
+              )
+
+            case 'RemovePerson':
+              return Effect.gen(function* () {
+                yield* sql`DELETE FROM mailbox_access WHERE person_email = ${change.email}`
+                yield* sql`DELETE FROM people WHERE email = ${change.email}`
+              })
+
+            case 'RenamePerson':
+              return sql`
+                UPDATE people SET name = ${change.name} WHERE email = ${change.email}
+              `.pipe(Effect.asVoid)
+
+            case 'RestoreMailbox':
+              return sql`
+                UPDATE mailboxes SET state = 'active' WHERE address = ${change.address}
+              `.pipe(Effect.asVoid)
+
+            case 'RevokeAccess':
+              return sql`
+                DELETE FROM mailbox_access
+                WHERE mailbox_address = ${change.mailbox} AND person_email = ${change.person}
+              `.pipe(Effect.asVoid)
+          }
+        }
+
+        return DirectoryRepository.of({
+          applyChanges: (changes) =>
+            Effect.forEach(changes, applyChange, { discard: true }),
+
+          currentState: () =>
+            Effect.gen(function* () {
+              const domains = yield* sql<{ name: string }>`
+                SELECT name FROM domains ORDER BY name
+              `
+              const mailboxes = yield* sql<{
+                address: string
+                domain: string
+                state: string
+              }>`SELECT address, domain, state FROM mailboxes ORDER BY address`
+              const access = yield* sql<{
+                mailbox_address: string
+                person_email: string
+              }>`
+                SELECT mailbox_address, person_email FROM mailbox_access
+                ORDER BY mailbox_address, person_email
+              `
+              const people = yield* sql<{ email: string; name: string }>`
+                SELECT email, name FROM people ORDER BY email
+              `
+
+              return decodeCurrentState({
+                domains: domains.map((row) => row.name),
+                mailboxes: mailboxes.map((mailbox) => ({
+                  address: mailbox.address,
+                  domain: mailbox.domain,
+                  people: access
+                    .filter((row) => row.mailbox_address === mailbox.address)
+                    .map((row) => row.person_email),
+                  state: mailbox.state
+                })),
+                people
+              })
+            }),
+
+          findActiveMailbox: (address) =>
+            sql<{ address: string }>`
+              SELECT address FROM mailboxes
+              WHERE address = ${address} AND state = 'active'
+            `.pipe(
+              Effect.map((rows) => {
+                const row = rows[0]
+
+                return row === undefined
+                  ? Option.none()
+                  : Option.some({ address: decodeEmailAddress(row.address) })
+              })
+            ),
+
+          mailboxesFor: (person) =>
+            sql<{ address: string; unread_count: number }>`
+              SELECT
+                mailboxes.address AS address,
+                (
+                  SELECT count(*) FROM threads
+                  WHERE threads.mailbox_address = mailboxes.address
+                    AND threads.is_read = 0
+                    AND threads.is_archived = 0
+                ) AS unread_count
+              FROM mailbox_access
+              JOIN mailboxes ON mailboxes.address = mailbox_access.mailbox_address
+              WHERE mailbox_access.person_email = ${person}
+                AND mailboxes.state = 'active'
+              ORDER BY mailboxes.address
+            `.pipe(
+              Effect.map((rows) =>
+                rows.map((row) => ({
+                  address: decodeEmailAddress(row.address),
+                  unreadCount: row.unread_count
+                }))
+              )
+            ),
+
+          purgeMailbox: (address) =>
+            Effect.gen(function* () {
+              const mailboxes = yield* sql<{ state: string }>`
+                SELECT state FROM mailboxes WHERE address = ${address}
+              `
+              const mailbox = mailboxes[0]
+
+              if (mailbox === undefined) {
+                return []
+              }
+
+              if (mailbox.state !== 'archived') {
+                return yield* Effect.fail(new MailboxNotArchived({ address }))
+              }
+
+              const rawKeys = yield* sql<{ key: string }>`
+                SELECT raw_key AS key FROM messages
+                WHERE mailbox_address = ${address} AND raw_key IS NOT NULL
+              `
+              const attachmentKeys = yield* sql<{ key: string }>`
+                SELECT attachments.storage_key AS key FROM attachments
+                JOIN messages ON messages.id = attachments.message_id
+                WHERE messages.mailbox_address = ${address}
+              `
+
+              yield* sql`
+                DELETE FROM attachments WHERE message_id IN (
+                  SELECT id FROM messages WHERE mailbox_address = ${address}
+                )
+              `
+              yield* sql`DELETE FROM messages WHERE mailbox_address = ${address}`
+              yield* sql`DELETE FROM threads WHERE mailbox_address = ${address}`
+              yield* sql`DELETE FROM mailbox_access WHERE mailbox_address = ${address}`
+              yield* sql`DELETE FROM mailboxes WHERE address = ${address}`
+
+              return [...rawKeys, ...attachmentKeys].map((row) => row.key)
+            })
+        })
+      })
+    )
+}

@@ -1,0 +1,116 @@
+-- Each statement ends with a "statement-breakpoint" comment so the test
+-- database can run them one by one. D1 runs the whole file as it is.
+
+CREATE TABLE domains (
+  name TEXT PRIMARY KEY,
+  state TEXT NOT NULL CHECK (state IN ('pending', 'active'))
+);
+-- statement-breakpoint
+
+CREATE TABLE mailboxes (
+  address TEXT PRIMARY KEY,
+  domain TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('active', 'archived'))
+);
+-- statement-breakpoint
+
+CREATE TABLE people (
+  email TEXT PRIMARY KEY,
+  name TEXT NOT NULL
+);
+-- statement-breakpoint
+
+CREATE TABLE mailbox_access (
+  mailbox_address TEXT NOT NULL,
+  person_email TEXT NOT NULL,
+  PRIMARY KEY (mailbox_address, person_email)
+);
+-- statement-breakpoint
+
+CREATE INDEX mailbox_access_by_person ON mailbox_access (person_email);
+-- statement-breakpoint
+
+CREATE TABLE threads (
+  id TEXT PRIMARY KEY,
+  mailbox_address TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  last_message_at TEXT NOT NULL,
+  is_read INTEGER NOT NULL DEFAULT 0,
+  is_archived INTEGER NOT NULL DEFAULT 0
+);
+-- statement-breakpoint
+
+CREATE INDEX threads_by_mailbox ON threads (mailbox_address, last_message_at DESC, id);
+-- statement-breakpoint
+
+CREATE TABLE messages (
+  id TEXT PRIMARY KEY,
+  thread_id TEXT NOT NULL,
+  mailbox_address TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('draft', 'failed', 'queued', 'received', 'sent')),
+  rfc_message_id TEXT,
+  in_reply_to TEXT,
+  references_json TEXT NOT NULL DEFAULT '[]',
+  from_address TEXT NOT NULL,
+  from_name TEXT,
+  to_json TEXT NOT NULL,
+  cc_json TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  text TEXT NOT NULL,
+  html TEXT,
+  raw_key TEXT,
+  is_parsed INTEGER NOT NULL DEFAULT 1,
+  authentication_json TEXT,
+  provider_message_id TEXT,
+  failure_reason TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  sent_at TEXT,
+  UNIQUE (mailbox_address, rfc_message_id)
+);
+-- statement-breakpoint
+
+CREATE INDEX messages_by_thread ON messages (thread_id, created_at, id);
+-- statement-breakpoint
+
+CREATE TABLE attachments (
+  id TEXT PRIMARY KEY,
+  message_id TEXT NOT NULL,
+  filename TEXT NOT NULL,
+  content_type TEXT NOT NULL,
+  size_in_bytes INTEGER NOT NULL,
+  storage_key TEXT NOT NULL
+);
+-- statement-breakpoint
+
+CREATE INDEX attachments_by_message ON attachments (message_id);
+-- statement-breakpoint
+
+CREATE VIRTUAL TABLE messages_search USING fts5 (
+  message_id UNINDEXED,
+  subject,
+  from_address,
+  from_name,
+  text
+);
+-- statement-breakpoint
+
+CREATE TRIGGER messages_search_insert AFTER INSERT ON messages
+BEGIN
+  INSERT INTO messages_search (message_id, subject, from_address, from_name, text)
+  VALUES (new.id, new.subject, new.from_address, coalesce(new.from_name, ''), new.text);
+END;
+-- statement-breakpoint
+
+CREATE TRIGGER messages_search_update AFTER UPDATE ON messages
+BEGIN
+  DELETE FROM messages_search WHERE message_id = old.id;
+  INSERT INTO messages_search (message_id, subject, from_address, from_name, text)
+  VALUES (new.id, new.subject, new.from_address, coalesce(new.from_name, ''), new.text);
+END;
+-- statement-breakpoint
+
+CREATE TRIGGER messages_search_delete AFTER DELETE ON messages
+BEGIN
+  DELETE FROM messages_search WHERE message_id = old.id;
+END;

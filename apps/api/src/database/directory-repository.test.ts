@@ -1,0 +1,209 @@
+import { expect, test } from 'bun:test'
+import { Effect, Layer, Option, Schema } from 'effect'
+import { SqlClient } from 'effect/sql/SqlClient'
+import { EmailAddress } from '@mailbox/core'
+import type { Change } from '@mailbox/core'
+
+import { DirectoryRepository, MailboxNotArchived } from './directory-repository'
+import { seedExampleDirectory, TestDatabase } from './test-database'
+
+const layer = DirectoryRepository.layer.pipe(Layer.provideMerge(TestDatabase))
+
+const decodeEmail = Schema.decodeUnknownSync(EmailAddress)
+const billing = decodeEmail('billing@acme.dev')
+const chris = decodeEmail('chris@example.com')
+const hello = decodeEmail('hello@acme.dev')
+
+const exampleState = {
+  domains: ['acme.dev'],
+  mailboxes: [
+    {
+      address: 'billing@acme.dev',
+      domain: 'acme.dev',
+      people: ['chris@example.com'],
+      state: 'active'
+    },
+    {
+      address: 'hello@acme.dev',
+      domain: 'acme.dev',
+      people: ['chris@example.com', 'sam@example.com'],
+      state: 'active'
+    }
+  ],
+  people: [
+    { email: 'chris@example.com', name: 'Chris' },
+    { email: 'sam@example.com', name: 'Sam' }
+  ]
+}
+
+function run<A, E>(
+  program: Effect.Effect<A, E, DirectoryRepository | SqlClient>
+): Promise<A> {
+  return Effect.runPromise(
+    Effect.scoped(
+      program.pipe(Effect.provide(layer))
+    ) as Effect.Effect<A, E, never>
+  )
+}
+
+test('applying the example plan gives the example current state', async () => {
+  const state = await run(
+    Effect.gen(function* () {
+      yield* seedExampleDirectory
+
+      return yield* (yield* DirectoryRepository).currentState()
+    })
+  )
+
+  expect<unknown>(state).toEqual(exampleState)
+})
+
+test('applying the same changes twice changes nothing', async () => {
+  const changes: readonly Change[] = [
+    { _tag: 'AddDomain', domain: 'acme.dev' as never },
+    { _tag: 'AddPerson', email: chris, name: 'Chris' },
+    { _tag: 'AddMailbox', address: hello, domain: 'acme.dev' as never },
+    { _tag: 'GrantAccess', mailbox: hello, person: chris },
+    { _tag: 'ArchiveMailbox', address: hello },
+    { _tag: 'RemoveDomain', domain: 'other.dev' as never }
+  ]
+
+  const states = await run(
+    Effect.gen(function* () {
+      const repository = yield* DirectoryRepository
+
+      yield* repository.applyChanges(changes)
+      const first = yield* repository.currentState()
+      yield* repository.applyChanges(changes)
+      const second = yield* repository.currentState()
+
+      return { first, second }
+    })
+  )
+
+  expect<unknown>(states.second).toEqual(states.first)
+  expect<unknown>(states.second).toEqual({
+    domains: ['acme.dev'],
+    mailboxes: [
+      {
+        address: 'hello@acme.dev',
+        domain: 'acme.dev',
+        people: ['chris@example.com'],
+        state: 'archived'
+      }
+    ],
+    people: [{ email: 'chris@example.com', name: 'Chris' }]
+  })
+})
+
+test('an archived mailbox is no longer active and can be restored', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const repository = yield* DirectoryRepository
+
+      yield* seedExampleDirectory
+      yield* repository.applyChanges([
+        { _tag: 'ArchiveMailbox', address: billing }
+      ])
+      const archived = yield* repository.findActiveMailbox(billing)
+      const other = yield* repository.findActiveMailbox(hello)
+
+      yield* repository.applyChanges([
+        { _tag: 'RestoreMailbox', address: billing }
+      ])
+      const restored = yield* repository.findActiveMailbox(billing)
+
+      return { archived, other, restored }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    archived: Option.none(),
+    other: Option.some({ address: hello }),
+    restored: Option.some({ address: billing })
+  })
+})
+
+test('removing a person also removes their access', async () => {
+  const state = await run(
+    Effect.gen(function* () {
+      const repository = yield* DirectoryRepository
+
+      yield* seedExampleDirectory
+      yield* repository.applyChanges([{ _tag: 'RemovePerson', email: chris }])
+
+      return yield* repository.currentState()
+    })
+  )
+
+  expect<unknown>(state).toEqual({
+    ...exampleState,
+    mailboxes: [
+      { ...exampleState.mailboxes[0], people: [] },
+      { ...exampleState.mailboxes[1], people: ['sam@example.com'] }
+    ],
+    people: [{ email: 'sam@example.com', name: 'Sam' }]
+  })
+})
+
+test('mailboxesFor lists active mailboxes of a person', async () => {
+  const mailboxes = await run(
+    Effect.gen(function* () {
+      const repository = yield* DirectoryRepository
+
+      yield* seedExampleDirectory
+      yield* repository.applyChanges([
+        { _tag: 'ArchiveMailbox', address: billing }
+      ])
+
+      return yield* repository.mailboxesFor(chris)
+    })
+  )
+
+  expect<unknown>(mailboxes).toEqual([{ address: hello, unreadCount: 0 }])
+})
+
+test('purging an active mailbox fails with MailboxNotArchived', async () => {
+  const error = await run(
+    Effect.gen(function* () {
+      yield* seedExampleDirectory
+
+      return yield* Effect.flip((yield* DirectoryRepository).purgeMailbox(hello))
+    })
+  )
+
+  expect<unknown>(error).toEqual(new MailboxNotArchived({ address: hello }))
+})
+
+test('purging an archived mailbox removes its rows', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const repository = yield* DirectoryRepository
+      const sql = yield* SqlClient
+
+      yield* seedExampleDirectory
+      yield* repository.applyChanges([
+        { _tag: 'ArchiveMailbox', address: billing }
+      ])
+      const keys = yield* repository.purgeMailbox(billing)
+      const state = yield* repository.currentState()
+      const access = yield* sql<{ mailbox_address: string }>`
+        SELECT mailbox_address FROM mailbox_access
+      `
+
+      return { access, keys, state }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    access: [
+      { mailbox_address: 'hello@acme.dev' },
+      { mailbox_address: 'hello@acme.dev' }
+    ],
+    keys: [],
+    state: {
+      ...exampleState,
+      mailboxes: [exampleState.mailboxes[1]]
+    }
+  })
+})
