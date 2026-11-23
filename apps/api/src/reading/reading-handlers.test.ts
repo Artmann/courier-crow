@@ -10,13 +10,19 @@ import { ReadingQueries } from '../database/reading-queries'
 import { seedExampleDirectory, TestDatabase } from '../database/test-database'
 import { ThreadRepository } from '../database/thread-repository'
 import { NotSignedIn } from '../http-errors'
-import { Identity, IdentityFixed } from '../identity/identity'
+import {
+  AccessKeys,
+  AccessKeysUnavailable,
+  IdentityAccessWithKeys
+} from '../identity/access-jwt'
+import { Identity } from '../identity/identity'
 import type { Caller } from '../identity/identity'
 import {
   RawMailStore,
   RawMailStoreMemory,
   StorageError
 } from '../storage/raw-mail-store'
+import { IdentityFixed } from '../testing/identity-fixed'
 import { seedMail } from '../testing/seed-mail'
 import { makeWebHandler } from '../web-handler'
 import type { ApiServices } from '../web-handler'
@@ -83,12 +89,20 @@ async function setup() {
     who: Caller | Layer.Layer<Identity>,
     replace: (context: Context.Context<Base>) => Context.Context<Base> = (
       same
-    ) => same
+    ) => same,
+    logs: unknown[] = []
   ) {
     const identity = isCaller(who) ? IdentityFixed(who) : who
     const services = Layer.merge(
       Layer.succeedContext(replace(context)),
-      Layer.merge(identity, Logger.layer([]))
+      Layer.merge(
+        identity,
+        Logger.layer([
+          Logger.make((options) => {
+            logs.push(options.message)
+          })
+        ])
+      )
     ) as Layer.Layer<ApiServices>
 
     return makeWebHandler(services).handler
@@ -326,14 +340,14 @@ test('the unread filter lists unread threads, and reading one drops it from the 
     body: { nextCursor: null, threads: [] },
     status: 200
   })
-  expect(me.body).toEqual(
-    expect.objectContaining({
-      mailboxes: [
-        { address: 'billing@acme.dev', state: 'active', unreadCount: 1 },
-        { address: 'hello@acme.dev', state: 'active', unreadCount: 0 }
-      ]
-    })
-  )
+  expect(me.body).toEqual({
+    email: 'chris@example.com',
+    mailboxes: [
+      { address: 'billing@acme.dev', state: 'active', unreadCount: 1 },
+      { address: 'hello@acme.dev', state: 'active', unreadCount: 0 }
+    ],
+    name: 'Chris'
+  })
 })
 
 test('archiving a thread moves it to the archived filter', async () => {
@@ -427,11 +441,68 @@ test('long lists come in pages of 50 with a cursor', async () => {
   ).toEqual(false)
 })
 
-test('a filter that does not exist is a 400', async () => {
-  const { call } = await setup()
-  const response = await call(chris, '/api/mailboxes/hello@acme.dev/threads?filter=all')
+test('a filter that does not exist is a 400 with a message', async () => {
+  const { json } = await setup()
 
-  expect(response.status).toEqual(400)
+  expect(
+    await json(chris, '/api/mailboxes/hello@acme.dev/threads?filter=all')
+  ).toEqual({
+    body: {
+      message: 'That request is not valid. Check the address and try again.'
+    },
+    status: 400
+  })
+})
+
+test('flags that are not booleans are a 400 with a message', async () => {
+  const { hello, json } = await setup()
+
+  expect(
+    await json(chris, `/api/threads/${hello.threadId}/flags`, {
+      body: JSON.stringify({ isRead: 'yes' }),
+      headers: { 'content-type': 'application/json' },
+      method: 'POST'
+    })
+  ).toEqual({
+    body: {
+      message: 'That request is not valid. Check the address and try again.'
+    },
+    status: 400
+  })
+})
+
+test('signing keys that cannot be loaded answer 500 with the generic message', async () => {
+  const { handlerFor } = await setup()
+  const encode = (value: unknown) =>
+    btoa(JSON.stringify(value)).replaceAll('=', '')
+  const token = `${encode({ alg: 'RS256', kid: 'k' })}.${encode({})}.c2ln`
+  const identity = IdentityAccessWithKeys({
+    audience: 'audience',
+    deployClientId: 'deploy',
+    teamDomain: 'acme.cloudflareaccess.com'
+  }).pipe(
+    Layer.provide(
+      Layer.succeed(
+        AccessKeys,
+        AccessKeys.of({
+          fetch: () =>
+            Effect.fail(new AccessKeysUnavailable({ message: 'secret detail' }))
+        })
+      )
+    )
+  )
+  const logs: unknown[] = []
+  const response = await handlerFor(identity, (same) => same, logs)(
+    new Request('https://mail.acme.dev/api/me', {
+      headers: { 'cf-access-jwt-assertion': token }
+    })
+  )
+
+  expect({ body: await response.json(), status: response.status }).toEqual({
+    body: { message: 'Something went wrong on our side. Try again in a moment.' },
+    status: 500
+  })
+  expect(logs.length).toEqual(1)
 })
 
 const paths = [

@@ -1,5 +1,13 @@
 import { EmailAddress } from '@mailbox/core'
-import { Cache, Context, Effect, Exit, Layer, Option, Schema } from 'effect'
+import {
+  Context,
+  Effect,
+  Layer,
+  Option,
+  Ref,
+  Schema,
+  Semaphore
+} from 'effect'
 
 import { notSignedInMessage, NotSignedIn } from '../http-errors'
 import { Identity } from './identity'
@@ -83,8 +91,9 @@ export const AccessKeysFetch = (
     })
   )
 
-const keyLifetime = '1 hour'
+const keyLifetimeInMilliseconds = 60 * 60 * 1000
 const maxKeys = 10
+const refetchCooldownInMilliseconds = 60 * 1000
 const algorithm = { hash: 'SHA-256', name: 'RSASSA-PKCS1-v1_5' } as const
 
 const Claims = Schema.Struct({
@@ -159,35 +168,99 @@ export const IdentityAccessWithKeys = (
     Effect.gen(function* () {
       const accessKeys = yield* AccessKeys
 
-      // One entry holds all keys (at most ten). A failed fetch is not kept, so
-      // the next request tries again.
-      const cache = yield* Cache.makeWith<'keys', SigningKeys, AccessKeysUnavailable>(
-        () =>
-          Effect.gen(function* () {
-            const fetched = yield* accessKeys.fetch()
-            const keys = new Map<string, CryptoKey>()
+      // The keys (at most ten) live here, in this layer. A new set replaces
+      // the old one only after a fetch succeeded, so a failed fetch never
+      // throws away good keys.
+      const state = yield* Ref.make<{
+        fetchedAt: number
+        keys: SigningKeys | null
+        lastRefetchAt: number | null
+      }>({ fetchedAt: 0, keys: null, lastRefetchAt: null })
+      const lock = yield* Semaphore.make(1)
 
-            for (const key of fetched.slice(0, maxKeys)) {
-              const imported = yield* Effect.promise(() => importKey(key))
+      const now = Effect.clockWith((clock) => clock.currentTimeMillis)
 
-              if (imported !== null) {
-                keys.set(key.kid, imported)
-              }
-            }
+      const fetchKeys = Effect.gen(function* () {
+        const fetched = yield* accessKeys.fetch()
+        const keys = new Map<string, CryptoKey>()
 
-            return keys as SigningKeys
-          }),
-        {
-          capacity: 1,
-          timeToLive: (exit) => (Exit.isSuccess(exit) ? keyLifetime : 0)
+        for (const key of fetched.slice(0, maxKeys)) {
+          const imported = yield* Effect.promise(() => importKey(key))
+
+          if (imported !== null) {
+            keys.set(key.kid, imported)
+          }
         }
+
+        return keys as SigningKeys
+      })
+
+      // Without keys nobody can be checked. That is our problem, not the
+      // caller's, so it ends as a defect, which the API answers with a 500
+      // and logs once.
+      const loadKeys = lock.withPermits(1)(
+        Effect.gen(function* () {
+          const current = yield* Ref.get(state)
+          const time = yield* now
+
+          if (
+            current.keys !== null &&
+            time - current.fetchedAt < keyLifetimeInMilliseconds
+          ) {
+            return current.keys
+          }
+
+          const keys = yield* fetchKeys.pipe(Effect.orDie)
+
+          yield* Ref.update(state, (before) => ({
+            ...before,
+            fetchedAt: time,
+            keys
+          }))
+
+          return keys
+        })
       )
 
-      const loadKeys = Cache.get(cache, 'keys').pipe(
-        // Without keys nobody can be checked. That is our problem, not the
-        // caller's, so it ends as a 500.
-        Effect.tapError((error) => Effect.logError(error.message)),
-        Effect.orDie
+      // The team may have rotated its keys, so a token naming an unknown key
+      // id makes one new fetch. At most one such fetch per minute: anything
+      // else would let a flood of bad tokens become a flood of fetches.
+      const refetchKeys = lock.withPermits(1)(
+        Effect.gen(function* () {
+          const current = yield* Ref.get(state)
+          const time = yield* now
+
+          if (
+            current.lastRefetchAt !== null &&
+            time - current.lastRefetchAt < refetchCooldownInMilliseconds
+          ) {
+            return Option.none<SigningKeys>()
+          }
+
+          yield* Ref.update(state, (before) => ({
+            ...before,
+            lastRefetchAt: time
+          }))
+
+          const fetched = yield* fetchKeys.pipe(
+            Effect.map(Option.some),
+            Effect.catch((error) =>
+              Effect.logError(error.message).pipe(
+                Effect.as(Option.none<SigningKeys>())
+              )
+            )
+          )
+
+          if (Option.isSome(fetched)) {
+            yield* Ref.update(state, (before) => ({
+              ...before,
+              fetchedAt: time,
+              keys: fetched.value
+            }))
+          }
+
+          return fetched
+        })
       )
 
       const findKey = (kid: string) =>
@@ -198,10 +271,11 @@ export const IdentityAccessWithKeys = (
             return Option.some(known)
           }
 
-          // The team may have rotated its keys. Look once more.
-          yield* Cache.invalidate(cache, 'keys')
+          const refreshed = yield* refetchKeys
 
-          return Option.fromNullishOr((yield* loadKeys).get(kid))
+          return Option.flatMap(refreshed, (keys) =>
+            Option.fromNullishOr(keys.get(kid))
+          )
         })
 
       const notSignedIn = Effect.fail(
@@ -272,18 +346,21 @@ export const IdentityAccessWithKeys = (
               return yield* notSignedIn
             }
 
-            const email = decodeEmailAddress(
-              claims.value.email?.trim().toLowerCase()
-            )
+            const { common_name: clientId, email: claimedEmail } = claims.value
 
-            if (Option.isSome(email)) {
+            // A person's token has an email and no client id, a service
+            // token the other way around. Anything else is not trusted.
+            if (claimedEmail !== undefined) {
+              const email = decodeEmailAddress(claimedEmail.trim().toLowerCase())
+
+              if (Option.isNone(email) || clientId !== undefined) {
+                return yield* notSignedIn
+              }
+
               return { _tag: 'Person', email: email.value } satisfies Caller
             }
 
-            if (
-              settings.deployClientId !== '' &&
-              claims.value.common_name === settings.deployClientId
-            ) {
+            if (settings.deployClientId !== '' && clientId === settings.deployClientId) {
               return { _tag: 'DeployClient' } satisfies Caller
             }
 

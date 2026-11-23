@@ -1,5 +1,6 @@
 import type { EmailAddress } from '@mailbox/core'
-import { Context, Effect, Layer } from 'effect'
+import { Context } from 'effect'
+import type { Effect } from 'effect'
 import type { HttpServerRequest } from 'effect/http'
 
 import { NotSignedIn } from '../http-errors'
@@ -19,7 +20,3 @@ interface IdentityShape {
 export class Identity extends Context.Service<Identity, IdentityShape>()(
   'Identity'
 ) {}
-
-// Always the same caller. For tests.
-export const IdentityFixed = (caller: Caller): Layer.Layer<Identity> =>
-  Layer.succeed(Identity, Identity.of({ caller: () => Effect.succeed(caller) }))

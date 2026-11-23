@@ -1,6 +1,6 @@
-import { Layer } from 'effect'
-import { HttpRouter, HttpServer } from 'effect/http'
-import { HttpApiBuilder } from 'effect/http-api'
+import { Effect, Layer } from 'effect'
+import { HttpRouter, HttpServer, HttpServerResponse } from 'effect/http'
+import { HttpApiBuilder, HttpApiError } from 'effect/http-api'
 
 import { Api } from './api'
 import { DirectoryRepository } from './database/directory-repository'
@@ -18,6 +18,32 @@ export type ApiServices =
   | ReadingQueries
   | ThreadRepository
 
+export const badRequestMessage =
+  'That request is not valid. Check the address and try again.'
+
+// A path, query or body the API cannot read would get an empty 400 from the
+// router. It gets a 400 with a message instead, like the other errors.
+const badRequestMessages = HttpRouter.middleware(
+  (httpEffect) =>
+    Effect.catchCause(httpEffect, (cause) =>
+      cause.reasons.some(
+        (reason) =>
+          (reason._tag === 'Fail' &&
+            HttpApiError.HttpApiSchemaError.is(reason.error)) ||
+          (reason._tag === 'Die' &&
+            HttpApiError.HttpApiSchemaError.is(reason.defect))
+      )
+        ? Effect.succeed(
+            HttpServerResponse.jsonUnsafe(
+              { message: badRequestMessage },
+              { status: 400 }
+            )
+          )
+        : Effect.failCause(cause)
+    ),
+  { global: true }
+)
+
 // Builds the web-standard handler that a Worker's fetch calls. The caller owns
 // the services: the Worker provides D1, R2 and the Access check, tests provide
 // an in-memory database and a fixed identity.
@@ -30,7 +56,9 @@ export function makeWebHandler<Failure>(
   )
 
   return HttpRouter.toWebHandler(
-    routes.pipe(Layer.provide(HttpServer.layerServices)),
+    Layer.mergeAll(routes, badRequestMessages).pipe(
+      Layer.provide(HttpServer.layerServices)
+    ),
     { disableLogger: true }
   )
 }

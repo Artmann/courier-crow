@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
-import { Effect, Layer, Logger } from 'effect'
+import { Cause, Effect, Exit, Layer, Logger } from 'effect'
 import { HttpServerRequest } from 'effect/http'
+import { TestClock } from 'effect/testing'
 
 import { AccessKeys, AccessKeysUnavailable, IdentityAccessWithKeys } from './access-jwt'
 import type { AccessKey } from './access-jwt'
@@ -302,12 +303,171 @@ test('keys that cannot be loaded end as a failure of ours, not as not signed in'
     })
   )
 
+  const logs: unknown[] = []
   const exit = await Effect.runPromiseExit(
     Effect.gen(function* () {
       return yield* (yield* Identity).caller(request)
-    }).pipe(Effect.provide(layer), Effect.scoped, Effect.provide(Logger.layer([])))
+    }).pipe(
+      Effect.provide(layer),
+      Effect.scoped,
+      Effect.provide(Logger.layer([Logger.make((options) => logs.push(options.message))]))
+    )
   )
 
-  expect(exit._tag).toEqual('Failure')
-  expect(JSON.stringify(exit)).toContain('down')
+  expect<unknown>(Exit.isFailure(exit) && Cause.squash(exit.cause)).toEqual(
+    new AccessKeysUnavailable({ message: 'down' })
+  )
+  // The identity does not log this one: it is a defect, so the API that
+  // answers with the 500 logs it, once.
+  expect(logs).toEqual([])
+})
+
+test('a token with HS256 is not signed in', async () => {
+  const token = await sign(validClaims, signing, { alg: 'HS256' })
+
+  expect<unknown>(await identify(token)).toEqual(notSignedIn)
+})
+
+test('a token without a key id is not signed in', async () => {
+  const data = `${encodeJson({ alg: 'RS256' })}.${encodeJson(validClaims)}`
+  const signature = await crypto.subtle.sign(
+    algorithm,
+    signing.privateKey,
+    new TextEncoder().encode(data)
+  )
+  const token = `${data}.${base64Url(new Uint8Array(signature))}`
+
+  expect<unknown>(await identify(token)).toEqual(notSignedIn)
+})
+
+test('an email claim that is not an address is not signed in, even with the deploy client id', async () => {
+  const token = await sign({
+    ...validClaims,
+    common_name: settings.deployClientId,
+    email: 'not an address'
+  })
+  const onlyEmail = await sign({ ...validClaims, email: 'not an address' })
+
+  expect<unknown>(await identify(token)).toEqual(notSignedIn)
+  expect<unknown>(await identify(onlyEmail)).toEqual(notSignedIn)
+})
+
+test('a token with both an email and a client id is not signed in', async () => {
+  const token = await sign({
+    ...validClaims,
+    common_name: settings.deployClientId
+  })
+
+  expect<unknown>(await identify(token)).toEqual(notSignedIn)
+})
+
+// Several requests against one identity, on a clock the test moves.
+function session(fetch: () => Effect.Effect<readonly AccessKey[], AccessKeysUnavailable>) {
+  const layer = IdentityAccessWithKeys(settings).pipe(
+    Layer.provide(
+      Layer.succeed(AccessKeys, AccessKeys.of({ fetch }))
+    )
+  )
+
+  return <Value>(
+    steps: (
+      who: (token: string) => Effect.Effect<unknown>
+    ) => Effect.Effect<Value, never, TestClock.TestClock>
+  ) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const identity = yield* Identity
+
+        return yield* steps((token) =>
+          identity
+            .caller(
+              HttpServerRequest.fromWeb(
+                new Request('https://mail.acme.dev/api/me', {
+                  headers: { 'cf-access-jwt-assertion': token }
+                })
+              )
+            )
+            .pipe(
+              Effect.match({
+                onFailure: (failure) => ({ _tag: 'Failure', failure }),
+                onSuccess: (success) => ({ _tag: 'Success', success })
+              })
+            )
+        )
+      }).pipe(
+        Effect.provide(layer),
+        Effect.scoped,
+        Effect.provide(TestClock.layer()),
+        Effect.provide(Logger.layer([]))
+      )
+    )
+}
+
+const person = {
+  _tag: 'Success',
+  success: { _tag: 'Person', email: 'chris@example.com' }
+}
+
+test('unknown key ids make one refetch per minute, not one per request', async () => {
+  let loads = 0
+  const unknown = await sign(validClaims, rotatedSigning)
+  const run = session(() => {
+    loads += 1
+
+    return Effect.succeed(
+      loads < 3 ? [signing.publicKey] : [rotatedSigning.publicKey]
+    )
+  })
+
+  const results = await run((who) =>
+    Effect.gen(function* () {
+      const first = yield* who(unknown)
+      const second = yield* who(unknown)
+      const loadsInsideTheWindow = loads
+
+      yield* TestClock.adjust('61 seconds')
+
+      const third = yield* who(unknown)
+
+      return { first, loadsInsideTheWindow, second, third }
+    })
+  )
+
+  expect<unknown>(results).toEqual({
+    first: notSignedIn,
+    loadsInsideTheWindow: 2,
+    second: notSignedIn,
+    third: person
+  })
+  expect(loads).toEqual(3)
+})
+
+test('a failed refetch keeps the keys that worked', async () => {
+  let loads = 0
+  const known = await sign(validClaims)
+  const unknown = await sign(validClaims, rotatedSigning)
+  const run = session(() => {
+    loads += 1
+
+    return loads === 1
+      ? Effect.succeed([signing.publicKey])
+      : Effect.fail(new AccessKeysUnavailable({ message: 'down' }))
+  })
+
+  const results = await run((who) =>
+    Effect.gen(function* () {
+      const before = yield* who(known)
+      const refused = yield* who(unknown)
+      const after = yield* who(known)
+
+      return { after, before, refused }
+    })
+  )
+
+  expect<unknown>(results).toEqual({
+    after: person,
+    before: person,
+    refused: notSignedIn
+  })
+  expect(loads).toEqual(2)
 })
