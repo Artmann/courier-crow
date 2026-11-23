@@ -14,6 +14,7 @@ import type {
   Thread
 } from '../api/types'
 import { mailboxPath } from '../paths'
+import { ArchivedUnsavedText } from './archived-unsaved-text'
 import { ComposeForm } from './compose-form'
 import { replySubject, replyTarget } from './compose-helpers'
 import { MessageCard } from './message-card'
@@ -355,7 +356,16 @@ function ThreadContent({
           ) : null}
         </div>
 
-        {recovered !== undefined && session === null ? (
+        {recovered !== undefined && session === null && !canSend ? (
+          <ArchivedUnsavedText
+            draft={recovered}
+            onDiscard={() => {
+              forgetUnsaved(threadId)
+            }}
+          />
+        ) : null}
+
+        {recovered !== undefined && session === null && canSend ? (
           <div
             className="flex flex-col items-start gap-2 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100"
             role="alert"
@@ -363,16 +373,14 @@ function ThreadContent({
             <p>Your last changes could not be saved. {recovered.message}</p>
 
             <div className="flex flex-wrap gap-2">
-              {canSend ? (
-                <Button
-                  onClick={() => {
-                    startSession(recoveredStart(recovered))
-                  }}
-                  variant="outline"
-                >
-                  Reopen draft
-                </Button>
-              ) : null}
+              <Button
+                onClick={() => {
+                  startSession(recoveredStart(recovered))
+                }}
+                variant="outline"
+              >
+                Reopen draft
+              </Button>
 
               <Button
                 onClick={() => {
@@ -437,7 +445,9 @@ function ThreadContent({
           </div>
         ) : null}
 
-        {session !== null && canSend ? (
+        {/* An open form stays when the mailbox is archived meanwhile: it says
+            so and does not send, and the text stays on screen. */}
+        {session !== null ? (
           <section
             aria-label="Reply"
             className="rounded-lg border border-border bg-surface p-4"
@@ -455,7 +465,7 @@ function ThreadContent({
               }}
               isFromFixed
               key={session.key}
-              mailboxes={[data.mailbox]}
+              mailboxes={canSend ? [data.mailbox] : []}
               onClose={() => {
                 setSession(null)
                 void refresh()

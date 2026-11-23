@@ -1,7 +1,7 @@
 import { Button, Input, Textarea } from '@mailbox/ui'
 import type { KeyboardEvent } from 'react'
 import { useEffect, useRef, useState } from 'react'
-import { Controller, useForm } from 'react-hook-form'
+import { Controller, useForm, useWatch } from 'react-hook-form'
 
 import { discardDraft, sendDraft, type UploadFile } from '../api/actions'
 import { ApiError } from '../api/client'
@@ -141,8 +141,13 @@ export function ComposeForm({
     // Only when the form opens.
   }, [])
 
+  // The From mailbox can be archived, or taken away, while the form is open.
+  // The select keeps showing it, and nothing is sent from it.
+  const currentFrom = useWatch({ control: form.control, name: 'from' })
+  const isFromArchived = !mailboxes.includes(currentFrom)
   const isFromLocked = isFromFixed || hasDraft || files.entries.length > 0
-  const isSendDisabled = isSending || files.isUploading || saveStatus === 'saving'
+  const isSendDisabled =
+    isSending || files.isUploading || saveStatus === 'saving' || isFromArchived
 
   // Turns what is typed in the To or Cc input into recipients. False when
   // some of it is not an address.
@@ -370,6 +375,10 @@ export function ComposeForm({
               ref={field.ref}
               value={field.value}
             >
+              {isFromArchived ? (
+                <option value={currentFrom}>{currentFrom} (archived)</option>
+              ) : null}
+
               {mailboxes.map((address) => (
                 <option key={address} value={address}>
                   {address}
@@ -379,6 +388,13 @@ export function ComposeForm({
           )}
         />
       </div>
+
+      {isFromArchived ? (
+        <p className="text-sm text-red-700 dark:text-red-300">
+          {currentFrom} is archived. Add it back to mail.config.ts and deploy
+          before sending from it.
+        </p>
+      ) : null}
 
       {recipientField('to', 'To')}
       {recipientField('cc', 'Cc')}

@@ -170,6 +170,31 @@ export function settle(
   return third === second ? third : null
 }
 
+// Outlook and many newsletters wrap the rules of a <style> block in <!-- and
+// -->, an old trick for mail programs that did not know CSS. DOMPurify drops
+// a style whose text looks like markup, so the markers go first. A block that
+// still holds a < after that is not plain CSS and is dropped.
+function unwrapStyleComments(html: string): string {
+  const document = new DOMParser().parseFromString(html, 'text/html')
+  const styles = [...document.querySelectorAll('style')]
+
+  if (styles.length === 0) {
+    return html
+  }
+
+  for (const element of styles) {
+    const css = element.textContent.replaceAll('<!--', '').replaceAll('-->', '')
+
+    if (css.includes('<')) {
+      element.remove()
+    } else {
+      element.textContent = css
+    }
+  }
+
+  return `<!doctype html>${document.documentElement.outerHTML}`
+}
+
 // One full run of both passes. Returns the document as text, without the
 // parts that are added at the end.
 function sanitise(
@@ -177,7 +202,7 @@ function sanitise(
   allowImages: boolean,
   block: () => void
 ): string {
-  const purified = purifier.sanitize(html, purifyConfig)
+  const purified = purifier.sanitize(unwrapStyleComments(html), purifyConfig)
   const document = new DOMParser().parseFromString(purified, 'text/html')
 
   // Whatever the first pass let through that can still load or navigate.

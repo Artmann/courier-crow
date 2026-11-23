@@ -7,8 +7,9 @@ import { useMe } from '../api/queries'
 import type { OutgoingMessage } from '../api/types'
 import { mailboxPath, threadPath } from '../paths'
 import { ComposeForm } from './compose-form'
+import { ArchivedUnsavedText } from './archived-unsaved-text'
 import { BackLink, sentNotice, type ThreadLocationState } from './thread-view'
-import { readUnsaved, useUnsaved } from './unsaved-drafts'
+import { forgetUnsaved, readUnsaved, useUnsaved } from './unsaved-drafts'
 
 // Writing a new message, as its own screen: full screen on a phone, the third
 // pane from md up.
@@ -32,10 +33,14 @@ export function ComposePage() {
   const active = me.data.mailboxes
     .filter((mailbox) => mailbox.state === 'active')
     .map((mailbox) => mailbox.address)
-  const recoveredFrom =
-    recovered !== undefined && active.includes(recovered.from)
-      ? recovered.from
-      : undefined
+  // Text whose mailbox is still active opens in the form. Text of a mailbox
+  // that is archived now is shown read-only until it is discarded; that is
+  // decided once, so a form that is open stays open.
+  const [isRecoveredArchived] = useState(
+    () => recovered !== undefined && !active.includes(recovered.from)
+  )
+  const usable = isRecoveredArchived ? undefined : recovered
+  const archivedText = isRecoveredArchived ? stillUnsaved : undefined
 
   function handleSent(result: OutgoingMessage) {
     const state: ThreadLocationState =
@@ -69,6 +74,13 @@ export function ComposePage() {
           <p className="text-sm" role="alert">
             {conflict}
           </p>
+        ) : archivedText !== undefined ? (
+          <ArchivedUnsavedText
+            draft={archivedText}
+            onDiscard={() => {
+              forgetUnsaved(recoveryKey)
+            }}
+          />
         ) : active.length === 0 ? (
           <p className="text-sm" role="alert">
             All of your mailboxes are archived, so you cannot send mail. Add a
@@ -76,21 +88,21 @@ export function ComposePage() {
           </p>
         ) : (
           <div className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
-            {recovered === undefined || stillUnsaved === undefined ? null : (
+            {usable === undefined || stillUnsaved === undefined ? null : (
               <p className="text-sm text-red-700 dark:text-red-300" role="alert">
-                Your last changes could not be saved. {recovered.message}
+                Your last changes could not be saved. {usable.message}
               </p>
             )}
 
             <ComposeForm
-              draftId={recovered?.isConflict === true ? null : (recovered?.draftId ?? null)}
-              from={recoveredFrom ?? (active.includes(address) ? address : (active[0] ?? address))}
-              isRecovered={recovered !== undefined}
+              draftId={usable?.isConflict === true ? null : (usable?.draftId ?? null)}
+              from={usable?.from ?? (active.includes(address) ? address : (active[0] ?? address))}
+              isRecovered={usable !== undefined}
               initialValues={{
-                cc: recovered?.cc ?? [],
-                subject: recovered?.subject ?? '',
-                text: recovered?.text ?? '',
-                to: recovered?.to ?? []
+                cc: usable?.cc ?? [],
+                subject: usable?.subject ?? '',
+                text: usable?.text ?? '',
+                to: usable?.to ?? []
               }}
               isFromFixed={false}
               mailboxes={active}
@@ -99,7 +111,7 @@ export function ComposePage() {
               onDiscarded={backToList}
               onSent={handleSent}
               recoveryKey={recoveryKey}
-              replyToMessageId={recovered?.replyToMessageId}
+              replyToMessageId={usable?.replyToMessageId}
             />
           </div>
         )}

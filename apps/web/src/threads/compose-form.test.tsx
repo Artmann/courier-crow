@@ -606,6 +606,44 @@ describe('Compose page', () => {
     expect(writes(calls).at(-1)).toEqual('DELETE /api/drafts/d1')
   })
 
+  it('shows unsaved text of an archived mailbox read-only before the form', async () => {
+    const user = userEvent.setup()
+
+    rememberUnsaved('compose:hello@acme.dev', {
+      cc: [],
+      draftId: null,
+      from: 'hello@acme.dev',
+      isConflict: false,
+      message: 'The server is busy.',
+      replyToMessageId: undefined,
+      subject: 'Invoice',
+      text: 'Please find it attached.',
+      to: ['sam@lee.co']
+    })
+    serveApi({
+      me: meWith([
+        { address: 'hello@acme.dev', state: 'archived', unreadCount: 0 },
+        { address: 'billing@acme.dev', state: 'active', unreadCount: 0 }
+      ])
+    })
+
+    renderPage()
+
+    const notice = await screen.findByRole('region', { name: 'Unsaved text' })
+
+    expect(within(notice).getByText('Please find it attached.')).not.toBeNull()
+    expect(screen.queryByRole('form', { name: 'New message' })).toBeNull()
+
+    await user.click(within(notice).getByRole('button', { name: 'Discard' }))
+
+    expect(screen.queryByRole('region', { name: 'Unsaved text' })).toBeNull()
+    expect(readUnsaved('compose:hello@acme.dev')).toBeUndefined()
+    expect(((await screen.findByLabelText('From')) as HTMLSelectElement).value).toEqual(
+      'billing@acme.dev'
+    )
+    expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toEqual('')
+  })
+
   it('goes back to the list with Close', async () => {
     const user = userEvent.setup()
 
@@ -776,6 +814,23 @@ describe('ComposeForm saving', () => {
     expect((screen.getByLabelText('From') as HTMLSelectElement).value).toEqual(
       'billing@acme.dev'
     )
+  })
+
+  it('keeps showing a From mailbox that is archived and does not send from it', async () => {
+    renderForm({ mailboxes: ['billing@acme.dev'] })
+
+    const from = screen.getByLabelText('From') as HTMLSelectElement
+
+    expect(from.value).toEqual('hello@acme.dev')
+    expect(from.selectedOptions[0]?.textContent).toEqual('hello@acme.dev (archived)')
+    expect(
+      (screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled
+    ).toEqual(true)
+    expect(
+      screen.getByText(
+        'hello@acme.dev is archived. Add it back to mail.config.ts and deploy before sending from it.'
+      )
+    ).not.toBeNull()
   })
 
   it('creates the draft in the mailbox that From shows', async () => {

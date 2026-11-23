@@ -1,14 +1,17 @@
 import { afterEach, describe, expect, it, mock } from 'bun:test'
 
+import { jsonResponse, mockFetch } from '../test-utils'
 import { ApiError, resetReloadState } from './client'
 import { uploadAttachment } from './actions'
 
+const originalFetch = globalThis.fetch
 const originalRequest = globalThis.XMLHttpRequest
 const originalReload = window.location.reload
 
 afterEach(() => {
   resetReloadState()
   window.sessionStorage.clear()
+  Reflect.set(globalThis, 'fetch', originalFetch)
   Reflect.set(globalThis, 'XMLHttpRequest', originalRequest)
   Reflect.set(window.location, 'reload', originalReload)
 })
@@ -226,14 +229,41 @@ describe('uploadAttachment', () => {
     return { reload, settled }
   }
 
-  it('treats an upload that was redirected to another origin as an expired session', async () => {
+  it('asks /api/me after a network error and reloads when the session expired', async () => {
+    const probes = mockFetch(() => new Response(null, { status: 401 }))
     const result = await expiredSession((sent) => {
-      sent.responseURL = 'https://team.cloudflareaccess.com/login'
+      // A network error names no address, wherever the request ended.
       sent.fail()
     })
 
+    expect(probes.map((url) => url.pathname)).toEqual(['/api/me'])
     expect(result.reload).toHaveBeenCalledTimes(1)
     expect(result.settled).toEqual(false)
+  })
+
+  it('shows the session error when /api/me says the session expired right after a reload', async () => {
+    install()
+    mockFetch(() => new Response(null, { status: 401 }))
+
+    const reload = mock(() => {})
+
+    Reflect.set(window.location, 'reload', reload)
+    window.sessionStorage.setItem('mailbox:last-reload', String(Date.now()))
+
+    const promise = uploadAttachment(
+      'hello@acme.dev',
+      new File(['x'], 'a.bin'),
+      () => undefined,
+      new AbortController().signal
+    )
+
+    request().fail()
+
+    await expect(promise).rejects.toMatchObject({
+      message: 'Your session could not be refreshed. Reload the page or sign in again.',
+      status: 401
+    })
+    expect(reload).not.toHaveBeenCalled()
   })
 
   it('treats a login page that came back as the answer as an expired session', async () => {
@@ -255,8 +285,31 @@ describe('uploadAttachment', () => {
     expect(result.reload).toHaveBeenCalledTimes(1)
   })
 
-  it('still says offline when the upload fails without a redirect', async () => {
+  it('says offline when /api/me answers after a network error', async () => {
     install()
+
+    const probes = mockFetch(() => jsonResponse({ email: 'sam@acme.dev' }))
+    const promise = uploadAttachment(
+      'hello@acme.dev',
+      new File(['x'], 'a.bin'),
+      () => undefined,
+      new AbortController().signal
+    )
+
+    request().fail()
+
+    await expect(promise).rejects.toMatchObject({
+      message: 'You seem to be offline. Check your connection and try again.',
+      status: 0
+    })
+    expect(probes.map((url) => url.pathname)).toEqual(['/api/me'])
+  })
+
+  it('says offline when /api/me cannot be reached either', async () => {
+    install()
+    Reflect.set(globalThis, 'fetch', () =>
+      Promise.reject(new TypeError('Failed to fetch'))
+    )
 
     const promise = uploadAttachment(
       'hello@acme.dev',

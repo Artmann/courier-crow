@@ -1520,6 +1520,82 @@ describe('Discarding drafts', () => {
   })
 })
 
+describe('Archived mailboxes', () => {
+  it('shows unsaved text of an archived mailbox read-only so it can be copied, and discards it', async () => {
+    const user = userEvent.setup()
+
+    rememberUnsaved('t1', stored({ text: 'Words worth keeping' }))
+    serveApi({
+      me: meWith([{ address: 'hello@acme.dev', state: 'archived', unreadCount: 0 }]),
+      thread: () => thread()
+    })
+
+    renderThread()
+
+    const notice = await screen.findByRole('region', { name: 'Unsaved text' })
+
+    expect(within(notice).getByText('Words worth keeping')).not.toBeNull()
+    expect(
+      within(notice).getByText(
+        'hello@acme.dev is archived, so this text cannot be sent. Copy what you need, then discard it.'
+      )
+    ).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Reopen draft' })).toBeNull()
+
+    await user.click(within(notice).getByRole('button', { name: 'Discard' }))
+
+    expect(screen.queryByRole('region', { name: 'Unsaved text' })).toBeNull()
+    expect(screen.queryByText('Words worth keeping')).toBeNull()
+  })
+
+  it('keeps an open reply on screen with Send disabled when the mailbox is archived meanwhile', async () => {
+    const user = userEvent.setup()
+    let isArchived = false
+
+    serveApi({
+      me: meWith([{ address: 'hello@acme.dev', state: 'active', unreadCount: 0 }]),
+      respond: (call) => {
+        if (call.path === '/api/me') {
+          return jsonResponse(
+            meWith([
+              {
+                address: 'hello@acme.dev',
+                state: isArchived ? 'archived' : 'active',
+                unreadCount: 0
+              }
+            ])
+          )
+        }
+
+        return undefined
+      },
+      thread: () => thread()
+    })
+
+    renderThread()
+
+    const form = await reply(user)
+
+    isArchived = true
+    await refocus()
+
+    await waitFor(() => {
+      expect(
+        within(form).getByText(
+          'hello@acme.dev is archived. Add it back to mail.config.ts and deploy before sending from it.'
+        )
+      ).not.toBeNull()
+    })
+    expect(
+      (within(form).getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled
+    ).toEqual(true)
+    expect(
+      (within(form).getByLabelText('From') as HTMLSelectElement).selectedOptions[0]
+        ?.textContent
+    ).toEqual('hello@acme.dev (archived)')
+  })
+})
+
 describe('Reply-To and sent messages', () => {
   it('replies to the Reply-To address and shows it under Details', async () => {
     const user = userEvent.setup()

@@ -94,6 +94,18 @@ describe('AppRoutes', () => {
     ).toEqual('/')
   })
 
+  it('matches the address in the URL whatever its case, and writes it the way it is stored', async () => {
+    serve(me([{ address: 'hello@acme.dev', state: 'active', unreadCount: 0 }]))
+
+    renderApp('/Hello@Acme.dev/compose')
+
+    expect(await screen.findByRole('form', { name: 'New message' })).not.toBeNull()
+    expect(screen.getByTestId('location').textContent).toEqual(
+      '/hello%40acme.dev/compose'
+    )
+    expect(screen.queryByText(/You do not have access/)).toBeNull()
+  })
+
   it('shows the compose form with a back control on the compose route', async () => {
     serve(me([{ address: 'hello@acme.dev', state: 'active', unreadCount: 0 }]))
 

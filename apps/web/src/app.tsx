@@ -7,6 +7,7 @@ import {
   Outlet,
   Route,
   Routes,
+  useLocation,
   useOutlet,
   useParams
 } from 'react-router'
@@ -53,12 +54,34 @@ function FirstMailbox() {
 function MailboxRoute() {
   const { address } = useParams()
   const detail = useOutlet()
+  const location = useLocation()
   const me = useMe()
 
   invariant(address, 'The route always has an address.')
   invariant(me.data, 'The shell only renders routes once /api/me has loaded.')
 
-  if (!me.data.mailboxes.some((mailbox) => mailbox.address === address)) {
+  // Addresses do not depend on case, as in the API. A URL written in another
+  // case is replaced by the stored spelling, so everything below compares
+  // equal strings.
+  const mailbox = me.data.mailboxes.find(
+    (candidate) => candidate.address.toLowerCase() === address.toLowerCase()
+  )
+
+  if (mailbox !== undefined && mailbox.address !== address) {
+    // What follows the address: /compose, /<thread id> or nothing.
+    const end = location.pathname.indexOf('/', 1)
+    const rest = end === -1 ? '' : location.pathname.slice(end)
+
+    return (
+      <Navigate
+        replace
+        state={location.state}
+        to={`${mailboxPath(mailbox.address)}${rest}${location.search}`}
+      />
+    )
+  }
+
+  if (mailbox === undefined) {
     return (
       <main className="flex flex-1 flex-col items-start gap-3 p-6">
         <p className="text-sm" role="alert">

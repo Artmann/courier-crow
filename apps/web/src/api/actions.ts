@@ -128,22 +128,28 @@ export const uploadAttachment: UploadFile = (
       }
     }
 
+    // A network error does not tell an expired session (a redirect to the
+    // Access login page on another origin) from being offline: the response
+    // has no address then. /api/me tells them apart. apiFetch sends an
+    // expired session through the reload itself, and gives the session error
+    // when the page was reloaded a moment ago.
     request.onerror = () => {
       signal.removeEventListener('abort', handleAbort)
 
-      // The Access login page lives on another origin, and a request that was
-      // sent there fails as a network error that still names where it ended.
-      if (isOtherOrigin(request.responseURL)) {
-        reloadForSession<{ id: string }>().then(resolve, reject)
+      const offline = new ApiError(
+        'You seem to be offline. Check your connection and try again.',
+        0
+      )
 
-        return
-      }
-
-      reject(
-        new ApiError(
-          'You seem to be offline. Check your connection and try again.',
-          0
-        )
+      apiFetch<unknown>('/api/me').then(
+        () => {
+          reject(offline)
+        },
+        (error: unknown) => {
+          reject(
+            error instanceof ApiError && error.status !== 0 ? error : offline
+          )
+        }
       )
     }
 

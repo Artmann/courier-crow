@@ -203,6 +203,45 @@ describe('prepareMailHtml', () => {
     expect(css).toContain('color: blue')
   })
 
+  it('keeps an Outlook style block whose rules sit inside comment markers', () => {
+    const outlook = [
+      '<html xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">',
+      '<head>',
+      '<meta http-equiv="Content-Type" content="text/html; charset=utf-8">',
+      '<style><!--',
+      '/* Font Definitions */',
+      '@font-face {font-family:Calibri;}',
+      'p.MsoNormal, li.MsoNormal {margin:0cm; font-size:11.0pt; color:#1f497d;}',
+      '--></style>',
+      '</head>',
+      '<body lang="EN-GB"><div class="WordSection1"><p class="MsoNormal">Hello</p></div></body>',
+      '</html>'
+    ].join('\r\n')
+    const { document, srcdoc } = prepare(outlook)
+    const css = [...document.querySelectorAll('style')]
+      .map((element) => element.textContent)
+      .join('\n')
+
+    expect(css).toContain('p.MsoNormal, li.MsoNormal {margin:0cm; font-size:11.0pt; color:#1f497d;}')
+    expect(css).not.toContain('<!--')
+    expect(css).not.toContain('-->')
+    expect(document.querySelector('p.MsoNormal')?.textContent).toEqual('Hello')
+    // The fixed-point loop settles: preparing the output again changes nothing.
+    expect(prepareMailHtml(srcdoc, { allowImages: false })._tag).toEqual('Html')
+  })
+
+  it('drops a style block that still holds a < after the comment markers are gone', () => {
+    const { document } = prepare(
+      '<head><style><!-- p { color: red } <img src=x> --></style></head><p>x</p>'
+    )
+    const css = [...document.querySelectorAll('style')]
+      .map((element) => element.textContent)
+      .join('\n')
+
+    expect(css).not.toContain('color: red')
+    expect(document.querySelector('img')).toBeNull()
+  })
+
   it('keeps only https and data urls in a style once images are allowed', () => {
     const { document } = prepare(
       '<style>.a { background: url(https://a.test/a.png) } .b { background: url(/api/me) } .c { background: url(http://a.test/c.png) }</style>',
