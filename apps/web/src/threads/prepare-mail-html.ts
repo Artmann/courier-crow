@@ -1,11 +1,26 @@
+import DOMPurify, { type Config } from 'dompurify'
+
+type Purifier = {
+  isSupported: boolean
+  sanitize: (dirty: string, config: Config) => string
+}
+
+// The sanitiser of the page. Tests run in happy-dom, whose node iterator skips
+// nodes, so the test setup swaps in one that runs on jsdom.
+let purifier: Purifier = DOMPurify
+
+export function setPurifier(next: Purifier) {
+  purifier = next
+}
+
 type PrepareOptions = {
   allowImages: boolean
 }
 
-type PreparedMail = {
-  blockedSomething: boolean
-  srcdoc: string
-}
+type PreparedMail =
+  | { _tag: 'Html'; blockedSomething: boolean; srcdoc: string }
+  // The sanitiser could not reach a stable result. The caller shows the text.
+  | { _tag: 'Unsafe' }
 
 const policyWithoutImages =
   "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
@@ -17,57 +32,287 @@ const policyWithImages =
 const baseStyle =
   'body{margin:0;padding:12px;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;font-size:14px;line-height:1.5;color:#1b1f27;overflow-wrap:anywhere}img{max-width:100%;height:auto}'
 
-// Elements that can load something or leave the page by themselves, however
-// the sandbox is set.
-const removedElements =
-  'base, embed, frame, frameset, iframe, link, object, script, track'
-
-const imageElements = 'img, source, video, audio'
-const svgImageElements = 'image, feImage'
-
-const allowedLinkProtocols = new Set(['http:', 'https:', 'mailto:'])
-
-const remoteAddress = /^\s*(?:https?:)?\/\//i
-const remoteAddressInList = /(?:https?:)?\/\//i
-
-// In a value that sets a style: a url() that is not a data URL, image-set(),
-// @import, or a backslash (a CSS escape can spell any of those).
-const remoteStyleReference = /url\(\s*(?!['"]?\s*data:)|image-set\(|@import|\\/i
-
-const remoteUrl = /url\(\s*(?!['"]?\s*data:)[^)]*\)/gi
-const remoteImageSet = /image-set\([^;}]*/gi
-const remoteImport = /@import[^;]*;?/gi
-
-// Browsers ignore whitespace and control characters inside a scheme.
-function withoutControlCharacters(value: string): string {
-  return [...value].filter((character) => character.charCodeAt(0) > 32).join('')
+// First pass. HTML only: no svg and no math, which are where the parser of
+// the iframe and ours disagree most. Nothing that can navigate, load or hide a
+// tree (template with a shadow root) stays.
+const purifyConfig = {
+  FORBID_ATTR: [
+    'shadowrootclonable',
+    'shadowrootdelegatesfocus',
+    'shadowrootmode',
+    'shadowrootserializable'
+  ],
+  FORBID_TAGS: [
+    'audio',
+    'base',
+    'button',
+    'embed',
+    'form',
+    'frame',
+    'frameset',
+    'iframe',
+    'input',
+    'link',
+    'math',
+    'meta',
+    'object',
+    'script',
+    'select',
+    'source',
+    'svg',
+    'template',
+    'textarea',
+    'track',
+    'video'
+  ],
+  USE_PROFILES: { html: true },
+  WHOLE_DOCUMENT: true
 }
 
-function isAllowedLink(value: string): boolean {
+const remoteStyleReference = /url\(|image-set\(|@import/i
+const urlInStyle = /url\(([^)]*)\)/gi
+const imageSetInStyle = /image-set\([^;}]*/gi
+const importInStyle = /@import[^;]*;?/gi
+
+// An absolute address, read the way the browser reads it, or null. The
+// original text must start with the scheme, so a value that the browser would
+// read as a relative path (`https:/x`, `ht tps://x`) never passes. The
+// address the checks saw is the one that is written back.
+function absoluteUrl(
+  value: string,
+  schemes: readonly ('http' | 'https' | 'mailto')[]
+): string | null {
+  const trimmed = value.trim()
+  const start =
+    schemes.includes('http') || schemes.includes('https')
+      ? /^(https?):\/\//i
+      : /^mailto:/i
+
+  const isWeb = start.test(trimmed)
+  const isMail = schemes.includes('mailto') && /^mailto:/i.test(trimmed)
+
+  if (!isWeb && !isMail) {
+    return null
+  }
+
   try {
-    return allowedLinkProtocols.has(
-      new URL(withoutControlCharacters(value)).protocol
-    )
+    const url = new URL(trimmed)
+    const scheme = url.protocol.slice(0, -1)
+
+    return schemes.some((allowed) => allowed === scheme) ? url.href : null
   } catch {
-    return false
+    return null
   }
 }
 
-// Blanks the remote parts of the text of a style element. Null when the text
-// has a CSS escape: that cannot be read safely, so the block goes.
-function blankRemoteStyle(
-  css: string
-): { blocked: boolean; css: string } | null {
+function isDataImage(value: string): boolean {
+  return /^data:image\//i.test(value.trim())
+}
+
+// Blanks the remote parts of a piece of CSS. Null when it has a backslash: a
+// CSS escape can spell url( or @import, so such CSS cannot be read safely.
+function blankStyle(
+  css: string,
+  allowImages: boolean
+): { blanked: boolean; css: string } | null {
   if (css.includes('\\')) {
     return null
   }
 
-  const blanked = css
-    .replaceAll(remoteImport, '')
-    .replaceAll(remoteImageSet, 'none')
-    .replaceAll(remoteUrl, 'none')
+  let blanked = false
 
-  return { blocked: blanked !== css, css: blanked }
+  const result = css
+    .replaceAll(importInStyle, () => {
+      blanked = true
+
+      return ''
+    })
+    .replaceAll(imageSetInStyle, () => {
+      blanked = true
+
+      return 'none'
+    })
+    .replaceAll(urlInStyle, (match, inner: string) => {
+      const address = inner.trim().replaceAll(/^['"]|['"]$/g, '')
+
+      if (isDataImage(address)) {
+        return match
+      }
+
+      if (allowImages && absoluteUrl(address, ['https']) !== null) {
+        return match
+      }
+
+      blanked = true
+
+      return 'none'
+    })
+
+  return { blanked, css: result }
+}
+
+// Runs the sanitiser until the output stops changing: the output is parsed
+// again, exactly as the iframe will parse it, and sanitised again. Null when
+// it never settles.
+export function settle(
+  input: string,
+  step: (html: string) => string
+): string | null {
+  const first = step(input)
+  const second = step(first)
+
+  if (second === first) {
+    return second
+  }
+
+  const third = step(second)
+
+  return third === second ? third : null
+}
+
+// One full run of both passes. Returns the document as text, without the
+// parts that are added at the end.
+function sanitise(
+  html: string,
+  allowImages: boolean,
+  block: () => void
+): string {
+  const purified = purifier.sanitize(html, purifyConfig)
+  const document = new DOMParser().parseFromString(purified, 'text/html')
+
+  // Whatever the first pass let through that can still load or navigate.
+  for (const element of document.querySelectorAll(
+    'base, embed, frame, frameset, iframe, link, meta, object, script, svg, math, template, track'
+  )) {
+    element.remove()
+  }
+
+  for (const element of document.querySelectorAll('*')) {
+    for (const attribute of [...element.attributes]) {
+      const name = attribute.name.toLowerCase()
+
+      if (
+        name.startsWith('on') ||
+        name === 'referrerpolicy' ||
+        name.startsWith('shadowroot')
+      ) {
+        element.removeAttribute(attribute.name)
+      }
+    }
+  }
+
+  for (const element of document.querySelectorAll('[action], [formaction]')) {
+    element.removeAttribute('action')
+    element.removeAttribute('formaction')
+  }
+
+  // Only real web and mail links stay, written the way the browser reads them.
+  for (const element of document.querySelectorAll('a, area')) {
+    for (const name of ['href', 'xlink:href']) {
+      const value = element.getAttribute(name)
+
+      if (value === null) {
+        continue
+      }
+
+      const address = absoluteUrl(value, ['http', 'https', 'mailto'])
+
+      if (address === null) {
+        element.removeAttribute(name)
+      } else {
+        element.setAttribute(name, address)
+      }
+    }
+
+    element.removeAttribute('download')
+    element.removeAttribute('ping')
+    element.setAttribute('target', '_blank')
+    element.setAttribute('rel', 'noopener noreferrer')
+  }
+
+  for (const element of document.querySelectorAll('img')) {
+    const source = element.getAttribute('src')
+    const sourceList = element.getAttribute('srcset')
+
+    if (sourceList !== null) {
+      element.removeAttribute('srcset')
+
+      if (/(?:https?:)?\/\//i.test(sourceList) && !allowImages) {
+        block()
+      }
+    }
+
+    if (source === null) {
+      continue
+    }
+
+    if (isDataImage(source)) {
+      element.setAttribute('src', source.trim())
+
+      continue
+    }
+
+    const address = absoluteUrl(source, ['https'])
+
+    if (address === null) {
+      element.removeAttribute('src')
+    } else if (allowImages) {
+      element.setAttribute('src', address)
+    } else {
+      element.removeAttribute('src')
+      block()
+    }
+  }
+
+  for (const element of document.querySelectorAll('source[srcset]')) {
+    element.removeAttribute('srcset')
+    block()
+  }
+
+  for (const element of document.querySelectorAll('[background]')) {
+    const source = element.getAttribute('background') ?? ''
+
+    element.removeAttribute('background')
+
+    if (/^\s*(?:https?:)?\/\//i.test(source) && !allowImages) {
+      block()
+    }
+  }
+
+  for (const element of document.querySelectorAll('[style]')) {
+    const value = element.getAttribute('style') ?? ''
+
+    if (!remoteStyleReference.test(value) && !value.includes('\\')) {
+      continue
+    }
+
+    const result = blankStyle(value, allowImages)
+
+    if (result === null || result.blanked) {
+      element.removeAttribute('style')
+
+      if (!allowImages) {
+        block()
+      }
+    }
+  }
+
+  for (const element of document.querySelectorAll('style')) {
+    const result = blankStyle(element.textContent, allowImages)
+
+    if (result === null) {
+      element.remove()
+      block()
+    } else if (result.blanked) {
+      element.textContent = result.css
+
+      if (!allowImages) {
+        block()
+      }
+    }
+  }
+
+  return `<!doctype html>${document.documentElement.outerHTML}`
 }
 
 // Prepares the HTML of a received message to be shown in a sandboxed iframe.
@@ -78,156 +323,38 @@ export function prepareMailHtml(
   html: string,
   options: PrepareOptions
 ): PreparedMail {
-  const document = new DOMParser().parseFromString(html, 'text/html')
+  if (!purifier.isSupported) {
+    return { _tag: 'Unsafe' }
+  }
+
   let blockedSomething = false
+  let isFirstRun = true
 
-  function block() {
-    blockedSomething = true
-  }
+  let settled: string | null
 
-  for (const element of document.querySelectorAll(removedElements)) {
-    element.remove()
-  }
+  try {
+    settled = settle(html, (current) => {
+      // Only the mail as it was sent can have something blocked. Later runs
+      // read what the first run left.
+      const isFirst = isFirstRun
 
-  for (const element of document.querySelectorAll('meta')) {
-    if (
-      element.hasAttribute('http-equiv') ||
-      element.getAttribute('name')?.toLowerCase() === 'referrer'
-    ) {
-      element.remove()
-    }
-  }
+      isFirstRun = false
 
-  for (const element of document.querySelectorAll('*')) {
-    for (const attribute of [...element.attributes]) {
-      const name = attribute.name.toLowerCase()
-
-      if (name.startsWith('on') || name === 'referrerpolicy') {
-        element.removeAttribute(attribute.name)
-      }
-    }
-  }
-
-  for (const element of document.querySelectorAll('form')) {
-    element.removeAttribute('action')
-  }
-
-  for (const element of document.querySelectorAll('[formaction]')) {
-    element.removeAttribute('formaction')
-  }
-
-  // Only real web and mail links stay. Relative and scheme-less addresses
-  // would resolve against the address of this app.
-  for (const element of document.querySelectorAll('a, area')) {
-    for (const name of ['href', 'xlink:href']) {
-      const value = element.getAttribute(name)
-
-      if (value !== null && !isAllowedLink(value)) {
-        element.removeAttribute(name)
-      }
-    }
-
-    element.removeAttribute('download')
-    element.removeAttribute('ping')
-    element.setAttribute('target', '_blank')
-    element.setAttribute('rel', 'noopener noreferrer')
-  }
-
-  for (const element of document.querySelectorAll('use')) {
-    const value = element.getAttribute('href') ?? element.getAttribute('xlink:href')
-
-    if (value !== null && !value.trim().startsWith('#')) {
-      element.removeAttribute('href')
-      element.removeAttribute('xlink:href')
-    }
-  }
-
-  if (!options.allowImages) {
-    for (const element of document.querySelectorAll(imageElements)) {
-      const source = element.getAttribute('src')
-      const sourceList = element.getAttribute('srcset')
-      const poster = element.getAttribute('poster')
-
-      if (source !== null && !/^\s*data:/i.test(source)) {
-        element.removeAttribute('src')
-
-        if (remoteAddress.test(source)) {
-          block()
+      return sanitise(current, options.allowImages, () => {
+        if (isFirst) {
+          blockedSomething = true
         }
-      }
-
-      if (sourceList !== null) {
-        element.removeAttribute('srcset')
-
-        if (remoteAddressInList.test(sourceList)) {
-          block()
-        }
-      }
-
-      if (poster !== null) {
-        element.removeAttribute('poster')
-
-        if (remoteAddress.test(poster)) {
-          block()
-        }
-      }
-    }
-
-    for (const element of document.querySelectorAll(svgImageElements)) {
-      for (const name of ['href', 'xlink:href']) {
-        const value = element.getAttribute(name)
-
-        if (value !== null && !/^\s*data:/i.test(value)) {
-          element.removeAttribute(name)
-
-          if (remoteAddress.test(value)) {
-            block()
-          }
-        }
-      }
-    }
-
-    for (const element of document.querySelectorAll('input')) {
-      const source = element.getAttribute('src')
-
-      if (element.type.toLowerCase() === 'image' && source !== null) {
-        element.removeAttribute('src')
-
-        if (remoteAddress.test(source)) {
-          block()
-        }
-      }
-    }
-
-    for (const element of document.querySelectorAll('[background]')) {
-      const source = element.getAttribute('background') ?? ''
-
-      element.removeAttribute('background')
-
-      if (remoteAddress.test(source)) {
-        block()
-      }
-    }
-
-    for (const element of document.querySelectorAll('[style]')) {
-      if (remoteStyleReference.test(element.getAttribute('style') ?? '')) {
-        element.removeAttribute('style')
-        block()
-      }
-    }
-
-    for (const element of document.querySelectorAll('style')) {
-      const result = blankRemoteStyle(element.textContent)
-
-      if (result === null) {
-        element.remove()
-        block()
-      } else if (result.blocked) {
-        element.textContent = result.css
-        block()
-      }
-    }
+      })
+    })
+  } catch {
+    return { _tag: 'Unsafe' }
   }
+
+  if (settled === null) {
+    return { _tag: 'Unsafe' }
+  }
+
+  const document = new DOMParser().parseFromString(settled, 'text/html')
 
   const policy = document.createElement('meta')
 
@@ -251,6 +378,7 @@ export function prepareMailHtml(
   document.head.prepend(policy, referrer, style)
 
   return {
+    _tag: 'Html',
     blockedSomething,
     srcdoc: `<!doctype html>${document.documentElement.outerHTML}`
   }

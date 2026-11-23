@@ -1,5 +1,6 @@
 import { Button } from '@mailbox/ui'
 import { ImageOff } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { useMemo, useState } from 'react'
 
 import { prepareMailHtml } from './prepare-mail-html'
@@ -7,12 +8,14 @@ import { prepareMailHtml } from './prepare-mail-html'
 type HtmlFrameProps = {
   html: string
   title: string
+  // Shown instead of the frame when the HTML cannot be made safe.
+  unsafe: ReactNode
 }
 
 // Shows the HTML of a message in a sandboxed iframe: no scripts, no forms, no
 // access to this page. The frame has a fixed height and scrolls
 // on its own, because nothing inside it can report how tall it is.
-export function HtmlFrame({ html, title }: HtmlFrameProps) {
+export function HtmlFrame({ html, title, unsafe }: HtmlFrameProps) {
   const [allowImages, setAllowImages] = useState(false)
 
   const blocked = useMemo(
@@ -23,6 +26,10 @@ export function HtmlFrame({ html, title }: HtmlFrameProps) {
     () => (allowImages ? prepareMailHtml(html, { allowImages: true }) : blocked),
     [allowImages, blocked, html]
   )
+
+  if (blocked._tag === 'Unsafe' || shown._tag === 'Unsafe') {
+    return <>{unsafe}</>
+  }
 
   return (
     <div className="flex flex-col gap-2">

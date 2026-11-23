@@ -44,6 +44,17 @@ class FakeRequest {
     this.url = url
   }
 
+  contentType = 'application/json'
+  responseURL = ''
+
+  fail() {
+    this.onerror?.()
+  }
+
+  getResponseHeader(name: string): string | null {
+    return name.toLowerCase() === 'content-type' ? this.contentType : null
+  }
+
   reply(status: number, body: unknown) {
     this.status = status
     this.responseText = typeof body === 'string' ? body : JSON.stringify(body)
@@ -183,6 +194,83 @@ describe('uploadAttachment', () => {
 
     expect(reload).toHaveBeenCalledTimes(1)
     expect(settled).toEqual(false)
+  })
+
+  async function expiredSession(prepare: (sent: FakeRequest) => void) {
+    install()
+
+    const reload = mock(() => {})
+
+    Reflect.set(window.location, 'reload', reload)
+
+    const promise = uploadAttachment(
+      'hello@acme.dev',
+      new File(['x'], 'a.bin'),
+      () => undefined,
+      new AbortController().signal
+    )
+    let settled = false
+
+    void promise.then(
+      () => {
+        settled = true
+      },
+      () => {
+        settled = true
+      }
+    )
+
+    prepare(request())
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    return { reload, settled }
+  }
+
+  it('treats an upload that was redirected to another origin as an expired session', async () => {
+    const result = await expiredSession((sent) => {
+      sent.responseURL = 'https://team.cloudflareaccess.com/login'
+      sent.fail()
+    })
+
+    expect(result.reload).toHaveBeenCalledTimes(1)
+    expect(result.settled).toEqual(false)
+  })
+
+  it('treats a login page that came back as the answer as an expired session', async () => {
+    const result = await expiredSession((sent) => {
+      sent.responseURL = 'https://team.cloudflareaccess.com/login'
+      sent.contentType = 'text/html'
+      sent.reply(200, '<html>Sign in</html>')
+    })
+
+    expect(result.reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats an answer that is not JSON as an expired session', async () => {
+    const result = await expiredSession((sent) => {
+      sent.contentType = 'text/html; charset=utf-8'
+      sent.reply(200, '<html>Sign in</html>')
+    })
+
+    expect(result.reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('still says offline when the upload fails without a redirect', async () => {
+    install()
+
+    const promise = uploadAttachment(
+      'hello@acme.dev',
+      new File(['x'], 'a.bin'),
+      () => undefined,
+      new AbortController().signal
+    )
+
+    request().fail()
+
+    await expect(promise).rejects.toMatchObject({
+      message: 'You seem to be offline. Check your connection and try again.',
+      status: 0
+    })
   })
 
   it('shows the session error instead of reloading again right after a reload', async () => {

@@ -1,17 +1,18 @@
-import { Button, cn, Input, Textarea } from '@mailbox/ui'
-import { Paperclip, X } from 'lucide-react'
-import type { DragEvent, KeyboardEvent } from 'react'
+import { Button, Input, Textarea } from '@mailbox/ui'
+import type { KeyboardEvent } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { Controller, useForm } from 'react-hook-form'
 
 import { sendDraft, type UploadFile } from '../api/actions'
 import { ApiError } from '../api/client'
-import type { Attachment, DraftBody, OutgoingMessage } from '../api/types'
-import { commitRecipients, formatSize } from './compose-helpers'
-import { DraftSaver, type SaverStatus } from './draft-saver'
+import type { Attachment, OutgoingMessage } from '../api/types'
+import { AttachmentPicker } from './attachment-picker'
+import { commitRecipients } from './compose-helpers'
+import type { SaverStatus } from './draft-saver'
 import { RecipientField } from './recipient-field'
-import { rememberUnsaved } from './unsaved-drafts'
+import { forgetUnsaved } from './unsaved-drafts'
 import { useAttachments } from './use-attachments'
+import { useDraftSession } from './use-draft-session'
 
 type ComposeFormProps = {
   attachments?: Attachment[]
@@ -36,6 +37,8 @@ type ComposeFormProps = {
   // The draft exists on the server now.
   onDraftCreated?: (id: string) => void
   onSent: (result: OutgoingMessage) => void
+  // The text comes from a save that failed, so it is saved again at once.
+  isRecovered?: boolean
   // Where to keep what was typed when the last save fails as the form goes
   // away. The page reads it again from there.
   recoveryKey: string
@@ -74,6 +77,7 @@ export function ComposeForm({
   onClose,
   onConflict,
   onDraftCreated,
+  isRecovered = false,
   onSent,
   recoveryKey,
   replyToMessageId,
@@ -89,24 +93,32 @@ export function ComposeForm({
     }
   })
 
-  const [dragging, setDragging] = useState(false)
-  const [hasDraft, setHasDraft] = useState(draftId !== null)
   const [isSending, setIsSending] = useState(false)
   const [pending, setPending] = useState<Pending>({ cc: '', to: '' })
   const [recipientErrors, setRecipientErrors] = useState<
     Partial<Record<RecipientName, string | null>>
   >({})
-  const [saveMessage, setSaveMessage] = useState<string | null>(null)
-  const [saveStatus, setSaveStatus] = useState<SaverStatus>('idle')
   const [sendError, setSendError] = useState<string | null>(null)
 
   // Set while a send is under way. A state update is too late to stop a second
   // click or key repeat in the same moment.
   const isSendingReference = useRef(false)
   const pendingReference = useRef(pending)
-  const reportedDraft = useRef(draftId)
 
   pendingReference.current = pending
+
+  const { hasDraft, saveMessage, saveStatus, saver } = useDraftSession({
+    delayInMilliseconds,
+    draftId,
+    form,
+    getAttachments: () => files.attachments(),
+    getPending: () => pendingReference.current,
+    isRecovered,
+    onConflict,
+    onDraftCreated,
+    recoveryKey,
+    replyToMessageId
+  })
 
   const files = useAttachments({
     attachments,
@@ -116,106 +128,6 @@ export function ComposeForm({
     },
     uploadFile
   })
-
-  // What the draft holds now, as the saver sends it and as a recovery keeps it.
-  function snapshot() {
-    const values = form.getValues()
-
-    return {
-      attachments: files.attachments(),
-      cc: values.cc,
-      subject: values.subject,
-      text: values.text,
-      to: values.to
-    }
-  }
-
-  const [saver] = useState(
-    () =>
-      new DraftSaver({
-        delayInMilliseconds,
-        draftId,
-        getAddress: () => form.getValues('from'),
-        getBody: (): DraftBody => {
-          const current = snapshot()
-
-          return {
-            attachmentIds: current.attachments.map((item) => item.id),
-            cc: current.cc,
-            ...(replyToMessageId === undefined ? {} : { replyToMessageId }),
-            subject: current.subject,
-            text: current.text,
-            to: current.to
-          }
-        },
-        onConflict,
-        onStatus: (status, message) => {
-          setSaveStatus(status)
-          setSaveMessage(message ?? null)
-          setHasDraft(saver.draftId !== null)
-
-          if (saver.draftId !== null && saver.draftId !== reportedDraft.current) {
-            reportedDraft.current = saver.draftId
-            onDraftCreated?.(saver.draftId)
-          }
-        }
-      })
-  )
-
-  // Saves the draft on every change, and does not drop what was typed when
-  // the form goes away.
-  useEffect(() => {
-    saver.activate()
-
-    const subscription = form.watch((_values, { name }) => {
-      if (name !== 'from') {
-        saver.markChanged()
-      }
-    })
-
-    function handleBeforeUnload(event: BeforeUnloadEvent) {
-      if (saver.hasUnsavedChanges) {
-        void saver.flush().catch(() => undefined)
-        event.preventDefault()
-      }
-    }
-
-    window.addEventListener('beforeunload', handleBeforeUnload)
-
-    return () => {
-      subscription.unsubscribe()
-      window.removeEventListener('beforeunload', handleBeforeUnload)
-
-      for (const name of ['cc', 'to'] as const) {
-        const typed = commitRecipients(
-          form.getValues(name),
-          pendingReference.current[name]
-        )
-
-        if (typed.recipients.length !== form.getValues(name).length) {
-          form.setValue(name, typed.recipients)
-          saver.markChanged()
-        }
-      }
-
-      // The last save. If it fails the text is kept in memory, and the page
-      // offers it again.
-      const lastText = snapshot()
-
-      saver.disposeAndFlush().catch((error: unknown) => {
-        rememberUnsaved(recoveryKey, {
-          ...lastText,
-          draftId: saver.draftId,
-          message:
-            error instanceof Error
-              ? error.message
-              : 'The draft could not be saved. Try again.',
-          replyToMessageId
-        })
-      })
-    }
-    // snapshot and the props it reads are the ones of the first render.
-  }, [form, recoveryKey, saver])
 
   useEffect(() => {
     form.setFocus(initialValues.to.length > 0 ? 'text' : 'to')
@@ -259,7 +171,10 @@ export function ComposeForm({
       }
 
       try {
-        onSent(await sendDraft(id))
+        const result = await sendDraft(id)
+
+        forgetUnsaved(recoveryKey)
+        onSent(result)
       } catch (error) {
         if (error instanceof ApiError && error.status === 409) {
           onConflict(error.message)
@@ -318,12 +233,6 @@ export function ComposeForm({
         void submit()
       }
     }
-  }
-
-  function handleDrop(event: DragEvent<HTMLDivElement>) {
-    event.preventDefault()
-    setDragging(false)
-    files.add([...event.dataTransfer.files])
   }
 
   function recipientField(name: RecipientName, label: string) {
@@ -393,18 +302,28 @@ export function ComposeForm({
           From
         </label>
 
-        <select
-          className={selectClassName}
-          disabled={isFromLocked}
-          id="compose-from"
-          {...form.register('from')}
-        >
-          {mailboxes.map((address) => (
-            <option key={address} value={address}>
-              {address}
-            </option>
-          ))}
-        </select>
+        <Controller
+          control={form.control}
+          name="from"
+          render={({ field }) => (
+            <select
+              className={selectClassName}
+              disabled={isFromLocked}
+              id="compose-from"
+              name={field.name}
+              onBlur={field.onBlur}
+              onChange={field.onChange}
+              ref={field.ref}
+              value={field.value}
+            >
+              {mailboxes.map((address) => (
+                <option key={address} value={address}>
+                  {address}
+                </option>
+              ))}
+            </select>
+          )}
+        />
       </div>
 
       {recipientField('to', 'To')}
@@ -427,95 +346,12 @@ export function ComposeForm({
         {...form.register('text')}
       />
 
-      <div
-        className={cn(
-          'flex flex-col gap-2 rounded-md border border-dashed border-border p-3',
-          dragging && 'border-accent bg-accent-soft'
-        )}
-        onDragLeave={() => {
-          setDragging(false)
-        }}
-        onDragOver={(event) => {
-          event.preventDefault()
-          setDragging(true)
-        }}
-        onDrop={handleDrop}
-      >
-        <label className="inline-flex min-h-11 w-fit cursor-pointer items-center gap-2 rounded-md border border-border bg-surface px-3 text-sm font-medium has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent hover:bg-muted md:min-h-9">
-          <Paperclip aria-hidden="true" className="size-4" />
-          Attach files
-          <input
-            className="sr-only"
-            multiple
-            onChange={(event) => {
-              files.add([...(event.target.files ?? [])])
-              event.target.value = ''
-            }}
-            type="file"
-          />
-        </label>
-
-        <p className="text-xs text-muted-foreground">
-          Or drop files here. Up to 25 MiB in total.
-        </p>
-
-        {files.limitError === null ? null : (
-          <p className="text-sm text-red-700 dark:text-red-300" role="alert">
-            {files.limitError}
-          </p>
-        )}
-
-        {files.entries.length > 0 ? (
-          <ul aria-label="Attached files" className="flex flex-col gap-2">
-            {files.entries.map((entry) => (
-              <li
-                className="flex items-center gap-2 rounded-md bg-muted px-3 py-1.5 text-sm"
-                key={entry.key}
-              >
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate">{entry.filename}</span>
-
-                  <span className="text-xs text-muted-foreground">
-                    {formatSize(entry.sizeInBytes)}
-                    {entry.attachment === null && entry.error === null
-                      ? ' · Uploading…'
-                      : ''}
-                  </span>
-
-                  {entry.attachment === null && entry.error === null ? (
-                    <progress
-                      aria-label={`Uploading ${entry.filename}`}
-                      className="h-1.5 w-full"
-                      max={1}
-                      value={entry.progress}
-                    />
-                  ) : null}
-
-                  {entry.error === null ? null : (
-                    <span
-                      className="text-xs text-red-700 dark:text-red-300"
-                      role="alert"
-                    >
-                      {entry.error}
-                    </span>
-                  )}
-                </span>
-
-                <button
-                  aria-label={`Remove ${entry.filename}`}
-                  className="inline-flex size-11 shrink-0 items-center justify-center rounded-md outline-none hover:bg-border focus-visible:ring-2 focus-visible:ring-accent md:size-8"
-                  onClick={() => {
-                    files.remove(entry.key)
-                  }}
-                  type="button"
-                >
-                  <X aria-hidden="true" className="size-4" />
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-      </div>
+      <AttachmentPicker
+        entries={files.entries}
+        limitError={files.limitError}
+        onAdd={files.add}
+        onRemove={files.remove}
+      />
 
       {sendError === null ? null : (
         <p className="text-sm text-red-700 dark:text-red-300" role="alert">

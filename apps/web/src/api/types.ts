@@ -65,6 +65,8 @@ export type Message = {
   isOutcomeUncertain: boolean
   isParsed: boolean
   isTruncated: boolean
+  // What to tell the person about a failed send. Absent from older servers.
+  notice?: string | null
   rfcMessageId: string | null
   sentAt: string | null
   state: MessageState

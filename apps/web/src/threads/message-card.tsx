@@ -13,6 +13,8 @@ type MessageCardProps = {
   canEditDraft: boolean
   // The text the API gave when this message failed to send, if it is known.
   failureNotice?: string | undefined
+  // Unsaved text of the thread comes first: the draft cannot be opened yet.
+  isDraftLocked: boolean
   isExpanded: boolean
   message: Message
   now: Date
@@ -28,6 +30,7 @@ const failedResults = new Set(['fail', 'permerror', 'softfail', 'temperror'])
 export function MessageCard({
   canEditDraft,
   failureNotice,
+  isDraftLocked,
   isExpanded,
   message,
   now,
@@ -39,6 +42,7 @@ export function MessageCard({
     return (
       <DraftRow
         canEdit={canEditDraft}
+        isLocked={isDraftLocked}
         message={message}
         onEdit={onEditDraft}
       />
@@ -181,10 +185,12 @@ function Details({ message }: { message: Message }) {
 
 function DraftRow({
   canEdit,
+  isLocked,
   message,
   onEdit
 }: {
   canEdit: boolean
+  isLocked: boolean
   message: Message
   onEdit: (message: Message) => void
 }) {
@@ -225,9 +231,16 @@ function DraftRow({
           {message.to.length > 0 ? `To ${message.to.join(', ')}. ` : ''}
           {snippet(message)}
         </span>
+
+        {isLocked ? (
+          <span className="text-sm text-muted-foreground">
+            Reopen or discard your unsaved draft first.
+          </span>
+        ) : null}
       </span>
 
       <Button
+        disabled={isLocked}
         onClick={() => {
           onEdit(message)
         }}
@@ -242,6 +255,10 @@ function DraftRow({
 function failureText(message: Message, notice: string | undefined): string {
   if (notice !== undefined) {
     return notice
+  }
+
+  if (message.notice !== undefined && message.notice !== null) {
+    return message.notice
   }
 
   const first = message.to[0] ?? 'the recipient'
@@ -373,6 +390,17 @@ function MessageBody({
     </a>
   )
 
+  const textBody = (
+    <p
+      className={cn(
+        'text-sm leading-relaxed break-words whitespace-pre-wrap',
+        message.text === '' && 'text-muted-foreground'
+      )}
+    >
+      {message.text === '' ? 'This message has no text.' : message.text}
+    </p>
+  )
+
   if (message.state === 'queued') {
     return (
       <p className="text-sm text-muted-foreground" role="status">
@@ -407,16 +435,19 @@ function MessageBody({
         <HtmlFrame
           html={message.html}
           title={`Message from ${senderLabel(message).name}`}
+          unsafe={
+            <div className="flex flex-col items-start gap-2">
+              <p className="text-sm text-muted-foreground">
+                This message could not be displayed safely. Showing its text
+                instead.
+              </p>
+              {textBody}
+              {originalLink}
+            </div>
+          }
         />
       ) : (
-        <p
-          className={cn(
-            'text-sm leading-relaxed break-words whitespace-pre-wrap',
-            message.text === '' && 'text-muted-foreground'
-          )}
-        >
-          {message.text === '' ? 'This message has no text.' : message.text}
-        </p>
+        textBody
       )}
 
       {message.isTruncated ? (

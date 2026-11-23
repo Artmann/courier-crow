@@ -1,10 +1,18 @@
 import { afterEach, describe, expect, it, spyOn } from 'bun:test'
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import createDOMPurify from 'dompurify'
+import { JSDOM } from 'jsdom'
 import { Link, useLocation } from 'react-router'
 
 import { AppRoutes } from '../app'
 import { jsonResponse, renderWithProviders } from '../test-utils'
+import { setPurifier } from './prepare-mail-html'
+import {
+  forgetUnsaved,
+  rememberUnsaved,
+  type UnsavedDraft
+} from './unsaved-drafts'
 import {
   meWith,
   message,
@@ -18,11 +26,30 @@ import {
 
 const originalFetch = globalThis.fetch
 
-afterEach(() => {
-  // Unmounting can start a last save, which must still reach the mock.
+afterEach(async () => {
+  // Unmounting can start a last save, which must still reach the mock. A save
+  // that fails stores text, so that has to settle before the store is emptied.
   cleanup()
+  await pause(30)
   Reflect.set(globalThis, 'fetch', originalFetch)
+  forgetUnsaved('t1')
+  window.sessionStorage.clear()
 })
+
+function stored(overrides: Partial<UnsavedDraft> = {}): UnsavedDraft {
+  return {
+    cc: [],
+    draftId: null,
+    from: 'hello@acme.dev',
+    isConflict: false,
+    message: 'The server is busy.',
+    replyToMessageId: 'm1',
+    subject: 'Re: Pricing',
+    text: 'Words that were not saved',
+    to: ['sam@lee.co'],
+    ...overrides
+  }
+}
 
 function Location() {
   return <p data-testid="location">{useLocation().pathname}</p>
@@ -370,6 +397,36 @@ describe('Message display', () => {
     expect(screen.queryByRole('button', { name: 'Show images' })).toBeNull()
   })
 
+  it('shows the text and the original when the HTML cannot be made safe', async () => {
+    setPurifier({ isSupported: false, sanitize: () => '' })
+
+    try {
+      serveApi({
+        thread: () =>
+          thread({
+            messages: [
+              message({ html: '<p>Hello</p>', id: 'm7', text: 'Plain words.' })
+            ]
+          })
+      })
+
+      renderThread()
+
+      expect(
+        await screen.findByText(
+          'This message could not be displayed safely. Showing its text instead.'
+        )
+      ).not.toBeNull()
+      expect(screen.getByText('Plain words.')).not.toBeNull()
+      expect(screen.queryByTitle('Message from Sam Lee')).toBeNull()
+      expect(
+        screen.getByRole('link', { name: 'Download original' }).getAttribute('href')
+      ).toEqual('/api/messages/m7/raw')
+    } finally {
+      setPurifier(createDOMPurify(new JSDOM('').window as never))
+    }
+  })
+
   it('has no Show images button when nothing was blocked', async () => {
     serveApi({
       thread: () => thread({ messages: [message({ html: '<p>Hello</p>' })] })
@@ -583,6 +640,34 @@ describe('Failed messages', () => {
       { body: null, method: 'POST', path: '/api/messages/m2/retry' }
     ])
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+
+  it('shows the notice of the API for a failed message instead of its own text', async () => {
+    serveApi({
+      thread: () =>
+        thread({
+          messages: [
+            message({ id: 'm1' }),
+            message({
+              failureReason: 'the mailbox is full',
+              from: { address: 'hello@acme.dev', name: null },
+              id: 'm2',
+              notice: 'The message to sam@lee.co was not sent: the mailbox is full. It is saved under Failed.',
+              state: 'failed',
+              to: ['sam@lee.co']
+            })
+          ]
+        })
+    })
+
+    renderThread()
+
+    expect(
+      await screen.findByText(
+        'The message to sam@lee.co was not sent: the mailbox is full. It is saved under Failed.'
+      )
+    ).not.toBeNull()
+    expect(screen.queryByText(/^The message to sam@lee\.co was not sent: the mailbox is full\.$/)).toBeNull()
   })
 
   it('shows the message of a retry that fails again', async () => {
@@ -1096,6 +1181,203 @@ describe('The form of a compose session', () => {
       'Hello'
     )
     expect(screen.queryByRole('button', { name: 'Reopen draft' })).toBeNull()
+  })
+
+  it('shows text that could not be saved as soon as it is stored, while the thread stays open', async () => {
+    serveApi({ thread: () => thread() })
+
+    renderThread()
+
+    await screen.findByRole('heading', { name: 'Pricing' })
+
+    expect(screen.queryByRole('button', { name: 'Reopen draft' })).toBeNull()
+
+    act(() => {
+      rememberUnsaved('t1', stored())
+    })
+
+    expect(
+      await screen.findByText('Your last changes could not be saved. The server is busy.')
+    ).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Reopen draft' })).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Discard' })).not.toBeNull()
+  })
+
+  it('disables Reply and Edit draft while unsaved text is stored, and keeps the text', async () => {
+    const user = userEvent.setup()
+
+    serveApi({
+      thread: () =>
+        thread({ messages: [message(), ownDraft({ id: 'm2' })] })
+    })
+
+    renderThread()
+
+    await screen.findByRole('heading', { name: 'Pricing' })
+    act(() => {
+      rememberUnsaved('t1', stored())
+    })
+
+    const replyButton = (await screen.findByRole('button', { name: 'Reply' })) as HTMLButtonElement
+    const edit = screen.getByRole('button', { name: 'Edit draft' }) as HTMLButtonElement
+
+    expect(replyButton.disabled).toEqual(true)
+    expect(edit.disabled).toEqual(true)
+    expect(screen.getAllByText('Reopen or discard your unsaved draft first.').length).toBeGreaterThan(0)
+
+    await user.click(replyButton)
+    await user.click(edit)
+
+    expect(screen.queryByRole('form', { name: 'New message' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Reopen draft' })).not.toBeNull()
+  })
+
+  it('discards stored text, also from sessionStorage', async () => {
+    const user = userEvent.setup()
+
+    serveApi({ thread: () => thread() })
+
+    renderThread()
+
+    await screen.findByRole('heading', { name: 'Pricing' })
+    act(() => {
+      rememberUnsaved('t1', stored())
+    })
+
+    expect(window.sessionStorage.getItem('mailbox:unsaved')).toContain('Words that were not saved')
+
+    await user.click(await screen.findByRole('button', { name: 'Discard' }))
+
+    expect(screen.queryByRole('button', { name: 'Reopen draft' })).toBeNull()
+    expect(window.sessionStorage.getItem('mailbox:unsaved')).not.toContain('Words that were not saved')
+    expect((screen.getByRole('button', { name: 'Reply' }) as HTMLButtonElement).disabled).toEqual(false)
+  })
+
+  it('reopens text whose draft was sent meanwhile as a new draft', async () => {
+    const user = userEvent.setup()
+
+    const calls = serveApi({
+      respond: (call) =>
+        call.method === 'GET' ? undefined : jsonResponse(outgoing({ id: 'd9' })),
+      thread: () => thread()
+    })
+
+    renderThread()
+
+    await screen.findByRole('heading', { name: 'Pricing' })
+    act(() => {
+      rememberUnsaved(
+        't1',
+        stored({
+          draftId: 'm2',
+          isConflict: true,
+          message: 'This draft was already sent by Ana.'
+        })
+      )
+    })
+
+    await user.click(await screen.findByRole('button', { name: 'Reopen draft' }))
+
+    expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toEqual(
+      'Words that were not saved'
+    )
+
+    await user.type(screen.getByLabelText('Message'), '!')
+    await waitFor(() => {
+      expect(writes(calls)[0]).toEqual('POST /api/mailboxes/hello@acme.dev/drafts')
+    })
+    expect(writes(calls)).not.toContain('PUT /api/drafts/m2')
+  })
+
+  it('saves reopened text again right away and forgets it when that works', async () => {
+    const user = userEvent.setup()
+
+    const calls = serveApi({
+      respond: (call) =>
+        call.method === 'GET' ? undefined : jsonResponse(outgoing({ id: 'm2' })),
+      thread: () => thread()
+    })
+
+    renderThread()
+
+    await screen.findByRole('heading', { name: 'Pricing' })
+    act(() => {
+      rememberUnsaved('t1', stored({ draftId: 'm2' }))
+    })
+
+    await user.click(await screen.findByRole('button', { name: 'Reopen draft' }))
+
+    await waitFor(() => {
+      expect(writes(calls)).toEqual(['PUT /api/drafts/m2'])
+    })
+    await waitFor(() => {
+      expect(window.sessionStorage.getItem('mailbox:unsaved')).not.toContain(
+        'Words that were not saved'
+      )
+    })
+  })
+
+  it('starts a reply as a new draft and does not continue a draft of the thread', async () => {
+    const user = userEvent.setup()
+
+    const calls = serveApi({
+      respond: (call) =>
+        call.method === 'GET' ? undefined : jsonResponse(outgoing({ id: 'd9' })),
+      thread: () =>
+        thread({
+          messages: [message(), ownDraft({ id: 'm2', text: "A colleague's words" })]
+        })
+    })
+
+    renderThread()
+
+    const form = await reply(user)
+
+    expect((within(form).getByLabelText('Message') as HTMLTextAreaElement).value).toEqual('')
+
+    await user.type(within(form).getByLabelText('Message'), 'Mine')
+    await waitFor(() => {
+      expect(writes(calls)[0]).toEqual('POST /api/mailboxes/hello@acme.dev/drafts')
+    })
+    expect(writes(calls)).not.toContain('PUT /api/drafts/m2')
+  })
+
+  it('shows a message that took the id of the draft being edited', async () => {
+    const user = userEvent.setup()
+    let isSent = false
+
+    serveApi({
+      respond: (call) =>
+        call.method === 'GET' ? undefined : jsonResponse(outgoing({ id: 'd1' })),
+      thread: () =>
+        isSent
+          ? thread({
+              messages: [
+                message(),
+                message({
+                  from: { address: 'hello@acme.dev', name: null },
+                  id: 'd1',
+                  state: 'sent',
+                  text: 'Already out'
+                })
+              ]
+            })
+          : thread()
+    })
+
+    renderThread()
+
+    const form = await reply(user)
+
+    await user.type(within(form).getByLabelText('Message'), 'Hi')
+    await waitFor(() => {
+      expect((within(form).getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toEqual(false)
+    })
+
+    isSent = true
+    await refocus()
+
+    expect(screen.getByText('Already out')).not.toBeNull()
   })
 
   it('shows the draft of an archived mailbox read-only', async () => {

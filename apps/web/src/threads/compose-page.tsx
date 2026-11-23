@@ -8,7 +8,7 @@ import type { OutgoingMessage } from '../api/types'
 import { mailboxPath, threadPath } from '../paths'
 import { ComposeForm } from './compose-form'
 import { BackLink, type ThreadLocationState } from './thread-view'
-import { forgetUnsaved, readUnsaved } from './unsaved-drafts'
+import { readUnsaved, useUnsaved } from './unsaved-drafts'
 
 // Writing a new message, as its own screen: full screen on a phone, the third
 // pane from md up.
@@ -25,18 +25,17 @@ export function ComposePage() {
   const currentAddress = address
   const recoveryKey = `compose:${address}`
 
-  // What was typed here when the last save failed on the way out. It is taken
-  // once and opens the form again.
-  const [recovered] = useState(() => {
-    const found = readUnsaved(recoveryKey)
-
-    forgetUnsaved(recoveryKey)
-
-    return found
-  })
+  // What was typed here when the last save failed. It opens the form again, and
+  // is kept until it is saved or sent. The notice goes with it.
+  const [recovered] = useState(() => readUnsaved(recoveryKey))
+  const stillUnsaved = useUnsaved(recoveryKey)
   const active = me.data.mailboxes
     .filter((mailbox) => mailbox.state === 'active')
     .map((mailbox) => mailbox.address)
+  const recoveredFrom =
+    recovered !== undefined && active.includes(recovered.from)
+      ? recovered.from
+      : undefined
 
   function handleSent(result: OutgoingMessage) {
     const state: ThreadLocationState =
@@ -70,16 +69,16 @@ export function ComposePage() {
           </p>
         ) : (
           <div className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
-            {recovered === undefined ? null : (
+            {recovered === undefined || stillUnsaved === undefined ? null : (
               <p className="text-sm text-red-700 dark:text-red-300" role="alert">
                 Your last changes could not be saved. {recovered.message}
               </p>
             )}
 
             <ComposeForm
-              attachments={recovered?.attachments ?? []}
-              draftId={recovered?.draftId ?? null}
-              from={active.includes(address) ? address : (active[0] ?? address)}
+              draftId={recovered?.isConflict === true ? null : (recovered?.draftId ?? null)}
+              from={recoveredFrom ?? (active.includes(address) ? address : (active[0] ?? address))}
+              isRecovered={recovered !== undefined}
               initialValues={{
                 cc: recovered?.cc ?? [],
                 subject: recovered?.subject ?? '',

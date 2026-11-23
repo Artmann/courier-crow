@@ -60,6 +60,18 @@ export type UploadFile = (
   signal: AbortSignal
 ) => Promise<{ id: string }>
 
+function isOtherOrigin(address: string): boolean {
+  if (address === '') {
+    return false
+  }
+
+  try {
+    return new URL(address, window.location.href).origin !== window.location.origin
+  } catch {
+    return false
+  }
+}
+
 function abortError(): DOMException {
   return new DOMException('The upload was cancelled.', 'AbortError')
 }
@@ -111,6 +123,15 @@ export const uploadAttachment: UploadFile = (
 
     request.onerror = () => {
       signal.removeEventListener('abort', handleAbort)
+
+      // The Access login page lives on another origin, and a request that was
+      // sent there fails as a network error that still names where it ended.
+      if (isOtherOrigin(request.responseURL)) {
+        reloadForSession<{ id: string }>().then(resolve, reject)
+
+        return
+      }
+
       reject(
         new ApiError(
           'You seem to be offline. Check your connection and try again.',
@@ -130,7 +151,16 @@ export const uploadAttachment: UploadFile = (
       // An expired Access session answers with the login page. Reloading
       // sends the whole page through the sign-in, with the same guard as
       // every other request.
-      if (request.status === 401) {
+      // A login page that came back as the answer is the same thing: it is
+      // from another origin, or it is not the JSON the API answers with.
+      const isLoginPage =
+        request.status === 401 ||
+        isOtherOrigin(request.responseURL) ||
+        (request.status >= 200 &&
+          request.status < 300 &&
+          !(request.getResponseHeader('content-type') ?? '').includes('json'))
+
+      if (isLoginPage) {
         reloadForSession<{ id: string }>().then(resolve, reject)
 
         return

@@ -1,12 +1,14 @@
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it, mock } from 'bun:test'
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Link, useLocation } from 'react-router'
 
 import type { UploadFile } from '../api/actions'
+import { resetReloadState } from '../api/client'
 import { AppRoutes } from '../app'
 import { jsonResponse, renderWithProviders } from '../test-utils'
 import { ComposeForm } from './compose-form'
+import { forgetUnsaved, readUnsaved, rememberUnsaved } from './unsaved-drafts'
 import {
   meWith,
   outgoing,
@@ -17,12 +19,20 @@ import {
 } from './test-fixtures'
 
 const originalFetch = globalThis.fetch
+const originalReload = window.location.reload
 const mebibyte = 1024 * 1024
 
-afterEach(() => {
-  // Unmounting can start a last save, which must still reach the mock.
+afterEach(async () => {
+  // Unmounting can start a last save, which must still reach the mock. A save
+  // that fails stores text, so that has to settle before the store is emptied.
   cleanup()
+  await pause(30)
   Reflect.set(globalThis, 'fetch', originalFetch)
+  Reflect.set(window.location, 'reload', originalReload)
+  resetReloadState()
+  forgetUnsaved('test')
+  forgetUnsaved('compose:hello@acme.dev')
+  window.sessionStorage.clear()
 })
 
 function Location() {
@@ -96,6 +106,45 @@ describe('Compose page', () => {
     ])
     expect(from.value).toEqual('hello@acme.dev')
     expect(from.disabled).toEqual(false)
+  })
+
+  it('opens recovered text with the mailbox it belongs to, as a new draft after a conflict', async () => {
+    const calls = serveApi({
+      me: meWith([
+        { address: 'hello@acme.dev', state: 'active', unreadCount: 0 },
+        { address: 'billing@acme.dev', state: 'active', unreadCount: 0 }
+      ]),
+      respond: (call) =>
+        call.method === 'GET' ? undefined : jsonResponse(outgoing())
+    })
+
+    rememberUnsaved('compose:hello@acme.dev', {
+      cc: [],
+      draftId: 'd7',
+      from: 'billing@acme.dev',
+      isConflict: true,
+      message: 'This draft was already sent.',
+      replyToMessageId: undefined,
+      subject: 'Invoice',
+      text: 'Please find it attached.',
+      to: ['sam@lee.co']
+    })
+
+    renderPage()
+
+    expect(
+      await screen.findByText('Your last changes could not be saved. This draft was already sent.')
+    ).not.toBeNull()
+    expect(((await screen.findByLabelText('From')) as HTMLSelectElement).value).toEqual(
+      'billing@acme.dev'
+    )
+    expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toEqual(
+      'Please find it attached.'
+    )
+
+    await waitFor(() => {
+      expect(writes(calls)).toEqual(['POST /api/mailboxes/billing@acme.dev/drafts'])
+    })
   })
 
   it('sends from the first active mailbox when the current one is archived', async () => {
@@ -588,15 +637,19 @@ describe('ComposeForm saving', () => {
 
     renderForm()
 
-    const from = screen.getByLabelText('From') as HTMLSelectElement
+    expect((screen.getByLabelText('From') as HTMLSelectElement).disabled).toEqual(false)
 
-    expect(from.disabled).toEqual(false)
-
+    await user.selectOptions(screen.getByLabelText('From'), 'billing@acme.dev')
     await user.type(screen.getByLabelText('Subject'), 'H')
 
     await waitFor(() => {
-      expect(from.disabled).toEqual(true)
+      expect((screen.getByLabelText('From') as HTMLSelectElement).disabled).toEqual(true)
     })
+
+    // The locked field still shows the mailbox the draft is in.
+    expect((screen.getByLabelText('From') as HTMLSelectElement).value).toEqual(
+      'billing@acme.dev'
+    )
   })
 
   it('creates the draft in the mailbox that From shows', async () => {
@@ -610,6 +663,137 @@ describe('ComposeForm saving', () => {
 
     await waitFor(() => {
       expect(writes(calls)).toEqual(['POST /api/mailboxes/billing@acme.dev/drafts'])
+    })
+  })
+})
+
+describe('ComposeForm and an expired session', () => {
+  it('keeps the text and does not ask to stay when the session makes the page reload', async () => {
+    const user = userEvent.setup()
+    const reload = mock(() => {})
+
+    Reflect.set(window.location, 'reload', reload)
+
+    serveApi({
+      respond: (call) => {
+        if (call.method === 'POST') {
+          return jsonResponse(outgoing())
+        }
+
+        return call.method === 'PUT' ? jsonResponse({}, 401) : undefined
+      }
+    })
+
+    renderForm({ delayInMilliseconds: 20 })
+
+    await user.type(screen.getByLabelText('Subject'), 'H')
+    await user.type(screen.getByLabelText('Subject'), 'ello')
+
+    await waitFor(() => {
+      expect(reload).toHaveBeenCalledTimes(1)
+    })
+
+    expect(window.sessionStorage.getItem('mailbox:unsaved')).toContain('Hello')
+
+    const leaving = new Event('beforeunload', { cancelable: true })
+
+    window.dispatchEvent(leaving)
+
+    expect(leaving.defaultPrevented).toEqual(false)
+  })
+
+  it('still asks to stay when there are unsaved changes and the page is not reloading for the session', async () => {
+    const user = userEvent.setup()
+
+    serveApi({ respond: () => jsonResponse(outgoing()) })
+
+    renderForm({ delayInMilliseconds: 10_000 })
+
+    await user.type(screen.getByLabelText('Subject'), 'H')
+    await waitFor(() => {
+      expect(screen.getByText('Saved')).not.toBeNull()
+    })
+    await user.type(screen.getByLabelText('Subject'), 'ello')
+
+    const leaving = new Event('beforeunload', { cancelable: true })
+
+    // The prompt also starts a save, which updates the form.
+    await act(async () => {
+      window.dispatchEvent(leaving)
+      await pause(30)
+    })
+
+    expect(leaving.defaultPrevented).toEqual(true)
+  })
+
+  it('forgets stored text once a save works', async () => {
+    const user = userEvent.setup()
+
+    rememberUnsaved('test', {
+      cc: [],
+      draftId: null,
+      from: 'hello@acme.dev',
+      isConflict: false,
+      message: 'The server is busy.',
+      replyToMessageId: undefined,
+      subject: 'Old',
+      text: 'Old words',
+      to: []
+    })
+    serveApi({ respond: () => jsonResponse(outgoing()) })
+
+    renderForm()
+
+    await user.type(screen.getByLabelText('Subject'), 'H')
+    await screen.findByText('Saved')
+
+    expect(readUnsaved('test')).toBeUndefined()
+  })
+
+  it('keeps the mailbox and the conflict with the text when the last save fails on the way out', async () => {
+    const user = userEvent.setup()
+
+    serveApi({
+      respond: (call) =>
+        call.method === 'PUT'
+          ? jsonResponse({ message: 'This draft was already sent.' }, 409)
+          : jsonResponse(outgoing())
+    })
+
+    const { unmount } = renderForm({ delayInMilliseconds: 10_000 })
+
+    await user.selectOptions(screen.getByLabelText('From'), 'billing@acme.dev')
+    await user.type(screen.getByLabelText('Subject'), 'H')
+    await screen.findByText('Saved')
+    await user.type(screen.getByLabelText('Subject'), 'i')
+    unmount()
+
+    await waitFor(() => {
+      expect(readUnsaved('test')).toMatchObject({
+        draftId: 'd1',
+        from: 'billing@acme.dev',
+        isConflict: true,
+        message: 'This draft was already sent.',
+        subject: 'Hi'
+      })
+    })
+  })
+
+  it('saves a recovered draft again without waiting for a change', async () => {
+    const calls = serveApi({ respond: () => jsonResponse(outgoing()) })
+
+    renderForm({
+      delayInMilliseconds: 20,
+      draftId: 'd1',
+      initialValues: { cc: [], subject: 'Back', text: 'Recovered', to: [] },
+      isRecovered: true
+    })
+
+    await waitFor(() => {
+      expect(calls.find((call) => call.method === 'PUT')?.body).toMatchObject({
+        subject: 'Back',
+        text: 'Recovered'
+      })
     })
   })
 })

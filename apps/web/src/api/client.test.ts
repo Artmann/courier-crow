@@ -1,7 +1,13 @@
-import { afterEach, describe, expect, it, mock } from 'bun:test'
+import { afterEach, describe, expect, it, jest, mock } from 'bun:test'
 
 import { jsonResponse } from '../test-utils'
-import { ApiError, apiFetch, resetReloadState } from './client'
+import {
+  ApiError,
+  apiFetch,
+  isSessionReloading,
+  onBeforeSessionReload,
+  resetReloadState
+} from './client'
 
 const originalFetch = globalThis.fetch
 const originalReload = window.location.reload
@@ -158,6 +164,62 @@ describe('apiFetch', () => {
     expect(await settlesWithin(first)).toEqual(false)
     expect(await settlesWithin(second)).toEqual(false)
     expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('tells the listeners before it reloads, so unsaved text can be kept, and says a reload is under way', async () => {
+    const reload = stubReload()
+    const events: string[] = []
+
+    const stop = onBeforeSessionReload(() => {
+      events.push(`listener, reloading: ${isSessionReloading()}`)
+    })
+
+    Reflect.set(
+      window.location,
+      'reload',
+      mock(() => {
+        events.push(`reload, reloading: ${isSessionReloading()}`)
+      })
+    )
+
+    stubFetch(() => Promise.resolve(jsonResponse({}, 401)))
+
+    expect(await settlesWithin(apiFetch('/api/me'))).toEqual(false)
+    expect(events).toEqual(['listener, reloading: true', 'reload, reloading: true'])
+    expect(reload).not.toHaveBeenCalled()
+
+    stop()
+  })
+
+  it('stops waiting for a reload that did not happen and shows the session error', async () => {
+    stubReload()
+    stubFetch(() => Promise.resolve(jsonResponse({}, 401)))
+
+    jest.useFakeTimers()
+
+    try {
+      const first = apiFetch('/api/me').catch((caught: unknown) => caught)
+      const second = apiFetch('/api/threads/t1').catch((caught: unknown) => caught)
+
+      await Promise.resolve()
+      await Promise.resolve()
+      await new Promise((resolve) => queueMicrotask(() => resolve(undefined)))
+
+      jest.advanceTimersByTime(9_000)
+
+      expect(isSessionReloading()).toEqual(true)
+
+      jest.advanceTimersByTime(1_500)
+
+      expect(isSessionReloading()).toEqual(false)
+
+      for (const error of await Promise.all([first, second])) {
+        expect(error).toBeInstanceOf(ApiError)
+        expect(error).toMatchObject({ status: 401 })
+      }
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   it('maps a 200 that is not JSON to an ApiError', async () => {

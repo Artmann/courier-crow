@@ -19,7 +19,7 @@ import { replySubject, replyTarget } from './compose-helpers'
 import { MessageCard } from './message-card'
 import {
   forgetUnsaved,
-  readUnsaved,
+  useUnsaved,
   type UnsavedDraft
 } from './unsaved-drafts'
 
@@ -33,6 +33,8 @@ export type ThreadLocationState = {
 // so a refetch of the thread cannot change the form under the reader.
 type SessionStart = {
   attachments: Attachment[]
+  // The text comes from a save that failed, so it is saved again at once.
+  isRecovered: boolean
   cc: string[]
   draftId: string | null
   replyToMessageId: string | undefined
@@ -81,6 +83,7 @@ function defaultExpanded(thread: Thread, message: Message): boolean {
 function draftStart(message: Message): SessionStart {
   return {
     attachments: message.attachments,
+    isRecovered: false,
     cc: message.cc,
     draftId: message.id,
     replyToMessageId: undefined,
@@ -92,9 +95,11 @@ function draftStart(message: Message): SessionStart {
 
 function recoveredStart(recovered: UnsavedDraft): SessionStart {
   return {
-    attachments: recovered.attachments,
+    attachments: [],
+    isRecovered: true,
     cc: recovered.cc,
-    draftId: recovered.draftId,
+    // A draft that was sent or is gone cannot be saved to again.
+    draftId: recovered.isConflict ? null : recovered.draftId,
     replyToMessageId: recovered.replyToMessageId,
     subject: recovered.subject,
     text: recovered.text,
@@ -118,9 +123,8 @@ function ThreadContent({
   const fromLocation = readLocationState(location.state)
 
   const [session, setSession] = useState<Session | null>(null)
-  const [recovered, setRecovered] = useState<UnsavedDraft | null>(
-    () => readUnsaved(threadId) ?? null
-  )
+  // Text of this thread that could not be saved, as soon as there is some.
+  const recovered = useUnsaved(threadId)
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [failureNotices, setFailureNotices] = useState<Record<string, string>>(
     fromLocation.failureNotice === undefined
@@ -212,8 +216,6 @@ function ThreadContent({
   })
 
   function startSession(start: SessionStart) {
-    forgetUnsaved(threadId)
-    setRecovered(null)
     setNotice(null)
     nextSessionKey.current += 1
     setSession({ draftId: start.draftId, key: nextSessionKey.current, start })
@@ -284,34 +286,33 @@ function ThreadContent({
 
   function renderThread(data: Thread) {
     const now = new Date()
-    const drafts = data.messages.filter((message) => message.state === 'draft')
     // The draft that the open form edits is shown by the form, not as a row.
+    // A message that has taken its id is shown: only a draft is hidden.
     const visible = data.messages.filter(
-      (message) => message.id !== session?.draftId
+      (message) =>
+        !(message.id === session?.draftId && message.state === 'draft')
     )
     const target = replyTarget(data.messages)
     const activeMailboxes = (me.data?.mailboxes ?? [])
       .filter((mailbox) => mailbox.state === 'active')
       .map((mailbox) => mailbox.address)
     const canSend = activeMailboxes.includes(data.mailbox)
+    // Stored text is dealt with first, so starting something new cannot bury it.
+    const isLocked = recovered !== undefined
 
-    // A reply continues the newest draft of the thread if there is one.
+    // A reply is always a new draft. Drafts of the thread, a colleague's
+    // included, are opened only with their own Edit draft button.
     function startReply() {
-      const draft = drafts.at(-1)
-
-      startSession(
-        draft === undefined
-          ? {
-              attachments: [],
-              cc: [],
-              draftId: null,
-              replyToMessageId: target?.messageId,
-              subject: replySubject(data.subject),
-              text: '',
-              to: target?.to ?? []
-            }
-          : draftStart(draft)
-      )
+      startSession({
+        attachments: [],
+        cc: [],
+        draftId: null,
+        isRecovered: false,
+        replyToMessageId: target?.messageId,
+        subject: replySubject(data.subject),
+        text: '',
+        to: target?.to ?? []
+      })
     }
 
     return (
@@ -350,21 +351,34 @@ function ThreadContent({
           ) : null}
         </div>
 
-        {recovered !== null && session === null && canSend ? (
+        {recovered !== undefined && session === null ? (
           <div
             className="flex flex-col items-start gap-2 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100"
             role="alert"
           >
             <p>Your last changes could not be saved. {recovered.message}</p>
 
-            <Button
-              onClick={() => {
-                startSession(recoveredStart(recovered))
-              }}
-              variant="outline"
-            >
-              Reopen draft
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              {canSend ? (
+                <Button
+                  onClick={() => {
+                    startSession(recoveredStart(recovered))
+                  }}
+                  variant="outline"
+                >
+                  Reopen draft
+                </Button>
+              ) : null}
+
+              <Button
+                onClick={() => {
+                  forgetUnsaved(threadId)
+                }}
+                variant="outline"
+              >
+                Discard
+              </Button>
+            </div>
           </div>
         ) : null}
 
@@ -382,6 +396,7 @@ function ThreadContent({
             <MessageCard
               canEditDraft={canSend}
               failureNotice={failureNotices[message.id]}
+              isDraftLocked={isLocked}
               isExpanded={expanded[message.id] ?? defaultExpanded(data, message)}
               key={message.id}
               message={message}
@@ -402,8 +417,16 @@ function ThreadContent({
         </div>
 
         {session === null && canSend ? (
-          <div>
-            <Button onClick={startReply}>Reply</Button>
+          <div className="flex flex-col items-start gap-2">
+            <Button disabled={isLocked} onClick={startReply}>
+              Reply
+            </Button>
+
+            {isLocked ? (
+              <p className="text-sm text-muted-foreground">
+                Reopen or discard your unsaved draft first.
+              </p>
+            ) : null}
           </div>
         ) : null}
 
@@ -416,6 +439,7 @@ function ThreadContent({
               attachments={session.start.attachments}
               draftId={session.start.draftId}
               from={data.mailbox}
+              isRecovered={session.start.isRecovered}
               initialValues={{
                 cc: session.start.cc,
                 subject: session.start.subject,

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it, jest } from 'bun:test'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router'
@@ -191,6 +191,70 @@ describe('AppRoutes', () => {
     expect(polling).toHaveLength(1)
     expect(polling[0]?.options.refetchInterval).toEqual(60_000)
     expect(calls).toBeGreaterThan(0)
+  })
+
+  it('sends exactly one /api/me request when a minute passes, with several readers mounted', async () => {
+    let calls = 0
+
+    mockFetch((url) => {
+      if (url.pathname === '/api/me') {
+        calls += 1
+
+        return jsonResponse(
+          me([{ address: 'hello@acme.dev', state: 'active', unreadCount: 0 }])
+        )
+      }
+
+      if (url.pathname === '/api/threads/t1') {
+        return jsonResponse({
+          id: 't1',
+          isArchived: false,
+          isRead: true,
+          mailbox: 'hello@acme.dev',
+          messages: [],
+          subject: 'Pricing'
+        })
+      }
+
+      return jsonResponse({ nextCursor: null, threads: [] })
+    })
+
+    // The clock is faked before anything is mounted, so the interval the shell
+    // starts is the faked one.
+    jest.useFakeTimers()
+
+    // Answers and renders are scheduled with timers, so a little time passes
+    // with each turn.
+    const settle = () =>
+      act(async () => {
+        for (let turn = 0; turn < 30; turn += 1) {
+          jest.advanceTimersByTime(1)
+          await Promise.resolve()
+        }
+      })
+
+    try {
+      // The shell, the mailbox route and the thread view all read /api/me.
+      renderApp('/hello@acme.dev/t1')
+      await settle()
+      await settle()
+
+      expect(screen.queryByRole('heading', { name: 'Pricing' })).not.toBeNull()
+
+      const before = calls
+
+      jest.advanceTimersByTime(55_000)
+      await settle()
+
+      expect(calls).toEqual(before)
+
+      jest.advanceTimersByTime(10_000)
+      await settle()
+
+      expect(calls).toEqual(before + 1)
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   it('shows the message of a failed /api/me request', async () => {
