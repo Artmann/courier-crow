@@ -60,6 +60,7 @@ async function fixture(name: string): Promise<Uint8Array<ArrayBuffer>> {
 
 const receivedAt = new Date('2026-11-23T09:00:00Z')
 const sender = 'support@stripe.com'
+const trustedAuthenticationHost = 'mx.cloudflare.net'
 
 function receive(name: string, recipient = 'hello@acme.dev') {
   return Effect.gen(function* () {
@@ -67,7 +68,8 @@ function receive(name: string, recipient = 'hello@acme.dev') {
       raw: yield* Effect.promise(() => fixture(name)),
       receivedAt,
       recipient,
-      sender
+      sender,
+      trustedAuthenticationHost
     })
   })
 }
@@ -105,7 +107,8 @@ test('stores a plain message to a tagged, mixed-case address', async () => {
         raw,
         receivedAt,
         recipient: 'Hello+News@Acme.Dev',
-        sender
+        sender,
+        trustedAuthenticationHost
       })
       const threads = yield* sql<{ is_read: number; subject: string }>`
         SELECT subject, is_read FROM threads
@@ -286,7 +289,7 @@ test('a message that cannot be parsed is stored with its raw bytes', async () =>
   const raw = await fixture('malformed')
 
   // The fixture really fails to parse, so the fallback below is exercised.
-  await expect(parseMail(raw)).rejects.toThrow()
+  await expect(parseMail(raw, null)).rejects.toThrow()
 
   const result = await run(
     Effect.gen(function* () {
@@ -366,7 +369,13 @@ test('a failing store fails the Effect with StorageError and writes no rows', as
   const result = await run(
     Effect.gen(function* () {
       const outcome = yield* Effect.flip(
-        receiveMail({ raw, receivedAt, recipient: 'hello@acme.dev', sender })
+        receiveMail({
+          raw,
+          receivedAt,
+          recipient: 'hello@acme.dev',
+          sender,
+          trustedAuthenticationHost
+        })
       )
 
       return { counts: yield* countRows, outcome }
@@ -410,4 +419,85 @@ test('a message without Authentication-Results has no authentication', async () 
   )
 
   expect(rows).toEqual([{ authentication_json: null }])
+})
+
+test('a failing attachment put fails the Effect and a retry stores the message once', async () => {
+  const raw = await fixture('html-with-attachment')
+  const state = { failAttachments: true }
+
+  const layer = Layer.mergeAll(
+    DirectoryRepository.layer,
+    ThreadRepository.layer,
+    Layer.sync(RawMailStore, () => {
+      const objects = new Map<string, Uint8Array>()
+
+      return RawMailStore.of({
+        delete: () => Effect.void,
+        deleteByPrefix: () => Effect.void,
+        get: () => Effect.succeed(Option.none()),
+        put: (key, body) => {
+          if (state.failAttachments && key.startsWith('attachments/')) {
+            return Effect.fail(new StorageError({ message: 'Storage is down.' }))
+          }
+
+          objects.set(key, body)
+
+          return Effect.void
+        }
+      })
+    })
+  ).pipe(Layer.provideMerge(TestDatabase))
+
+  const result = await run(
+    Effect.gen(function* () {
+      const input = {
+        raw,
+        receivedAt,
+        recipient: 'hello@acme.dev',
+        sender,
+        trustedAuthenticationHost
+      }
+
+      const failure = yield* Effect.flip(receiveMail(input))
+      const afterFailure = yield* countRows
+
+      state.failAttachments = false
+
+      const retry = yield* receiveMail(input)
+
+      return { afterFailure, failure, retry, afterRetry: yield* countRows }
+    }),
+    layer
+  )
+
+  expect(result.failure).toBeInstanceOf(StorageError)
+  expect(result.afterFailure).toEqual({ attachments: 0, messages: 0, threads: 0 })
+  expect(result.retry._tag).toEqual('Stored')
+  expect(result.afterRetry).toEqual({ attachments: 1, messages: 1, threads: 1 })
+})
+
+test('an unusable From address falls back to the envelope sender without its name', async () => {
+  const raw = new TextEncoder().encode(
+    'From: "Fake Name" <not-an-address>\r\nTo: hello@acme.dev\r\nSubject: Hi\r\nMessage-ID: <from-1@example.com>\r\n\r\nHello.\r\n'
+  )
+
+  const rows = await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+
+      yield* receiveMail({
+        raw,
+        receivedAt,
+        recipient: 'hello@acme.dev',
+        sender,
+        trustedAuthenticationHost
+      })
+
+      return yield* sql<{ from_address: string; from_name: string | null }>`
+        SELECT from_address, from_name FROM messages
+      `
+    })
+  )
+
+  expect(rows).toEqual([{ from_address: 'support@stripe.com', from_name: null }])
 })

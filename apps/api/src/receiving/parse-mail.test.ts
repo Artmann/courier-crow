@@ -1,0 +1,245 @@
+import { expect, test } from 'bun:test'
+
+import { parseMail } from './parse-mail'
+
+const host = 'mx.cloudflare.net'
+
+function mail(...lines: string[]): Uint8Array {
+  return new TextEncoder().encode(`${lines.join('\r\n')}\r\n`)
+}
+
+const empty = {
+  attachments: [],
+  authentication: null,
+  cc: [],
+  from: { address: 'a@example.com', name: null },
+  html: null,
+  inReplyTo: null,
+  messageId: null,
+  references: [],
+  subject: null,
+  text: 'Body\n',
+  to: ['b@example.com']
+}
+
+test('unfolds a folded header', async () => {
+  const parsed = await parseMail(
+    mail(
+      'From: a@example.com',
+      'To: b@example.com',
+      'Subject: A long subject',
+      ' that continues here',
+      '',
+      'Body'
+    ),
+    null
+  )
+
+  expect(parsed).toEqual({
+    ...empty,
+    subject: 'A long subject that continues here'
+  })
+})
+
+test('decodes an encoded-word subject and sender name', async () => {
+  const parsed = await parseMail(
+    mail(
+      'From: =?UTF-8?B?SsO8cmdlbg==?= <a@example.com>',
+      'To: b@example.com',
+      'Subject: =?UTF-8?Q?Gr=C3=BC=C3=9Fe?=',
+      '',
+      'Body'
+    ),
+    null
+  )
+
+  expect(parsed).toEqual({
+    ...empty,
+    from: { address: 'a@example.com', name: 'Jürgen' },
+    subject: 'Grüße'
+  })
+})
+
+test('stores ids with angle brackets, adding them when missing', async () => {
+  const parsed = await parseMail(
+    mail(
+      'From: a@example.com',
+      'To: b@example.com',
+      'Message-ID: plain@example.com',
+      'In-Reply-To: parent@example.com',
+      'References: <root@example.com> middle@example.com',
+      '',
+      'Body'
+    ),
+    null
+  )
+
+  expect(parsed).toEqual({
+    ...empty,
+    inReplyTo: '<parent@example.com>',
+    messageId: '<plain@example.com>',
+    references: ['<root@example.com>', '<middle@example.com>']
+  })
+})
+
+test('drops empty tokens in References', async () => {
+  const parsed = await parseMail(
+    mail(
+      'From: a@example.com',
+      'To: b@example.com',
+      'References:   <one@example.com>   ',
+      ' <two@example.com>',
+      '',
+      'Body'
+    ),
+    null
+  )
+
+  expect(parsed).toEqual({
+    ...empty,
+    references: ['<one@example.com>', '<two@example.com>']
+  })
+})
+
+test('a missing From gives null', async () => {
+  const parsed = await parseMail(
+    mail('To: b@example.com', '', 'Body'),
+    null
+  )
+
+  expect(parsed).toEqual({ ...empty, from: null })
+})
+
+test('uses the first address when From has two', async () => {
+  const parsed = await parseMail(
+    mail(
+      'From: First <a@example.com>, Second <c@example.com>',
+      'To: b@example.com',
+      '',
+      'Body'
+    ),
+    null
+  )
+
+  expect(parsed).toEqual({
+    ...empty,
+    from: { address: 'a@example.com', name: 'First' }
+  })
+})
+
+test('cuts a long attachment filename and keeps the extension', async () => {
+  const filename = `${'a'.repeat(300)}.pdf`
+  const parsed = await parseMail(
+    mail(
+      'From: a@example.com',
+      'To: b@example.com',
+      'Content-Type: multipart/mixed; boundary="x"',
+      '',
+      '--x',
+      'Content-Type: text/plain',
+      '',
+      'Body',
+      '--x',
+      'Content-Type: application/pdf',
+      `Content-Disposition: attachment; filename="${filename}"`,
+      'Content-Transfer-Encoding: base64',
+      '',
+      'SGVsbG8=',
+      '--x--'
+    ),
+    null
+  )
+
+  expect(parsed.attachments.map((attachment) => attachment.filename)).toEqual([
+    `${'a'.repeat(251)}.pdf`
+  ])
+})
+
+test('treats a Message-ID or In-Reply-To over 998 characters as absent', async () => {
+  const long = `<${'a'.repeat(1000)}@example.com>`
+  const parsed = await parseMail(
+    mail(
+      'From: a@example.com',
+      'To: b@example.com',
+      `Message-ID: ${long}`,
+      `In-Reply-To: ${long}`,
+      '',
+      'Body'
+    ),
+    null
+  )
+
+  expect(parsed).toEqual(empty)
+})
+
+const verdict = 'spf=pass; dkim=pass; dmarc=pass'
+
+test('a forged Authentication-Results header alone gives null', async () => {
+  const parsed = await parseMail(
+    mail(
+      'Authentication-Results: evil.example; spf=pass; dkim=pass; dmarc=pass',
+      'From: a@example.com',
+      'To: b@example.com',
+      '',
+      'Body'
+    ),
+    host
+  )
+
+  expect(parsed.authentication).toEqual(null)
+})
+
+test('the trusted header gives the verdict', async () => {
+  const parsed = await parseMail(
+    mail(
+      `Authentication-Results: MX.Cloudflare.net; ${verdict}`,
+      'Authentication-Results: evil.example; spf=fail; dkim=fail; dmarc=fail',
+      'From: a@example.com',
+      'To: b@example.com',
+      '',
+      'Body'
+    ),
+    host
+  )
+
+  expect(parsed.authentication).toEqual({
+    dkim: 'pass',
+    dmarc: 'pass',
+    spf: 'pass'
+  })
+})
+
+test('a forged header above the trusted one is ignored', async () => {
+  const parsed = await parseMail(
+    mail(
+      'Authentication-Results: evil.example; spf=pass; dkim=pass; dmarc=pass',
+      'Authentication-Results: mx.cloudflare.net; spf=fail; dkim=none; dmarc=fail',
+      'From: a@example.com',
+      'To: b@example.com',
+      '',
+      'Body'
+    ),
+    host
+  )
+
+  expect(parsed.authentication).toEqual({
+    dkim: 'none',
+    dmarc: 'fail',
+    spf: 'fail'
+  })
+})
+
+test('no trusted host gives null', async () => {
+  const parsed = await parseMail(
+    mail(
+      `Authentication-Results: mx.cloudflare.net; ${verdict}`,
+      'From: a@example.com',
+      'To: b@example.com',
+      '',
+      'Body'
+    ),
+    null
+  )
+
+  expect(parsed.authentication).toEqual(null)
+})

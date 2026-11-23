@@ -16,7 +16,7 @@ import type {
   ThreadInOtherMailbox
 } from '../database/thread-repository'
 import { RawMailStore } from '../storage/raw-mail-store'
-import type { StorageError } from '../storage/raw-mail-store'
+import { StorageError } from '../storage/raw-mail-store'
 import { parseMail } from './parse-mail'
 import type { ParsedMail } from './parse-mail'
 
@@ -32,6 +32,9 @@ export interface ReceiveInput {
   // The SMTP envelope sender. Used as the From address when the message
   // cannot be parsed.
   sender: string
+  // The authserv-id of the receiving server. Only an Authentication-Results
+  // header that names this host is stored. Null stores none.
+  trustedAuthenticationHost: string | null
 }
 
 const decodeEmailAddressOption = Schema.decodeUnknownOption(EmailAddress)
@@ -98,16 +101,22 @@ export function receiveMail(
     }
 
     const hash = toHex(
-      yield* Effect.promise(() =>
-        crypto.subtle.digest('SHA-256', input.raw as Uint8Array<ArrayBuffer>)
-      )
+      yield* Effect.tryPromise({
+        try: () =>
+          crypto.subtle.digest('SHA-256', input.raw as Uint8Array<ArrayBuffer>),
+        catch: () =>
+          new StorageError({
+            message:
+              'Could not read the message to store it. Try again.'
+          })
+      })
     )
     const rawKey = `raw/${mailbox}/${hash}.eml`
 
     yield* store.put(rawKey, input.raw)
 
     const parsedMail = yield* Effect.tryPromise({
-      try: () => parseMail(input.raw),
+      try: () => parseMail(input.raw, input.trustedAuthenticationHost),
       catch: (cause) => cause
     }).pipe(Effect.option)
     const isParsed = Option.isSome(parsedMail)
@@ -144,17 +153,20 @@ export function receiveMail(
       () => crypto.randomUUID() as ThreadId
     )
 
-    const from = Option.getOrElse(
-      Option.flatMap(Option.fromNullishOr(parsed.from), (sender) =>
-        decodeEmailAddressOption(sender.address)
-      ),
-      () =>
-        Option.getOrElse(
-          decodeEmailAddressOption(input.sender),
-          () => decodeEmailAddressOption(unknownSender).pipe(Option.getOrThrow)
-        )
+    const parsedFrom = Option.flatMap(
+      Option.fromNullishOr(parsed.from),
+      (sender) => decodeEmailAddressOption(sender.address)
     )
-    const fromName = parsed.from?.name ?? null
+    // The display name belongs to the header address. When that address is
+    // unusable and the envelope sender is used, the name is dropped.
+    const from = Option.getOrElse(parsedFrom, () =>
+      Option.getOrElse(decodeEmailAddressOption(input.sender), () =>
+        decodeEmailAddressOption(unknownSender).pipe(Option.getOrThrow)
+      )
+    )
+    const fromName = Option.isSome(parsedFrom)
+      ? (parsed.from?.name ?? null)
+      : null
     const to = toAddresses(parsed.to)
 
     const message: ReceivedMessage = {

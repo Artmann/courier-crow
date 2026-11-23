@@ -52,13 +52,67 @@ function emptyToNull(value: string | undefined): string | null {
   return value === undefined || value.trim() === '' ? null : value.trim()
 }
 
+const maxFilenameLength = 255
+const maxIdLength = 998
+
+// Ids are stored with angle brackets everywhere, so they are added when the
+// sender left them out. An id longer than the RFC 5322 line limit is dropped.
+function toRfcId(value: string | undefined): string | null {
+  const id = emptyToNull(value)
+
+  if (id === null || id.length > maxIdLength) {
+    return null
+  }
+
+  return id.startsWith('<') && id.endsWith('>') ? id : `<${id}>`
+}
+
+// Cuts a long name to the limit and keeps a short extension.
+function capFilename(filename: string): string {
+  if (filename.length <= maxFilenameLength) {
+    return filename
+  }
+
+  const extension = /\.[^./\\\s]{1,16}$/.exec(filename)?.[0] ?? ''
+
+  return filename.slice(0, maxFilenameLength - extension.length) + extension
+}
+
+// Only a header added by the receiving server counts: its authserv-id (the
+// token before the first ";") must be the trusted host. The topmost one wins.
+function readAuthentication(
+  headers: readonly { key: string; value: string }[],
+  trustedHost: string | null
+): Authentication | null {
+  if (trustedHost === null) {
+    return null
+  }
+
+  const trusted = headers.find(
+    (header) =>
+      header.key === 'authentication-results' &&
+      (header.value.split(';')[0] ?? '')
+        .trim()
+        .split(/\s+/)[0]
+        ?.toLowerCase() === trustedHost.toLowerCase()
+  )
+
+  return trusted === undefined
+    ? null
+    : {
+        dkim: readResult(trusted.value, 'dkim'),
+        dmarc: readResult(trusted.value, 'dmarc'),
+        spf: readResult(trusted.value, 'spf')
+      }
+}
+
 // Rejects when the message cannot be parsed. The caller keeps the raw bytes.
-export async function parseMail(raw: Uint8Array): Promise<ParsedMail> {
+export async function parseMail(
+  raw: Uint8Array,
+  trustedAuthenticationHost: string | null
+): Promise<ParsedMail> {
   const email = await PostalMime.parse(raw, { maxNestingDepth })
 
-  const authenticationHeader = email.headers.find(
-    (header) => header.key === 'authentication-results'
-  )
   const from = flatten(email.from === undefined ? undefined : [email.from])[0]
 
   return {
@@ -70,24 +124,22 @@ export async function parseMail(raw: Uint8Array): Promise<ParsedMail> {
             ? new TextEncoder().encode(attachment.content)
             : attachment.content,
       contentType: attachment.mimeType,
-      filename: attachment.filename ?? `attachment-${index + 1}`
+      filename: capFilename(attachment.filename ?? `attachment-${index + 1}`)
     })),
-    authentication:
-      authenticationHeader === undefined
-        ? null
-        : {
-            dkim: readResult(authenticationHeader.value, 'dkim'),
-            dmarc: readResult(authenticationHeader.value, 'dmarc'),
-            spf: readResult(authenticationHeader.value, 'spf')
-          },
+    authentication: readAuthentication(
+      email.headers,
+      trustedAuthenticationHost
+    ),
     cc: flatten(email.cc).map((entry) => entry.address),
     from: from ?? null,
     html: email.html ?? null,
-    inReplyTo: emptyToNull(email.inReplyTo),
-    messageId: emptyToNull(email.messageId),
+    inReplyTo: toRfcId(email.inReplyTo),
+    messageId: toRfcId(email.messageId),
     references: (email.references ?? '')
       .split(/\s+/)
-      .filter((reference) => reference !== ''),
+      .filter((reference) => reference !== '')
+      .map((reference) => toRfcId(reference))
+      .filter((reference) => reference !== null),
     subject: emptyToNull(email.subject),
     text: email.text ?? '',
     to: flatten(email.to).map((entry) => entry.address)

@@ -22,7 +22,8 @@ export function seedMail(
       raw,
       receivedAt,
       recipient,
-      sender: 'support@stripe.com'
+      sender: 'support@stripe.com',
+      trustedAuthenticationHost: 'mx.cloudflare.net'
     })
   })
 }
