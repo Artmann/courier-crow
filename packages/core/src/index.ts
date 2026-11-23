@@ -1,1 +1,5 @@
-export const packageName = 'core'
+export * from './addresses'
+export * from './config'
+export * from './desired-state'
+export * from './errors'
+export * from './example-config'

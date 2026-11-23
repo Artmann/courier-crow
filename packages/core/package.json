@@ -10,5 +10,8 @@
     "check": "tsc",
     "lint": "oxlint --config ../../.oxlintrc.json src",
     "test": "bun test"
+  },
+  "dependencies": {
+    "effect": "^4.1.5"
   }
 }
