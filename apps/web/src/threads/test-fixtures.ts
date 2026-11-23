@@ -44,6 +44,7 @@ export function message(overrides: Partial<Message> = {}): Message {
     isOutcomeUncertain: false,
     isParsed: true,
     isTruncated: false,
+    replyTo: [],
     rfcMessageId: null,
     sentAt: null,
     state: 'received',

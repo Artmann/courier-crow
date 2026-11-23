@@ -39,6 +39,8 @@ export interface ReceiveInput {
 
 const decodeEmailAddressOption = Schema.decodeUnknownOption(EmailAddress)
 const unknownSender = 'unknown@unknown.invalid'
+// More Reply-To addresses than this are dropped; a reply goes to the first.
+const maxReplyTo = 20
 
 const unparsed: ParsedMail = {
   attachments: [],
@@ -49,6 +51,7 @@ const unparsed: ParsedMail = {
   inReplyTo: null,
   messageId: null,
   references: [],
+  replyTo: [],
   subject: null,
   text: '',
   to: []
@@ -191,6 +194,7 @@ export function receiveMail(
       inReplyTo: parsed.inReplyTo,
       rawKey,
       references: parsed.references,
+      replyTo: toAddresses(parsed.replyTo).slice(0, maxReplyTo),
       rfcMessageId: parsed.messageId
     })
 

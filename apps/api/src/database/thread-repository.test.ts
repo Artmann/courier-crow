@@ -132,6 +132,7 @@ function storedMessage(number: number): StoredMessage {
     isOutcomeUncertain: false,
     isParsed: true,
     isTruncated: false,
+    replyTo: [],
     rfcMessageId: null,
     sentAt: null,
     state: 'received',
@@ -378,6 +379,7 @@ test('saving the same message id again updates it', async () => {
           isOutcomeUncertain: false,
           isParsed: true,
           isTruncated: false,
+          replyTo: [],
           rfcMessageId: null,
           sentAt: null,
           state: 'queued',
@@ -537,6 +539,47 @@ test('a message that failed to send reopens an archived, read thread', async () 
   expect<unknown>(result).toEqual(
     Option.some({ isArchived: false, isRead: false })
   )
+})
+
+test('a draft does not move or reopen its thread; a new draft gets a thread of its own', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+      const id = 'thread-1' as ThreadId
+
+      yield* repository.saveMessage(received(1), details())
+      yield* repository.saveMessage(received(2), details())
+      yield* repository.setFlags(id, { isRead: true })
+      yield* repository.saveMessage({ ...draft(), threadId: id }, details())
+      yield* repository.setFlags('thread-2' as ThreadId, { isArchived: true })
+      yield* repository.saveMessage(
+        { ...draft(), id: 'draft-2' as MessageId, threadId: 'thread-2' as ThreadId },
+        details()
+      )
+      yield* repository.saveMessage(
+        { ...draft(), id: 'draft-3' as MessageId },
+        details()
+      )
+
+      const open = yield* repository.listThreads(openQuery)
+      const archived = yield* repository.listThreads({
+        ...openQuery,
+        filter: 'archived'
+      })
+
+      return [...open.threads, ...archived.threads].map((thread) => ({
+        id: thread.id,
+        isRead: thread.isRead,
+        lastMessageAt: thread.lastMessageAt
+      }))
+    })
+  )
+
+  expect(result.slice(1)).toEqual([
+    { id: 'thread-1' as ThreadId, isRead: true, lastMessageAt: minutesPast(1) },
+    { id: 'thread-2' as ThreadId, isRead: false, lastMessageAt: minutesPast(2) }
+  ])
+  expect(result[0]?.id).toEqual('thread-draft' as ThreadId)
 })
 
 test('setFlags changes only the flags it is given', async () => {

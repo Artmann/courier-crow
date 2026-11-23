@@ -7,7 +7,7 @@ import { useMe } from '../api/queries'
 import type { OutgoingMessage } from '../api/types'
 import { mailboxPath, threadPath } from '../paths'
 import { ComposeForm } from './compose-form'
-import { BackLink, type ThreadLocationState } from './thread-view'
+import { BackLink, sentNotice, type ThreadLocationState } from './thread-view'
 import { readUnsaved, useUnsaved } from './unsaved-drafts'
 
 // Writing a new message, as its own screen: full screen on a phone, the third
@@ -43,10 +43,17 @@ export function ComposePage() {
         ? result.message === null
           ? {}
           : { failureNotice: { id: result.id, message: result.message } }
-        : { notice: 'Sent.' }
+        : { notice: sentNotice }
 
+    // From may be another mailbox than the one in the address bar. The
+    // thread is in the mailbox it was sent from.
     void queryClient.invalidateQueries({ queryKey: ['threads'] })
-    void navigate(threadPath(currentAddress, result.threadId), { state })
+    void navigate(threadPath(result.from.address, result.threadId), { state })
+  }
+
+  function backToList() {
+    void queryClient.invalidateQueries({ queryKey: ['threads'] })
+    void navigate(mailboxPath(currentAddress))
   }
 
   return (
@@ -87,11 +94,9 @@ export function ComposePage() {
               }}
               isFromFixed={false}
               mailboxes={active}
-              onClose={() => {
-                void queryClient.invalidateQueries({ queryKey: ['threads'] })
-                void navigate(mailboxPath(address))
-              }}
+              onClose={backToList}
               onConflict={setConflict}
+              onDiscarded={backToList}
               onSent={handleSent}
               recoveryKey={recoveryKey}
               replyToMessageId={recovered?.replyToMessageId}

@@ -44,6 +44,8 @@ export interface OutgoingRow {
   isOutcomeUncertain: boolean
   mailbox: EmailAddress
   references: readonly string[]
+  // The Reply-To addresses of a received message. Empty otherwise.
+  replyTo: readonly EmailAddress[]
   rfcMessageId: string | null
   sentAt: string | null
   state: 'draft' | 'failed' | 'queued' | 'received' | 'sent'
@@ -61,6 +63,10 @@ export interface DraftContent {
 }
 
 interface SendingQueriesShape {
+  // Deletes the message row of a draft, and then its thread when no message
+  // is left in it. False when the message is not a draft (any more): nothing
+  // is deleted then. See the comment at the top of thread-repository.ts.
+  discardDraft: (id: string) => Effect.Effect<boolean, Failure>
   // Gives the uploaded attachments with these ids that the message may use:
   // the ones in this mailbox that are not on another message.
   findAvailableUploads: (
@@ -83,6 +89,12 @@ interface SendingQueriesShape {
     from: 'draft' | 'failed',
     isConfirmed: boolean
   ) => Effect.Effect<boolean, Failure>
+  // Deletes the attachment rows of a draft, only while it is a draft, and
+  // gives the storage keys of the rows it deleted, for the caller to remove
+  // from the object store.
+  removeDraftAttachments: (
+    id: string
+  ) => Effect.Effect<readonly string[], Failure>
   // Puts exactly these uploads on the draft, taking the new ones and deleting
   // the rows of the others. Both statements act only while the message is
   // still a draft. Gives isApplied false when it is not (a send claimed the
@@ -133,6 +145,34 @@ export class SendingQueries extends Context.Service<
         })
 
         return SendingQueries.of({
+          discardDraft: timed('discardDraft', (id: string) =>
+            Effect.gen(function* () {
+              const deleted = yield* sql<{
+                mailbox_address: string
+                thread_id: string
+              }>`
+                DELETE FROM messages WHERE id = ${id} AND state = 'draft'
+                RETURNING thread_id, mailbox_address
+              `
+              const message = deleted[0]
+
+              if (message === undefined) {
+                return false
+              }
+
+              yield* sql`
+                DELETE FROM threads
+                WHERE id = ${message.thread_id}
+                  AND mailbox_address = ${message.mailbox_address}
+                  AND NOT EXISTS (
+                    SELECT 1 FROM messages WHERE messages.thread_id = threads.id
+                  )
+              `
+
+              return true
+            })
+          ),
+
           findAvailableUploads: timed(
             'findAvailableUploads',
             (mailbox: EmailAddress, messageId: string, ids: readonly string[]) =>
@@ -162,6 +202,7 @@ export class SendingQueries extends Context.Service<
                 mailbox_address: string
                 outcome_uncertain: number
                 references_json: string
+                reply_to_json: string
                 rfc_message_id: string | null
                 sent_at: string | null
                 state: OutgoingRow['state']
@@ -172,8 +213,8 @@ export class SendingQueries extends Context.Service<
               }>`
                 SELECT id, thread_id, mailbox_address, state, rfc_message_id,
                   in_reply_to, references_json, from_address, from_name, to_json,
-                  cc_json, subject, text, failure_reason, outcome_uncertain,
-                  created_by, created_at, sent_at
+                  cc_json, reply_to_json, subject, text, failure_reason,
+                  outcome_uncertain, created_by, created_at, sent_at
                 FROM messages WHERE id = ${id}
               `
               const row = rows[0]
@@ -205,6 +246,7 @@ export class SendingQueries extends Context.Service<
                 isOutcomeUncertain: row.outcome_uncertain === 1,
                 mailbox: decodeEmailAddress(row.mailbox_address),
                 references: decodeStrings(JSON.parse(row.references_json)),
+                replyTo: decodeEmailAddresses(JSON.parse(row.reply_to_json)),
                 rfcMessageId: row.rfc_message_id,
                 sentAt: row.sent_at,
                 state: row.state,
@@ -238,6 +280,18 @@ export class SendingQueries extends Context.Service<
                   AND sequence > (SELECT sequence FROM messages WHERE id = ${id})
                 LIMIT 1
               `.pipe(Effect.map((rows) => rows.length > 0))
+          ),
+
+          removeDraftAttachments: timed('removeDraftAttachments', (id: string) =>
+            sql<{ storage_key: string }>`
+              DELETE FROM attachments
+              WHERE message_id = ${id}
+                AND EXISTS (
+                  SELECT 1 FROM messages
+                  WHERE messages.id = ${id} AND messages.state = 'draft'
+                )
+              RETURNING storage_key
+            `.pipe(Effect.map((rows) => rows.map((row) => row.storage_key)))
           ),
 
           replaceDraftAttachments: timed(

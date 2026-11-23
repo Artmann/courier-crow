@@ -96,7 +96,8 @@ export function replySubject(subject: string): string {
 }
 
 // The message a reply answers: the newest one that was received, or else the
-// newest one we sent. Drafts and failed sends are never answered.
+// newest one we sent. Drafts and failed sends are never answered. A received
+// message is answered at its first Reply-To address, or else at its sender.
 export function replyTarget(messages: Message[]): ReplyTarget | null {
   const answerable = messages.filter(
     (message) => message.state === 'received' || message.state === 'sent'
@@ -106,7 +107,10 @@ export function replyTarget(messages: Message[]): ReplyTarget | null {
   )
 
   if (newestReceived !== undefined) {
-    return { messageId: newestReceived.id, to: [newestReceived.from.address] }
+    return {
+      messageId: newestReceived.id,
+      to: [newestReceived.replyTo[0] ?? newestReceived.from.address]
+    }
   }
 
   const newest = answerable.at(-1)

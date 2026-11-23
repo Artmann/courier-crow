@@ -347,6 +347,45 @@ test('a reply carries the threading headers and joins the thread', async () => {
   ])
 })
 
+test('a reply goes to the first Reply-To address, not to From', async () => {
+  const { run, writeDraft } = await setup()
+  const raw = new TextEncoder().encode(
+    [
+      'From: noreply@forms.example',
+      'To: hello@acme.dev',
+      'Reply-To: Customer <customer@example.com>, other@example.com',
+      'Subject: Contact form',
+      'Message-ID: <form-1@forms.example>',
+      '',
+      'Hello',
+      ''
+    ].join('\r\n')
+  )
+  const received = await run(
+    receiveMail({
+      raw,
+      receivedAt: new Date('2026-11-23T09:00:00Z'),
+      recipient: 'hello@acme.dev',
+      sender: 'noreply@forms.example',
+      trustedAuthenticationHost: null
+    })
+  )
+
+  if (received._tag !== 'Stored') {
+    throw new Error('The test mail was not stored.')
+  }
+
+  const written = await writeDraft(chris, 'hello@acme.dev', {
+    replyToMessageId: received.messageId,
+    subject: '',
+    to: []
+  })
+
+  expect<unknown>(written).toEqual(
+    expect.objectContaining({ to: ['customer@example.com'] })
+  )
+})
+
 test('an inbound reply to a sent message lands in the same thread', async () => {
   const { json, run, writeDraft } = await setup()
   const written = await writeDraft(chris, 'hello@acme.dev')
@@ -1287,6 +1326,157 @@ test('an upload that a draft drops is deleted from the object store', async () =
   await json(chris, 'PUT', `/api/drafts/${written.id}`, draft())
 
   expect(await stored()).toEqual('None')
+})
+
+// --- discarding a draft ------------------------------------------------------
+
+async function listedThreadIds(
+  json: Awaited<ReturnType<typeof setup>>['json'],
+  mailbox: string
+) {
+  const list = await json(chris, 'GET', `/api/mailboxes/${mailbox}/threads`)
+
+  return (list.body['threads'] as { id: string }[]).map((thread) => thread.id)
+}
+
+test('discarding a new message removes the draft, its attachments and its thread', async () => {
+  const { call, json, run, writeDraft } = await setup()
+  const upload = await call(chris, '/api/mailboxes/hello@acme.dev/attachments', {
+    body: new Uint8Array([1, 2, 3]),
+    method: 'POST'
+  })
+  const { id } = (await upload.json()) as { id: string }
+  const key = `attachments/hello@acme.dev/uploads/${id}`
+  const written = await writeDraft(chris, 'hello@acme.dev', {
+    attachmentIds: [id]
+  })
+  const before = await listedThreadIds(json, 'hello@acme.dev')
+  const discarded = await call(chris, `/api/drafts/${written.id}`, {
+    method: 'DELETE'
+  })
+  const counts = await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+      const stored = yield* (yield* RawMailStore).get(key)
+      const rows = yield* sql<{ total: number }>`
+        SELECT
+          (SELECT count(*) FROM messages WHERE id = ${written.id}) +
+          (SELECT count(*) FROM attachments WHERE id = ${id}) +
+          (SELECT count(*) FROM threads WHERE id = ${written.threadId}) AS total
+      `
+
+      return { object: stored._tag, rows: rows[0]?.total }
+    })
+  )
+
+  expect({
+    after: await listedThreadIds(json, 'hello@acme.dev'),
+    before,
+    body: await discarded.text(),
+    counts,
+    status: discarded.status
+  }).toEqual({
+    after: [],
+    before: [written.threadId],
+    body: '',
+    counts: { object: 'None', rows: 0 },
+    status: 204
+  })
+  expect(await json(chris, 'GET', `/api/threads/${written.threadId}`)).toEqual({
+    body: {
+      message: 'This thread no longer exists. Go back to the mailbox and refresh.'
+    },
+    status: 404
+  })
+})
+
+test('discarding a reply keeps the thread and its other messages', async () => {
+  const { call, json, run } = await setup()
+  const received = await run(seedMail('plain', 'hello@acme.dev'))
+
+  if (received._tag !== 'Stored') {
+    throw new Error('The test mail was not stored.')
+  }
+
+  const reply = await json(chris, 'POST', '/api/mailboxes/hello@acme.dev/drafts', {
+    attachmentIds: [],
+    cc: [],
+    replyToMessageId: received.messageId,
+    subject: '',
+    text: 'Thanks',
+    to: []
+  })
+  const discarded = await call(chris, `/api/drafts/${reply.body['id']}`, {
+    method: 'DELETE'
+  })
+  const thread = await json(chris, 'GET', `/api/threads/${received.threadId}`)
+
+  expect({
+    listed: await listedThreadIds(json, 'hello@acme.dev'),
+    messages: (thread.body['messages'] as { id: string }[]).map(
+      (message) => message.id
+    ),
+    status: discarded.status
+  }).toEqual({
+    listed: [received.threadId],
+    messages: [received.messageId],
+    status: 204
+  })
+})
+
+test('a draft that was sent cannot be discarded, and nothing is deleted', async () => {
+  const { call, json, rows, writeDraft } = await setup()
+  const written = await writeDraft(chris, 'hello@acme.dev')
+
+  await json(chris, 'POST', `/api/drafts/${written.id}/send`)
+
+  const discarded = await call(chris, `/api/drafts/${written.id}`, {
+    method: 'DELETE'
+  })
+
+  expect({
+    body: await discarded.json(),
+    rows: (await rows()).map((row) => row.state),
+    status: discarded.status
+  }).toEqual({
+    body: {
+      message: 'This message was already sent and can no longer be discarded.'
+    },
+    rows: ['sent'],
+    status: 409
+  })
+})
+
+test('a draft cannot be discarded without access or in an archived mailbox', async () => {
+  const { archive, call, rows, writeDraft } = await setup()
+  const billing = await writeDraft(chris, 'billing@acme.dev')
+  const answer = async (caller: Caller, id: string) => {
+    const response = await call(caller, `/api/drafts/${id}`, {
+      method: 'DELETE'
+    })
+
+    return { body: await response.json(), status: response.status }
+  }
+
+  expect(await answer(sam, billing.id)).toEqual({
+    body: { message: noAccessToBilling },
+    status: 403
+  })
+
+  await archive('billing@acme.dev')
+
+  expect(await answer(chris, billing.id)).toEqual({
+    body: {
+      message:
+        'billing@acme.dev is archived. Add it back to mail.config.ts and deploy before sending from it.'
+    },
+    status: 422
+  })
+  expect(await answer(chris, 'nothing')).toEqual({
+    body: { message: 'This draft no longer exists.' },
+    status: 404
+  })
+  expect((await rows()).map((row) => row.state)).toEqual(['draft'])
 })
 
 test('an attachment that is not read within 30 seconds fails the send for sure', async () => {

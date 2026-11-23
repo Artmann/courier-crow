@@ -54,6 +54,10 @@ type Session = {
 
 const noticeDurationInMilliseconds = 6000
 
+// Bounces are not shown in slice 1, so "sent" means Cloudflare accepted it.
+export const sentNotice =
+  'Sent. Cloudflare accepted it for delivery. If it bounces, the bounce is not shown here.'
+
 export function ThreadView() {
   const { address, threadId } = useParams()
 
@@ -232,7 +236,7 @@ function ThreadContent({
         }))
       }
     } else {
-      setNotice('Sent.')
+      setNotice(sentNotice)
     }
 
     void refresh()
@@ -401,6 +405,9 @@ function ThreadContent({
               key={message.id}
               message={message}
               now={now}
+              onDraftDiscarded={() => {
+                void refresh()
+              }}
               onEditDraft={(draft) => {
                 startSession(draftStart(draft))
               }}
@@ -454,6 +461,10 @@ function ThreadContent({
                 void refresh()
               }}
               onConflict={handleConflict}
+              onDiscarded={() => {
+                setSession(null)
+                void refresh()
+              }}
               onDraftCreated={(id) => {
                 setSession((current) =>
                   current === null ? current : { ...current, draftId: id }

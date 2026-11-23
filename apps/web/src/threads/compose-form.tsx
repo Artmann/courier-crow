@@ -3,11 +3,12 @@ import type { KeyboardEvent } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { Controller, useForm } from 'react-hook-form'
 
-import { sendDraft, type UploadFile } from '../api/actions'
+import { discardDraft, sendDraft, type UploadFile } from '../api/actions'
 import { ApiError } from '../api/client'
 import type { Attachment, OutgoingMessage } from '../api/types'
 import { AttachmentPicker } from './attachment-picker'
 import { commitRecipients } from './compose-helpers'
+import { DiscardDraftDialog } from './discard-draft-dialog'
 import type { SaverStatus } from './draft-saver'
 import { RecipientField } from './recipient-field'
 import { forgetUnsaved } from './unsaved-drafts'
@@ -29,16 +30,18 @@ type ComposeFormProps = {
   }
   // A reply is always sent from the mailbox of its thread.
   isFromFixed: boolean
+  // The text comes from a save that failed, so it is saved again at once.
+  isRecovered?: boolean
   // The mailboxes the person can send from.
   mailboxes: string[]
   onClose: () => void
   // The draft was sent by someone else, or is gone.
   onConflict: (message: string) => void
+  // The draft is deleted, or there never was one.
+  onDiscarded: () => void
   // The draft exists on the server now.
   onDraftCreated?: (id: string) => void
   onSent: (result: OutgoingMessage) => void
-  // The text comes from a save that failed, so it is saved again at once.
-  isRecovered?: boolean
   // Where to keep what was typed when the last save fails as the form goes
   // away. The page reads it again from there.
   recoveryKey: string
@@ -73,11 +76,12 @@ export function ComposeForm({
   from,
   initialValues,
   isFromFixed,
+  isRecovered = false,
   mailboxes,
   onClose,
   onConflict,
+  onDiscarded,
   onDraftCreated,
-  isRecovered = false,
   onSent,
   recoveryKey,
   replyToMessageId,
@@ -93,6 +97,9 @@ export function ComposeForm({
     }
   })
 
+  const [discardError, setDiscardError] = useState<string | null>(null)
+  const [isConfirmingDiscard, setIsConfirmingDiscard] = useState(false)
+  const [isDiscarding, setIsDiscarding] = useState(false)
   const [isSending, setIsSending] = useState(false)
   const [pending, setPending] = useState<Pending>({ cc: '', to: '' })
   const [recipientErrors, setRecipientErrors] = useState<
@@ -223,6 +230,53 @@ export function ComposeForm({
     }
 
     onClose()
+  }
+
+  // Stops saving, then deletes the draft if there is one. A draft that is
+  // gone already counts as discarded.
+  async function discard() {
+    setIsConfirmingDiscard(false)
+    setDiscardError(null)
+    setIsDiscarding(true)
+
+    try {
+      const id = await saver.discard()
+
+      if (id !== null) {
+        await discardDraft(id)
+      }
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) {
+        saver.resume()
+        setIsDiscarding(false)
+
+        if (error instanceof ApiError && error.status === 409) {
+          onConflict(error.message)
+        } else {
+          setDiscardError(
+            error instanceof Error
+              ? error.message
+              : 'The draft could not be discarded. Try again.'
+          )
+        }
+
+        return
+      }
+    }
+
+    forgetUnsaved(recoveryKey)
+    onDiscarded()
+  }
+
+  // A draft with text or attachments is discarded only after a question.
+  function requestDiscard() {
+    if (form.getValues('text').trim() !== '' || files.entries.length > 0) {
+      setIsConfirmingDiscard(true)
+
+      return
+    }
+
+    void discard()
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLFormElement>) {
@@ -359,13 +413,31 @@ export function ComposeForm({
         </p>
       )}
 
+      {discardError === null ? null : (
+        <p className="text-sm text-red-700 dark:text-red-300" role="alert">
+          {discardError}
+        </p>
+      )}
+
       <div className="flex flex-wrap items-center gap-2">
-        <Button disabled={isSendDisabled} type="submit">
+        <Button disabled={isSendDisabled || isDiscarding} type="submit">
           Send
         </Button>
 
-        <Button onClick={() => void close()} variant="outline">
+        <Button
+          disabled={isDiscarding}
+          onClick={() => void close()}
+          variant="outline"
+        >
           Close
+        </Button>
+
+        <Button
+          disabled={isSending || isDiscarding}
+          onClick={requestDiscard}
+          variant="outline"
+        >
+          Discard
         </Button>
 
         <p
@@ -378,6 +450,14 @@ export function ComposeForm({
             : saveStatusText(saveStatus, saveMessage)}
         </p>
       </div>
+
+      <DiscardDraftDialog
+        onCancel={() => {
+          setIsConfirmingDiscard(false)
+        }}
+        onDiscard={() => void discard()}
+        open={isConfirmingDiscard}
+      />
     </form>
   )
 }

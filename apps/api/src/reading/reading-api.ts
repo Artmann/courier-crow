@@ -40,6 +40,8 @@ const Message = Schema.Struct({
   isTruncated: Schema.Boolean,
   // What to tell the person about a failed message. Null for the others.
   notice: Schema.NullOr(Schema.String),
+  // Where replies go, when a received message says so. Empty otherwise.
+  replyTo: Schema.Array(Schema.String),
   rfcMessageId: Schema.NullOr(Schema.String),
   sentAt: Schema.NullOr(Schema.String),
   state: Schema.Literals(['draft', 'failed', 'queued', 'received', 'sent']),

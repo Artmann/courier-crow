@@ -1,5 +1,5 @@
 import { Schema } from 'effect'
-import { HttpApiEndpoint, HttpApiGroup } from 'effect/http-api'
+import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from 'effect/http-api'
 
 import {
   Conflict,
@@ -83,6 +83,14 @@ export class SendingApi extends HttpApiGroup.make('sending').add(
     params: { id: Schema.String },
     payload: DraftBody,
     success: OutgoingMessage
+  }),
+
+  // Deletes a draft for everyone with access to the mailbox: its attachments,
+  // the message and, for a new message, its thread.
+  HttpApiEndpoint.delete('discardDraft', '/api/drafts/:id', {
+    error: errors,
+    params: { id: Schema.String },
+    success: HttpApiSchema.NoContent
   }),
 
   HttpApiEndpoint.post('sendDraft', '/api/drafts/:id/send', {

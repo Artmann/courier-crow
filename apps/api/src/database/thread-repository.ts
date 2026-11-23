@@ -35,6 +35,20 @@ import type {
 //      delivery, runs the update. A message with thread_updated = 1 is never
 //      applied again, so a reader's later changes to the flags stay.
 //
+// Mail rows are deleted in four places only. Purge deletes an archived
+// mailbox and all its mail, from the terminal, after a typed confirmation.
+// The other three delete what was never committed as mail:
+//
+//   - The empty thread and attachment rows of a save that lost the race in
+//     step 5.
+//   - The uploads a draft lets go of (SendingQueries.replaceDraftAttachments).
+//   - A discarded draft (DELETE /api/drafts/:id), only while it is a draft:
+//     first its attachment rows and their stored files, then the message row,
+//     then its thread if no message is left in it. A failure after the
+//     attachments leaves a draft without them, which a retry removes; a
+//     failure after the message row leaves only an empty thread, which no
+//     reader shows.
+//
 // Every public method fails with DatabaseTimeout after 10 seconds.
 
 export type {
@@ -85,6 +99,7 @@ interface MessageRow {
   is_parsed: number
   is_truncated: number
   outcome_uncertain: number
+  reply_to_json: string
   rfc_message_id: string | null
   sent_at: string | null
   state: StoredMessage['state']
@@ -132,6 +147,7 @@ function toStoredMessage(
     isOutcomeUncertain: row.outcome_uncertain === 1,
     isParsed: row.is_parsed === 1,
     isTruncated: row.is_truncated === 1,
+    replyTo: decodeEmailAddresses(JSON.parse(row.reply_to_json)),
     rfcMessageId: row.rfc_message_id,
     sentAt: row.sent_at,
     state: row.state,
@@ -294,16 +310,21 @@ export class ThreadRepository extends Context.Service<
         const sql = yield* SqlClient
 
         // Applies a committed message to its thread, using the message's own
-        // row, unless that was done already. Safe to run twice.
+        // row, unless that was done already. Safe to run twice. A draft
+        // changes nothing: it does not move the thread to the top or reopen
+        // it for everyone. A new message's draft has a thread of its own,
+        // created with the draft's time, so the writer finds it.
         const finishThreadUpdate = (
           messageId: string
         ): Effect.Effect<void, SqlError> =>
           Effect.gen(function* () {
             yield* sql`
               UPDATE threads SET
-                last_message_at = max(last_message_at, (
+                last_message_at = CASE WHEN (
+                  SELECT state FROM messages WHERE id = ${messageId}
+                ) = 'draft' THEN last_message_at ELSE max(last_message_at, (
                   SELECT coalesce(sent_at, created_at) FROM messages WHERE id = ${messageId}
-                )),
+                )) END,
                 is_read = CASE WHEN (
                   SELECT state FROM messages WHERE id = ${messageId}
                 ) IN ('received', 'failed') THEN 0 ELSE is_read END,
@@ -342,9 +363,9 @@ export class ThreadRepository extends Context.Service<
 
               const messages = yield* sql<MessageRow>`
                 SELECT id, thread_id, state, rfc_message_id, from_address, from_name,
-                  to_json, cc_json, subject, text, html, is_parsed, is_truncated,
-                  authentication_json, failure_reason, outcome_uncertain, created_at,
-                  sent_at
+                  to_json, cc_json, reply_to_json, subject, text, html, is_parsed,
+                  is_truncated, authentication_json, failure_reason, outcome_uncertain,
+                  created_at, sent_at
                 FROM messages
                 WHERE thread_id = ${id} AND mailbox_address = ${thread.mailbox_address}
                 ORDER BY created_at, id
@@ -597,16 +618,17 @@ export class ThreadRepository extends Context.Service<
                 const written = yield* sql<{ id: string }>`
                   INSERT INTO messages (
                     id, thread_id, mailbox_address, state, rfc_message_id, in_reply_to,
-                    references_json, from_address, from_name, to_json, cc_json, subject,
-                    text, html, raw_key, is_parsed, is_truncated, authentication_json,
-                    provider_message_id, failure_reason, outcome_uncertain, created_by,
-                    created_at, sent_at
+                    references_json, from_address, from_name, to_json, cc_json,
+                    reply_to_json, subject, text, html, raw_key, is_parsed, is_truncated,
+                    authentication_json, provider_message_id, failure_reason,
+                    outcome_uncertain, created_by, created_at, sent_at
                   ) VALUES (
                     ${message.id}, ${message.threadId}, ${message.mailbox}, ${message.state},
                     ${extra.rfcMessageId}, ${extra.inReplyTo},
                     ${JSON.stringify(references.value)}, ${message.from.address},
                     ${message.from.name}, ${JSON.stringify(to.value)},
-                    ${JSON.stringify(cc.value)}, ${subject.value}, ${text.value},
+                    ${JSON.stringify(cc.value)}, ${JSON.stringify(extra.replyTo ?? [])},
+                    ${subject.value}, ${text.value},
                     ${hasHtml ? html.value : null},
                     ${extra.rawKey},
                     ${message.state === 'received' ? (message.isParsed ? 1 : 0) : 1},
@@ -626,6 +648,7 @@ export class ThreadRepository extends Context.Service<
                     from_name = excluded.from_name,
                     to_json = excluded.to_json,
                     cc_json = excluded.cc_json,
+                    reply_to_json = excluded.reply_to_json,
                     subject = excluded.subject,
                     text = excluded.text,
                     html = excluded.html,

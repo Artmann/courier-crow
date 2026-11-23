@@ -405,6 +405,47 @@ test('stores the SPF, DKIM and DMARC results', async () => {
   expect(authentication).toEqual({ dkim: 'pass', dmarc: 'pass', spf: 'pass' })
 })
 
+test('stores at most 20 valid Reply-To addresses and shows them on the message', async () => {
+  const addresses = Array.from(
+    { length: 25 },
+    (_, index) => `person${index}@example.com`
+  )
+  const raw = new TextEncoder().encode(
+    [
+      'From: noreply@forms.example',
+      'To: hello@acme.dev',
+      `Reply-To: not-an-address, ${addresses.join(', ')}`,
+      'Subject: Contact form',
+      'Message-ID: <form-1@forms.example>',
+      '',
+      'Hello',
+      ''
+    ].join('\r\n')
+  )
+
+  const replyTo = await run(
+    Effect.gen(function* () {
+      const outcome = yield* receiveMail({
+        raw,
+        receivedAt,
+        recipient: 'hello@acme.dev',
+        sender,
+        trustedAuthenticationHost
+      })
+
+      if (outcome._tag !== 'Stored') {
+        return null
+      }
+
+      const thread = yield* (yield* ThreadRepository).findThread(outcome.threadId)
+
+      return Option.map(thread, (found) => found.messages[0]?.replyTo)
+    })
+  )
+
+  expect<unknown>(replyTo).toEqual(Option.some(addresses.slice(0, 20)))
+})
+
 test('a message without Authentication-Results has no authentication', async () => {
   const rows = await run(
     Effect.gen(function* () {

@@ -67,6 +67,8 @@ export type Message = {
   isTruncated: boolean
   // What to tell the person about a failed send. Absent from older servers.
   notice?: string | null
+  // Where replies go, when a received message says so. Empty otherwise.
+  replyTo: string[]
   rfcMessageId: string | null
   sentAt: string | null
   state: MessageState

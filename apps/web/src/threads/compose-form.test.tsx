@@ -21,6 +21,8 @@ import {
 const originalFetch = globalThis.fetch
 const originalReload = window.location.reload
 const mebibyte = 1024 * 1024
+const sentNotice =
+  'Sent. Cloudflare accepted it for delivery. If it bounces, the bounce is not shown here.'
 
 afterEach(async () => {
   // Unmounting can start a last save, which must still reach the mock. A save
@@ -52,7 +54,12 @@ function renderPage(route = '/hello@acme.dev/compose') {
 type FormOverrides = Partial<Parameters<typeof ComposeForm>[0]>
 
 function renderForm(overrides: FormOverrides = {}) {
-  const events = { closed: 0, conflicts: [] as string[], sent: [] as string[] }
+  const events = {
+    closed: 0,
+    conflicts: [] as string[],
+    discarded: 0,
+    sent: [] as string[]
+  }
 
   const view = renderWithProviders(
     <ComposeForm
@@ -66,6 +73,9 @@ function renderForm(overrides: FormOverrides = {}) {
       }}
       onConflict={(message) => {
         events.conflicts.push(message)
+      }}
+      onDiscarded={() => {
+        events.discarded += 1
       }}
       onSent={(result) => {
         events.sent.push(result.id)
@@ -253,7 +263,7 @@ describe('Compose page', () => {
 
     expect(await screen.findByRole('heading', { name: 'Hello there' })).not.toBeNull()
     expect(screen.getByTestId('location').textContent).toEqual('/hello%40acme.dev/t9')
-    expect(screen.getByText('Sent.')).not.toBeNull()
+    expect(screen.getByText(sentNotice)).not.toBeNull()
     expect(writes(calls)).toEqual([
       'POST /api/mailboxes/hello@acme.dev/drafts',
       'PUT /api/drafts/d1',
@@ -314,7 +324,7 @@ describe('Compose page', () => {
 
     finish(jsonResponse(outgoing({ state: 'sent', threadId: 't9' })))
 
-    expect(await screen.findByText('Sent.')).not.toBeNull()
+    expect(await screen.findByText(sentNotice)).not.toBeNull()
     expect(sendCalls).toEqual(1)
   })
 
@@ -344,7 +354,7 @@ describe('Compose page', () => {
     await waitFor(() => {
       expect(sendCalls).toEqual(1)
     })
-    await screen.findByText('Sent.')
+    await screen.findByText(sentNotice)
 
     expect(sendCalls).toEqual(1)
   })
@@ -374,7 +384,7 @@ describe('Compose page', () => {
       screen.getByLabelText('Message'),
       'Hi{Control>}{Enter}{Enter}{Enter}{/Control}'
     )
-    await screen.findByText('Sent.')
+    await screen.findByText(sentNotice)
 
     expect(sendCalls).toEqual(1)
   })
@@ -478,6 +488,122 @@ describe('Compose page', () => {
       await screen.findByText('Your last changes could not be saved. The server is busy.')
     ).not.toBeNull()
     expect((screen.getByLabelText('Subject') as HTMLInputElement).value).toEqual('Hello')
+  })
+
+  it('opens the sent thread under the mailbox it was sent from', async () => {
+    const user = userEvent.setup()
+
+    serveApi({
+      me: meWith([
+        { address: 'hello@acme.dev', state: 'active', unreadCount: 0 },
+        { address: 'billing@acme.dev', state: 'active', unreadCount: 0 }
+      ]),
+      respond: (call) => {
+        if (call.path === '/api/drafts/d1/send') {
+          return jsonResponse(
+            outgoing({
+              from: { address: 'billing@acme.dev', name: 'Sam' },
+              state: 'sent',
+              threadId: 't9'
+            })
+          )
+        }
+
+        return call.method === 'GET'
+          ? undefined
+          : jsonResponse(
+              outgoing({ from: { address: 'billing@acme.dev', name: 'Sam' } })
+            )
+      },
+      thread: () => thread({ id: 't9', mailbox: 'billing@acme.dev' })
+    })
+
+    renderPage()
+
+    await user.selectOptions(await screen.findByLabelText('From'), 'billing@acme.dev')
+    await user.type(screen.getByLabelText('To'), 'sam@lee.co{Enter}')
+    await user.type(screen.getByLabelText('Message'), 'Hi')
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('location').textContent).toEqual(
+        '/billing%40acme.dev/t9'
+      )
+    })
+  })
+
+  it('discards a draft without text at once and goes back to the list', async () => {
+    const user = userEvent.setup()
+    const calls = serveApi({
+      respond: (call) =>
+        call.method === 'DELETE'
+          ? new Response(null, { status: 204 })
+          : call.method === 'GET'
+            ? undefined
+            : jsonResponse(outgoing())
+    })
+
+    renderPage()
+
+    await user.type(await screen.findByLabelText('To'), 'sam@lee.co{Enter}')
+    await waitFor(() => {
+      expect(writes(calls)).toEqual(['POST /api/mailboxes/hello@acme.dev/drafts'])
+    })
+    await user.click(screen.getByRole('button', { name: 'Discard' }))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('location').textContent).toEqual('/hello%40acme.dev')
+    })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(writes(calls)).toEqual([
+      'POST /api/mailboxes/hello@acme.dev/drafts',
+      'DELETE /api/drafts/d1'
+    ])
+  })
+
+  it('asks before discarding a draft with text, and Cancel keeps it', async () => {
+    const user = userEvent.setup()
+    const calls = serveApi({
+      respond: (call) =>
+        call.method === 'DELETE'
+          ? new Response(null, { status: 204 })
+          : call.method === 'GET'
+            ? undefined
+            : jsonResponse(outgoing())
+    })
+
+    renderPage()
+
+    await user.type(await screen.findByLabelText('Message'), 'Hi Sam')
+    await user.click(screen.getByRole('button', { name: 'Discard' }))
+
+    const dialog = screen.getByRole('dialog', { name: 'Discard this draft?' })
+
+    expect(
+      within(dialog).getByText(
+        'It will be deleted for everyone with access to this mailbox.'
+      )
+    ).not.toBeNull()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toEqual(
+      'Hi Sam'
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Discard' }))
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Discard' })
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('location').textContent).toEqual('/hello%40acme.dev')
+    })
+    expect(writes(calls).filter((call) => call.startsWith('DELETE'))).toEqual([
+      'DELETE /api/drafts/d1'
+    ])
+    expect(writes(calls).at(-1)).toEqual('DELETE /api/drafts/d1')
   })
 
   it('goes back to the list with Close', async () => {

@@ -2,10 +2,12 @@ import { Button, cn, Dialog } from '@mailbox/ui'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { useState } from 'react'
 
-import { retryMessage } from '../api/actions'
+import { discardDraft, retryMessage } from '../api/actions'
+import { ApiError } from '../api/client'
 import type { Authentication, Message, OutgoingMessage } from '../api/types'
 import { formatThreadTime } from '../mailboxes/format-thread'
 import { AttachmentList } from './attachment-list'
+import { DiscardDraftDialog } from './discard-draft-dialog'
 import { HtmlFrame } from './html-frame'
 
 type MessageCardProps = {
@@ -18,6 +20,7 @@ type MessageCardProps = {
   isExpanded: boolean
   message: Message
   now: Date
+  onDraftDiscarded: () => void
   onEditDraft: (message: Message) => void
   onRetried: (result: OutgoingMessage) => void
   onToggle: () => void
@@ -34,6 +37,7 @@ export function MessageCard({
   isExpanded,
   message,
   now,
+  onDraftDiscarded,
   onEditDraft,
   onRetried,
   onToggle
@@ -44,6 +48,7 @@ export function MessageCard({
         canEdit={canEditDraft}
         isLocked={isDraftLocked}
         message={message}
+        onDiscarded={onDraftDiscarded}
         onEdit={onEditDraft}
       />
     )
@@ -89,6 +94,15 @@ export function MessageCard({
             </span>
           )}
         </span>
+
+        {message.state === 'sent' ? (
+          <span
+            className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
+            title="Accepted by Cloudflare for delivery"
+          >
+            Sent
+          </span>
+        ) : null}
 
         <MessageTime now={now} value={time} />
       </button>
@@ -158,6 +172,11 @@ function Details({ message }: { message: Message }) {
       {isOpen ? (
         <dl className="flex flex-col gap-1 rounded-md bg-muted px-3 py-2 text-sm">
           <DetailRow label="From" value={senderText(message)} />
+
+          {hasOwnReplyTo(message) ? (
+            <DetailRow label="Reply-To" value={message.replyTo.join(', ')} />
+          ) : null}
+
           <DetailRow label="To" value={message.to.join(', ')} />
 
           {message.cc.length > 0 ? (
@@ -187,13 +206,56 @@ function DraftRow({
   canEdit,
   isLocked,
   message,
+  onDiscarded,
   onEdit
 }: {
   canEdit: boolean
   isLocked: boolean
   message: Message
+  onDiscarded: () => void
   onEdit: (message: Message) => void
 }) {
+  const [error, setError] = useState<string | null>(null)
+  const [isConfirming, setIsConfirming] = useState(false)
+  const [isDiscarding, setIsDiscarding] = useState(false)
+
+  async function discard() {
+    setIsConfirming(false)
+    setError(null)
+    setIsDiscarding(true)
+
+    try {
+      await discardDraft(message.id)
+      onDiscarded()
+    } catch (caught) {
+      // A draft that is gone already counts as discarded.
+      if (caught instanceof ApiError && caught.status === 404) {
+        onDiscarded()
+
+        return
+      }
+
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : 'The draft could not be discarded. Try again.'
+      )
+    } finally {
+      setIsDiscarding(false)
+    }
+  }
+
+  // A draft with text or attachments is discarded only after a question.
+  function requestDiscard() {
+    if (message.text.trim() !== '' || message.attachments.length > 0) {
+      setIsConfirming(true)
+
+      return
+    }
+
+    void discard()
+  }
+
   if (!canEdit) {
     return (
       <article
@@ -222,32 +284,58 @@ function DraftRow({
   return (
     <article
       aria-label="Draft"
-      className="flex items-center gap-3 rounded-lg border border-dashed border-border bg-surface px-4 py-2"
+      className="flex flex-col gap-2 rounded-lg border border-dashed border-border bg-surface px-4 py-2"
     >
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="text-sm font-semibold">Draft</span>
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="text-sm font-semibold">Draft</span>
 
-        <span className="truncate text-sm text-muted-foreground">
-          {message.to.length > 0 ? `To ${message.to.join(', ')}. ` : ''}
-          {snippet(message)}
+          <span className="truncate text-sm text-muted-foreground">
+            {message.to.length > 0 ? `To ${message.to.join(', ')}. ` : ''}
+            {snippet(message)}
+          </span>
+
+          {isLocked ? (
+            <span className="text-sm text-muted-foreground">
+              Reopen or discard your unsaved draft first.
+            </span>
+          ) : null}
         </span>
 
-        {isLocked ? (
-          <span className="text-sm text-muted-foreground">
-            Reopen or discard your unsaved draft first.
-          </span>
-        ) : null}
-      </span>
+        <div className="flex gap-2">
+          <Button
+            disabled={isLocked || isDiscarding}
+            onClick={() => {
+              onEdit(message)
+            }}
+            variant="outline"
+          >
+            Edit draft
+          </Button>
 
-      <Button
-        disabled={isLocked}
-        onClick={() => {
-          onEdit(message)
+          <Button
+            disabled={isDiscarding}
+            onClick={requestDiscard}
+            variant="outline"
+          >
+            Discard
+          </Button>
+        </div>
+      </div>
+
+      {error === null ? null : (
+        <p className="text-sm text-red-700 dark:text-red-300" role="alert">
+          {error}
+        </p>
+      )}
+
+      <DiscardDraftDialog
+        onCancel={() => {
+          setIsConfirming(false)
         }}
-        variant="outline"
-      >
-        Edit draft
-      </Button>
+        onDiscard={() => void discard()}
+        open={isConfirming}
+      />
     </article>
   )
 }
@@ -356,6 +444,11 @@ function FailedActions({
       </Dialog>
     </div>
   )
+}
+
+// Reply-To is worth showing only when replies go somewhere else than From.
+function hasOwnReplyTo(message: Message): boolean {
+  return message.replyTo.some((address) => address !== message.from.address)
 }
 
 function fullTime(value: string): string {

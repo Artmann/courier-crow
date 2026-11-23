@@ -18,6 +18,8 @@ export interface ParsedMail {
   inReplyTo: string | null
   messageId: string | null
   references: readonly string[]
+  // The Reply-To addresses, groups flattened, not checked yet.
+  replyTo: readonly string[]
   subject: string | null
   text: string
   to: readonly string[]
@@ -140,6 +142,7 @@ export async function parseMail(
       .filter((reference) => reference !== '')
       .map((reference) => toRfcId(reference))
       .filter((reference) => reference !== null),
+    replyTo: flatten(email.replyTo).map((entry) => entry.address),
     subject: emptyToNull(email.subject),
     text: email.text ?? '',
     to: flatten(email.to).map((entry) => entry.address)

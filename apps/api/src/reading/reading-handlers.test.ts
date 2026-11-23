@@ -292,6 +292,7 @@ test('a thread is returned with its messages', async () => {
           isParsed: true,
           isTruncated: false,
           notice: null,
+          replyTo: [],
           rfcMessageId: '<invoice-1@stripe.com>',
           sentAt: null,
           state: 'received',

@@ -17,6 +17,13 @@ export function createDraft(
   )
 }
 
+// Deletes a draft for everyone with access to its mailbox.
+export function discardDraft(id: string): Promise<void> {
+  return apiFetch<void>(`/api/drafts/${encodeURIComponent(id)}`, {
+    method: 'DELETE'
+  })
+}
+
 export function retryMessage(
   id: string,
   options: { confirmPossibleDuplicate?: boolean } = {}

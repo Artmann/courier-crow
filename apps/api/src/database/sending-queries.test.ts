@@ -114,6 +114,7 @@ test('finds a message in any state with its attachments', async () => {
       isOutcomeUncertain: false,
       mailbox: 'hello@acme.dev',
       references: ['<a@x>'],
+      replyTo: [],
       rfcMessageId: null,
       sentAt: null,
       state: 'draft',

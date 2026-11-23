@@ -21,6 +21,7 @@ type DraftSaverOptions = {
 export class DraftSaver {
   private conflictError: ApiError | null = null
   private dirty = false
+  private discarded = false
   private disposed = false
   private id: string | null
   private running: Promise<void> | null = null
@@ -46,19 +47,35 @@ export class DraftSaver {
     this.disposed = false
   }
 
+  // Stops saving for good, for a draft that is being discarded, and waits for
+  // a save that is under way, so a draft it creates is known. Gives the id of
+  // the draft, or null when there is none. resume() undoes it when the
+  // discard fails.
+  async discard(): Promise<string | null> {
+    this.discarded = true
+    this.dispose()
+
+    while (this.running !== null) {
+      await this.running.catch(() => undefined)
+    }
+
+    return this.id
+  }
+
   dispose() {
     this.disposed = true
     this.clearTimer()
   }
 
   // Stops the saver and makes the one last save of what is pending. After
-  // this nothing starts a save again. Rejects when that save fails.
+  // this nothing starts a save again. Rejects when that save fails. A
+  // discarded draft is not saved again.
   async disposeAndFlush(): Promise<void> {
     const hasPending = this.hasUnsavedChanges
 
     this.dispose()
 
-    if (hasPending) {
+    if (hasPending && !this.discarded) {
       await this.drain()
     }
   }
@@ -93,6 +110,10 @@ export class DraftSaver {
         return this.id
       }
 
+      if (this.discarded) {
+        throw new Error('The draft was discarded.')
+      }
+
       const run = this.save()
 
       this.running = run
@@ -123,6 +144,12 @@ export class DraftSaver {
       this.timer = null
       void this.flush().catch(() => undefined)
     }, this.options.delayInMilliseconds)
+  }
+
+  // Saving again after a discard that failed.
+  resume() {
+    this.discarded = false
+    this.activate()
   }
 
   private clearTimer() {

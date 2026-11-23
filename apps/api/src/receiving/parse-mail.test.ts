@@ -17,10 +17,30 @@ const empty = {
   inReplyTo: null,
   messageId: null,
   references: [],
+  replyTo: [],
   subject: null,
   text: 'Body\n',
   to: ['b@example.com']
 }
+
+test('reads the Reply-To addresses, groups included', async () => {
+  const parsed = await parseMail(
+    mail(
+      'From: noreply@forms.example',
+      'To: b@example.com',
+      'Reply-To: Customer <customer@example.com>, Team: x@example.com, y@example.com;',
+      '',
+      'Body'
+    ),
+    null
+  )
+
+  expect(parsed).toEqual({
+    ...empty,
+    from: { address: 'noreply@forms.example', name: null },
+    replyTo: ['customer@example.com', 'x@example.com', 'y@example.com']
+  })
+})
 
 test('unfolds a folded header', async () => {
   const parsed = await parseMail(

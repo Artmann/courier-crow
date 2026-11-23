@@ -302,11 +302,13 @@ export const SendingHandlers = HttpApiBuilder.group(
               original = found.value
             }
 
+            // A reply to received mail goes to its first Reply-To address,
+            // or to its sender when it has none.
             const defaultTo =
               original === null
                 ? []
                 : original.state === 'received'
-                  ? [original.from.address]
+                  ? [original.replyTo[0] ?? original.from.address]
                   : original.to
             const to = content.to.length === 0 ? defaultTo : content.to
             const subject =
@@ -346,6 +348,37 @@ export const SendingHandlers = HttpApiBuilder.group(
             yield* queries.replaceDraftAttachments(id, mailbox, attachmentIds)
 
             return yield* reload(id)
+          })
+        ),
+
+      // The attachments go first, then the message row, then an empty thread.
+      // A failure after the attachments leaves a draft without them, which a
+      // retry removes; a failure after the message row leaves only an empty
+      // thread, which no reader shows.
+      discardDraft: ({ params }) =>
+        answerFailures(
+          Effect.gen(function* () {
+            const { row } = yield* openMessage(params.id, draftGone)
+
+            if (row.state === 'received') {
+              return yield* Effect.fail(new NotFound({ message: draftGone }))
+            }
+
+            const alreadySent = new Conflict({
+              message:
+                'This message was already sent and can no longer be discarded.'
+            })
+
+            if (row.state !== 'draft') {
+              return yield* Effect.fail(alreadySent)
+            }
+
+            yield* requireActive(row.mailbox)
+            yield* deleteFiles(yield* queries.removeDraftAttachments(row.id))
+
+            if (!(yield* queries.discardDraft(row.id))) {
+              return yield* Effect.fail(alreadySent)
+            }
           })
         ),
 

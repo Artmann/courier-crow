@@ -60,6 +60,8 @@ CREATE TABLE messages (
   from_name TEXT,
   to_json TEXT NOT NULL,
   cc_json TEXT NOT NULL,
+  -- The Reply-To addresses of a received message, at most 20.
+  reply_to_json TEXT NOT NULL DEFAULT '[]',
   subject TEXT NOT NULL,
   text TEXT NOT NULL,
   html TEXT,

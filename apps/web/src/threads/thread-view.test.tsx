@@ -25,6 +25,8 @@ import {
 } from './test-fixtures'
 
 const originalFetch = globalThis.fetch
+const sentNotice =
+  'Sent. Cloudflare accepted it for delivery. If it bounces, the bounce is not shown here.'
 
 afterEach(async () => {
   // Unmounting can start a last save, which must still reach the mock. A save
@@ -854,7 +856,7 @@ describe('Replying', () => {
     await user.type(within(form).getByLabelText('Message'), 'Thanks!')
     await user.click(within(form).getByRole('button', { name: 'Send' }))
 
-    expect(await screen.findByText('Sent.')).not.toBeNull()
+    expect(await screen.findByText(sentNotice)).not.toBeNull()
     expect(await screen.findAllByText('Thanks!')).toHaveLength(1)
     expect(screen.queryByRole('form', { name: 'New message' })).toBeNull()
 
@@ -961,7 +963,7 @@ describe('Replying', () => {
 
     expect(await screen.findByText(notice)).not.toBeNull()
     expect(screen.queryByRole('form', { name: 'New message' })).toBeNull()
-    expect(screen.queryByText('Sent.')).toBeNull()
+    expect(screen.queryByText(sentNotice)).toBeNull()
     expect(screen.getByRole('button', { name: 'Retry' })).not.toBeNull()
   })
 
@@ -1008,7 +1010,7 @@ describe('Replying', () => {
     await user.type(text, ' and more')
     await user.click(within(form).getByRole('button', { name: 'Send' }))
 
-    expect(await screen.findByText('Sent.')).not.toBeNull()
+    expect(await screen.findByText(sentNotice)).not.toBeNull()
     expect(writes(calls)).toEqual(['PUT /api/drafts/m2', 'POST /api/drafts/m2/send'])
     expect(calls.find((call) => call.method === 'PUT')?.body).toEqual({
       attachmentIds: [],
@@ -1412,5 +1414,179 @@ describe('The form of a compose session', () => {
 
     expect(srcdoc).toContain('target="_blank"')
     expect(srcdoc).toContain('rel="noopener noreferrer"')
+  })
+})
+
+describe('Discarding drafts', () => {
+  it('discards an open reply after asking, and closes the form', async () => {
+    const user = userEvent.setup()
+    const calls = serveApi({
+      respond: (call) =>
+        call.method === 'DELETE'
+          ? new Response(null, { status: 204 })
+          : call.method === 'GET'
+            ? undefined
+            : jsonResponse(outgoing()),
+      thread: () => thread()
+    })
+
+    renderThread()
+
+    const form = await reply(user)
+
+    await user.type(within(form).getByLabelText('Message'), 'Thanks!')
+    await user.click(within(form).getByRole('button', { name: 'Discard' }))
+    await user.click(
+      within(
+        screen.getByRole('dialog', { name: 'Discard this draft?' })
+      ).getByRole('button', { name: 'Discard' })
+    )
+
+    await waitFor(() => {
+      expect(screen.queryByRole('form', { name: 'New message' })).toBeNull()
+    })
+    expect(writes(calls).at(-1)).toEqual('DELETE /api/drafts/d1')
+    expect(writes(calls).filter((call) => call.startsWith('DELETE'))).toHaveLength(1)
+  })
+
+  it('discards a draft of the thread from its row after asking', async () => {
+    const user = userEvent.setup()
+    let isDiscarded = false
+    const calls = serveApi({
+      respond: (call) => {
+        if (call.method === 'DELETE') {
+          isDiscarded = true
+
+          return new Response(null, { status: 204 })
+        }
+
+        return undefined
+      },
+      thread: () =>
+        thread({
+          messages: isDiscarded
+            ? [message()]
+            : [message(), ownDraft({ id: 'm2', text: 'Half a thought' })]
+        })
+    })
+
+    renderThread()
+
+    const row = await screen.findByRole('article', { name: 'Draft' })
+
+    await user.click(within(row).getByRole('button', { name: 'Discard' }))
+
+    const dialog = screen.getByRole('dialog', { name: 'Discard this draft?' })
+
+    await user.click(within(dialog).getByRole('button', { name: 'Discard' }))
+
+    await waitFor(() => {
+      expect(screen.queryByRole('article', { name: 'Draft' })).toBeNull()
+    })
+    expect(writes(calls)).toEqual(['DELETE /api/drafts/m2'])
+  })
+
+  it('shows why a draft could not be discarded', async () => {
+    const user = userEvent.setup()
+
+    serveApi({
+      respond: (call) =>
+        call.method === 'DELETE'
+          ? jsonResponse(
+              {
+                message:
+                  'This message was already sent and can no longer be discarded.'
+              },
+              409
+            )
+          : undefined,
+      thread: () =>
+        thread({ messages: [message(), ownDraft({ id: 'm2', text: '' })] })
+    })
+
+    renderThread()
+
+    const row = await screen.findByRole('article', { name: 'Draft' })
+
+    // A draft without text or attachments goes without a question.
+    await user.click(within(row).getByRole('button', { name: 'Discard' }))
+
+    expect(
+      await screen.findByText(
+        'This message was already sent and can no longer be discarded.'
+      )
+    ).not.toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})
+
+describe('Reply-To and sent messages', () => {
+  it('replies to the Reply-To address and shows it under Details', async () => {
+    const user = userEvent.setup()
+
+    serveApi({
+      thread: () =>
+        thread({
+          messages: [
+            message({
+              from: { address: 'noreply@forms.example', name: 'Forms' },
+              replyTo: ['customer@example.com']
+            })
+          ]
+        })
+    })
+
+    renderThread()
+
+    await user.click(await screen.findByRole('button', { name: 'Details' }))
+
+    expect(screen.getByText('Reply-To').parentElement?.textContent).toEqual(
+      'Reply-Tocustomer@example.com'
+    )
+
+    const form = await reply(user)
+
+    expect(within(form).getByText('customer@example.com')).not.toBeNull()
+    expect(within(form).queryByText('noreply@forms.example')).toBeNull()
+  })
+
+  it('does not show Reply-To when it is the sender', async () => {
+    const user = userEvent.setup()
+
+    serveApi({
+      thread: () =>
+        thread({ messages: [message({ replyTo: ['sam@lee.co'] })] })
+    })
+
+    renderThread()
+
+    await user.click(await screen.findByRole('button', { name: 'Details' }))
+
+    expect(screen.queryByText('Reply-To')).toBeNull()
+  })
+
+  it('labels a sent message as accepted by Cloudflare', async () => {
+    serveApi({
+      thread: () =>
+        thread({
+          messages: [
+            message(),
+            message({
+              from: { address: 'hello@acme.dev', name: null },
+              id: 'm2',
+              sentAt: '2020-03-01T11:00:00Z',
+              state: 'sent',
+              text: 'Thanks!'
+            })
+          ]
+        })
+    })
+
+    renderThread()
+
+    const label = await screen.findByTitle('Accepted by Cloudflare for delivery')
+
+    expect(label.textContent).toEqual('Sent')
+    expect(screen.getAllByTitle('Accepted by Cloudflare for delivery')).toHaveLength(1)
   })
 })

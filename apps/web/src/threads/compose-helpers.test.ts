@@ -24,6 +24,7 @@ function message(overrides: Partial<Message>): Message {
     isOutcomeUncertain: false,
     isParsed: true,
     isTruncated: false,
+    replyTo: [],
     rfcMessageId: null,
     sentAt: null,
     state: 'received',
@@ -120,6 +121,18 @@ describe('replyTarget', () => {
     ])
 
     expect(target).toEqual({ messageId: 'm3', to: ['ana@lee.co'] })
+  })
+
+  it('answers the first Reply-To address instead of the sender', () => {
+    const target = replyTarget([
+      message({
+        from: { address: 'noreply@forms.example', name: null },
+        id: 'm1',
+        replyTo: ['customer@example.com', 'other@example.com']
+      })
+    ])
+
+    expect(target).toEqual({ messageId: 'm1', to: ['customer@example.com'] })
   })
 
   it('answers the recipients of our own message when nothing was received', () => {

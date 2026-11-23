@@ -27,6 +27,8 @@ export interface StoredMessage {
   isParsed: boolean
   // True when the text or the HTML was cut at 500 KB.
   isTruncated: boolean
+  // Where replies to a received message go, when it says so. Empty otherwise.
+  replyTo: readonly EmailAddress[]
   rfcMessageId: string | null
   sentAt: string | null
   state: 'draft' | 'failed' | 'queued' | 'received' | 'sent'
@@ -47,6 +49,8 @@ export interface StoredMessageDetails {
   // R2 key of the raw message. Null for outgoing mail.
   rawKey: string | null
   references: readonly string[]
+  // Only for received mail: the Reply-To addresses. Missing means none.
+  replyTo?: readonly EmailAddress[]
   // The Message-ID header. Null when the message has none.
   rfcMessageId: string | null
 }
