@@ -89,9 +89,17 @@ function applyChange(state: CurrentState, change: Change): CurrentState {
               }
             ]
           }
+    // An upsert: a person who is there already gets the new name.
     case 'AddPerson':
       return state.people.some((person) => person.email === change.email)
-        ? state
+        ? {
+            ...state,
+            people: state.people.map((person) =>
+              person.email === change.email
+                ? { ...person, name: change.name }
+                : person
+            )
+          }
         : {
             ...state,
             people: [...state.people, { email: change.email, name: change.name }]
@@ -115,15 +123,12 @@ function applyChange(state: CurrentState, change: Change): CurrentState {
             : mailbox
         )
       }
+    // Only the domain row goes. Its mailboxes are archived by their own
+    // ArchiveMailbox changes.
     case 'RemoveDomain':
       return {
         ...state,
-        domains: state.domains.filter((domain) => domain !== change.domain),
-        mailboxes: state.mailboxes.map((mailbox) =>
-          mailbox.domain === change.domain
-            ? { ...mailbox, state: 'archived' as const }
-            : mailbox
-        )
+        domains: state.domains.filter((domain) => domain !== change.domain)
       }
     case 'RemovePerson':
       return {

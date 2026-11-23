@@ -1,7 +1,9 @@
 import {
+  desiredState,
   DomainName,
   EmailAddress,
   exampleConfig,
+  planChanges,
   validateMailConfig
 } from '@mailbox/core'
 import { Effect, Schema } from 'effect'
@@ -74,6 +76,36 @@ test('renders a first deploy', () => {
       '  + allow chris@example.com',
       '  + allow sam@example.com'
     ].join('\n')
+  )
+})
+
+test('renders a removed mailbox as one archive line: its people keep reading it', () => {
+  const desired = desiredState(config)
+  const plan: DeployPlan = {
+    app: 'unchanged',
+    cloudflare: [],
+    currentPeople: desired.people,
+    mail: planChanges(
+      {
+        ...desired,
+        mailboxes: desired.mailboxes.filter(
+          (mailbox) => mailbox.address === billing
+        )
+      },
+      {
+        domains: desired.domains,
+        mailboxes: desired.mailboxes.map((mailbox) => ({
+          ...mailbox,
+          state: 'active' as const
+        })),
+        people: desired.people
+      }
+    ),
+    resources: []
+  }
+
+  expect(renderPlan(plan, config)).toEqual(
+    ['acme.dev', '  - archive mailbox hello@acme.dev (mail is kept)'].join('\n')
   )
 })
 

@@ -116,7 +116,9 @@ export function planChanges(
       address: mailbox.address
     }))
 
-  // Access changes for mailboxes that are active after the plan.
+  // Access changes for mailboxes that are active after the plan. An archived
+  // mailbox keeps the access of people who are still in the config, so its
+  // mail stays readable; only removing a person takes access away.
   const grantAccess = desired.mailboxes.flatMap((mailbox) => {
     const existing = new Set<string>(
       currentMailboxes.get(mailbox.address)?.people ?? []
@@ -143,18 +145,6 @@ export function planChanges(
           person
         }))
     }),
-    ...current.mailboxes
-      .filter(
-        (mailbox) =>
-          mailbox.state === 'active' && !desiredMailboxes.has(mailbox.address)
-      )
-      .flatMap((mailbox) =>
-        mailbox.people.map((person) => ({
-          _tag: 'RevokeAccess' as const,
-          mailbox: mailbox.address,
-          person
-        }))
-      ),
     // A removed person loses access everywhere, archived mailboxes included.
     ...current.mailboxes.flatMap((mailbox) =>
       mailbox.people

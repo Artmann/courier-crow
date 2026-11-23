@@ -710,9 +710,8 @@ test('stops receiving for a removed domain and archives its mailboxes', async ()
 
   expect(calls).toContain('disableCatchAll old.io')
   expect(calls.some((call) => /^(deleteDnsRecord|deleteRoutingRule)/.test(call))).toEqual(false)
-  // The access of the removed mailbox is revoked first, in its own batch.
+  // Chris is still in the config, so he keeps reading the archived mailbox.
   expect(apiCalls.appliedChanges).toEqual([
-    [{ _tag: 'RevokeAccess', mailbox: oldBox, person: chris }],
     [
       { _tag: 'ArchiveMailbox', address: oldBox },
       { _tag: 'RemoveDomain', domain: oldDomain }

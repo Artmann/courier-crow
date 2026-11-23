@@ -1,5 +1,13 @@
 import { expect, test } from 'bun:test'
-import { EmailAddress, queueDraft } from '@mailbox/core'
+import {
+  CurrentState,
+  desiredState,
+  EmailAddress,
+  exampleConfig,
+  planChanges,
+  queueDraft,
+  validateMailConfig
+} from '@mailbox/core'
 import { Context, Effect, Fiber, Layer, Logger, Schema, Scope } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 import { TestClock } from 'effect/testing'
@@ -967,6 +975,88 @@ test('nothing is written from an archived mailbox', async () => {
   expect(await json(chris, 'POST', `/api/messages/${failed.id}/retry`)).toEqual(
     refused
   )
+})
+
+test('a mailbox archived by deploy stays readable for its people and refuses every write', async () => {
+  const { call, failWith, json, run, writeDraft } = await setup()
+  const deployClient: Caller = { _tag: 'DeployClient' }
+  const received = await run(seedMail('plain', 'hello@acme.dev'))
+
+  if (received._tag !== 'Stored') {
+    throw new Error('The test mail was not stored.')
+  }
+
+  const draft = await writeDraft(chris, 'hello@acme.dev')
+  const failed = await writeDraft(chris, 'hello@acme.dev')
+
+  await failWith('mailbox full')
+  await json(chris, 'POST', `/api/drafts/${failed.id}/send`)
+  await failWith(null)
+
+  // What deploy posts when hello@acme.dev is removed from the config.
+  const desired = desiredState(
+    await Effect.runPromise(validateMailConfig(exampleConfig))
+  )
+  const current = await json(deployClient, 'GET', '/api/admin/state')
+  const changes = planChanges(
+    {
+      ...desired,
+      mailboxes: desired.mailboxes.filter(
+        (mailbox) => mailbox.address !== 'hello@acme.dev'
+      )
+    },
+    Schema.decodeUnknownSync(CurrentState)(current.body)
+  )
+
+  expect<unknown>(changes).toEqual([
+    { _tag: 'ArchiveMailbox', address: 'hello@acme.dev' }
+  ])
+  expect(
+    (await json(deployClient, 'POST', '/api/admin/changes', { changes })).status
+  ).toEqual(204)
+
+  // Chris still sees the mailbox, its threads and its messages.
+  const me = await json(chris, 'GET', '/api/me')
+  const list = await json(chris, 'GET', '/api/mailboxes/hello@acme.dev/threads')
+  const threadIds = (list.body['threads'] as { id: string }[]).map(
+    (thread) => thread.id
+  )
+  const thread = await json(chris, 'GET', `/api/threads/${received.threadId}`)
+
+  expect({
+    mailbox: (me.body['mailboxes'] as { address: string; state: string }[]).find(
+      (mailbox) => mailbox.address === 'hello@acme.dev'
+    )?.state,
+    listed: threadIds.includes(received.threadId),
+    status: [list.status, thread.status]
+  }).toEqual({ listed: true, mailbox: 'archived', status: [200, 200] })
+
+  const refused = {
+    body: {
+      message:
+        'hello@acme.dev is archived. Add it back to mail.config.ts and deploy before sending from it.'
+    },
+    status: 422
+  }
+  const content = {
+    attachmentIds: [],
+    cc: [],
+    subject: 'Hi',
+    text: 'Hi',
+    to: ['x@y.co']
+  }
+  const upload = await call(chris, '/api/mailboxes/hello@acme.dev/attachments', {
+    body: new Uint8Array([1]),
+    method: 'POST'
+  })
+
+  expect([
+    await json(chris, 'POST', '/api/mailboxes/hello@acme.dev/drafts', content),
+    { body: await upload.json(), status: upload.status },
+    await json(chris, 'POST', `/api/drafts/${draft.id}/send`),
+    await json(chris, 'POST', `/api/messages/${failed.id}/retry`),
+    await json(chris, 'PUT', `/api/drafts/${draft.id}`, content)
+  ]).toEqual([refused, refused, refused, refused, refused])
 })
 
 test('an update that lands after Send has claimed the draft changes nothing and is a 409', async () => {

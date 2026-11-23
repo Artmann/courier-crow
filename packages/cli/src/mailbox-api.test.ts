@@ -1,10 +1,17 @@
-import { Effect, Fiber, Layer, Option } from 'effect'
+import { DomainName, EmailAddress } from '@mailbox/core'
+import type { CurrentState } from '@mailbox/core'
+import { Effect, Fiber, Layer, Option, Schema } from 'effect'
 import { HttpClient, HttpClientError, HttpClientResponse } from 'effect/http'
 import type { HttpClientRequest } from 'effect/http'
 import { TestClock } from 'effect/testing'
 import { expect, test } from 'bun:test'
 
-import { MailboxApi, MailboxApiError, MailboxApiLive } from './mailbox-api'
+import {
+  MailboxApi,
+  MailboxApiError,
+  MailboxApiFake,
+  MailboxApiLive
+} from './mailbox-api'
 
 type Answer = Response | { cause: unknown } | 'never'
 
@@ -304,4 +311,38 @@ test('purges a mailbox', async () => {
   expect(
     requests.map((request) => `${request.method} ${request.url}`)
   ).toEqual(['DELETE https://mail.acme.dev/api/admin/mailboxes/hello%40acme.dev'])
+})
+
+// The fake applies changes the way the API's applyChanges does, so CLI tests
+// cannot pass on behaviour the API lacks.
+test('the fake keeps the mailboxes of a removed domain and renames on AddPerson', async () => {
+  const domain = Schema.decodeUnknownSync(DomainName)('old.io')
+  const hello = Schema.decodeUnknownSync(EmailAddress)('hi@old.io')
+  const chris = Schema.decodeUnknownSync(EmailAddress)('chris@example.com')
+  const state: CurrentState = {
+    domains: [domain],
+    mailboxes: [{ address: hello, domain, people: [chris], state: 'active' }],
+    people: [{ email: chris, name: 'Chris' }]
+  }
+
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const service = yield* MailboxApi
+
+      yield* service.applyChanges([
+        { _tag: 'AddPerson', email: chris, name: 'Christoffer' },
+        { _tag: 'RemoveDomain', domain }
+      ])
+
+      return yield* service.currentState()
+    }).pipe(Effect.provide(MailboxApiFake({ state: Option.some(state) })))
+  )
+
+  expect(result).toEqual(
+    Option.some({
+      domains: [],
+      mailboxes: [{ address: hello, domain, people: [chris], state: 'active' }],
+      people: [{ email: chris, name: 'Christoffer' }]
+    })
+  )
 })
