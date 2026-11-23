@@ -137,9 +137,17 @@ test('a daily quota error and a rate limit error are definite failures with thei
 
 test('an error with a known rejection code is a definite failure with the reason the service gave', async () => {
   expect<unknown>(
-    await sendWith(failing('E_DELIVERY_FAILED', 'recipient rejected the message'))
+    await sendWith(failing('E_RECIPIENT_NOT_ALLOWED', 'recipient not allowed'))
   ).toEqual({
-    failure: new SendFailed({ reason: 'recipient rejected the message' })
+    failure: new SendFailed({ reason: 'recipient not allowed' })
+  })
+})
+
+test('a failed delivery may be partial, so it is an uncertain outcome', async () => {
+  expect<unknown>(
+    await sendWith(failing('E_DELIVERY_FAILED', 'could not deliver the email'))
+  ).toEqual({
+    failure: new SendUncertain({ reason: 'could not deliver the email' })
   })
 })
 

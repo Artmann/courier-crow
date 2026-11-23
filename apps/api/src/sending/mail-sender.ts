@@ -137,10 +137,12 @@ const sendTimeout = '30 seconds'
 // Email Service codes that say the service looked at the message and refused
 // it, so it was not sent. Any other code, no code, and E_INTERNAL_SERVER_ERROR
 // (temporarily unavailable) do not show whether the mail went out.
+// E_DELIVERY_FAILED is left out on purpose: the docs only say "could not
+// deliver the email", which may be a partial delivery to several recipients.
+// Its meaning is unconfirmed, so it counts as uncertain.
 const refusalCodes = new Set([
   'E_ACCOUNT_SUSPENDED',
   'E_CONTENT_TOO_LARGE',
-  'E_DELIVERY_FAILED',
   'E_EMAIL_SENDING_NOT_READY',
   'E_FIELD_MISSING',
   'E_HEADER_NAME_INVALID',

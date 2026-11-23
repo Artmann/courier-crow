@@ -71,16 +71,23 @@ interface SendingQueriesShape {
   findOutgoing: (
     id: string
   ) => Effect.Effect<Option.Option<OutgoingRow>, Failure>
+  // True when a message of this thread that was received after this one
+  // exists.
+  hasNewerReceivedMessage: (id: string) => Effect.Effect<boolean, Failure>
   // One conditional UPDATE: draft to queued, or failed to queued. True for the
-  // caller that made the move, false for everyone who lost the race.
+  // caller that made the move, false for everyone who lost the race. Without
+  // isConfirmed, a failed message whose outcome is uncertain is not moved, even
+  // when it became uncertain after the caller read it.
   moveToQueued: (
     id: string,
-    from: 'draft' | 'failed'
+    from: 'draft' | 'failed',
+    isConfirmed: boolean
   ) => Effect.Effect<boolean, Failure>
   // Puts exactly these uploads on the draft, taking the new ones and deleting
   // the rows of the others. Both statements act only while the message is
-  // still a draft. Gives isApplied false when it is not, and the storage keys
-  // of the deleted rows, for the caller to remove from the object store.
+  // still a draft. Gives isApplied false when it is not (a send claimed the
+  // message meanwhile), and the storage keys of the rows it did delete, for the
+  // caller to remove from the object store either way.
   replaceDraftAttachments: (
     messageId: string,
     mailbox: EmailAddress,
@@ -209,12 +216,28 @@ export class SendingQueries extends Context.Service<
             })
           ),
 
-          moveToQueued: timed('moveToQueued', (id: string, from: 'draft' | 'failed') =>
-            sql<{ id: string }>`
-              UPDATE messages SET state = 'queued'
-              WHERE id = ${id} AND state = ${from}
-              RETURNING id
-            `.pipe(Effect.map((rows) => rows.length > 0))
+          moveToQueued: timed(
+            'moveToQueued',
+            (id: string, from: 'draft' | 'failed', isConfirmed: boolean) =>
+              sql<{ id: string }>`
+                UPDATE messages SET state = 'queued'
+                WHERE id = ${id} AND state = ${from}
+                  AND (${isConfirmed ? 1 : 0} = 1 OR outcome_uncertain = 0)
+                RETURNING id
+              `.pipe(Effect.map((rows) => rows.length > 0))
+          ),
+
+          hasNewerReceivedMessage: timed(
+            'hasNewerReceivedMessage',
+            (id: string) =>
+              sql<{ found: number }>`
+                SELECT 1 AS found FROM messages
+                WHERE state = 'received'
+                  AND thread_id = (SELECT thread_id FROM messages WHERE id = ${id})
+                  AND mailbox_address = (SELECT mailbox_address FROM messages WHERE id = ${id})
+                  AND sequence > (SELECT sequence FROM messages WHERE id = ${id})
+                LIMIT 1
+              `.pipe(Effect.map((rows) => rows.length > 0))
           ),
 
           replaceDraftAttachments: timed(
@@ -230,11 +253,6 @@ export class SendingQueries extends Context.Service<
                     ? sql`1 = 1`
                     : sql`id NOT IN ${sql.in(ids)}`
 
-                const leftOut = yield* sql<{ storage_key: string }>`
-                  SELECT storage_key FROM attachments
-                  WHERE message_id = ${messageId} AND ${isLeftOut} AND ${isDraft}
-                `
-
                 if (ids.length > 0) {
                   yield* sql`
                     UPDATE attachments SET message_id = ${messageId}
@@ -245,9 +263,12 @@ export class SendingQueries extends Context.Service<
                   `
                 }
 
-                yield* sql`
+                // The rows this statement deleted are the files to remove, even
+                // when a send claims the message right after it.
+                const deleted = yield* sql<{ storage_key: string }>`
                   DELETE FROM attachments
                   WHERE message_id = ${messageId} AND ${isLeftOut} AND ${isDraft}
+                  RETURNING storage_key
                 `
 
                 const drafts = yield* sql<{ id: string }>`
@@ -255,7 +276,7 @@ export class SendingQueries extends Context.Service<
                 `
 
                 return {
-                  deletedKeys: leftOut.map((row) => row.storage_key),
+                  deletedKeys: deleted.map((row) => row.storage_key),
                   isApplied: drafts.length > 0
                 }
               })

@@ -8,6 +8,9 @@ export const dailyLimitMessage =
 export const rateLimitMessage =
   'Cloudflare is limiting how fast this account can send. The message is saved under Failed. Wait a minute and retry.'
 
+export const possibleDuplicateMessage =
+  'This message may already have been sent. Check with the recipient, then confirm to send it again.'
+
 // The id with its angle brackets, the way every stored id has them.
 export function withBrackets(id: string): string {
   const trimmed = id.trim()

@@ -132,9 +132,9 @@ test('only one caller moves a draft to queued', async () => {
 
       yield* saveDraft
 
-      const first = yield* queries.moveToQueued('draft-1', 'draft')
-      const second = yield* queries.moveToQueued('draft-1', 'draft')
-      const retry = yield* queries.moveToQueued('draft-1', 'failed')
+      const first = yield* queries.moveToQueued('draft-1', 'draft', true)
+      const second = yield* queries.moveToQueued('draft-1', 'draft', true)
+      const retry = yield* queries.moveToQueued('draft-1', 'failed', true)
       const row = yield* queries.findOutgoing('draft-1')
 
       return { first, retry, row: Option.map(row, (found) => found.state), second }
@@ -159,7 +159,7 @@ test('a draft is edited, a queued message is not', async () => {
 
       const edited = yield* queries.updateDraft('draft-1', content)
 
-      yield* queries.moveToQueued('draft-1', 'draft')
+      yield* queries.moveToQueued('draft-1', 'draft', true)
 
       const late = yield* queries.updateDraft('draft-1', {
         ...content,
@@ -270,7 +270,7 @@ test('the attachments of a message that is no longer a draft cannot be replaced'
       yield* queries.saveUpload(upload('file-1', hello))
       yield* queries.saveUpload(upload('file-2', hello))
       yield* queries.replaceDraftAttachments('draft-1', hello, ['file-1'])
-      yield* queries.moveToQueued('draft-1', 'draft')
+      yield* queries.moveToQueued('draft-1', 'draft', true)
 
       const replaced = yield* queries.replaceDraftAttachments('draft-1', hello, [
         'file-2'
@@ -293,4 +293,91 @@ test('the attachments of a message that is no longer a draft cannot be replaced'
     emptied: { deletedKeys: [], isApplied: false },
     replaced: { deletedKeys: [], isApplied: false }
   })
+})
+
+test('an unconfirmed claim of a failed message that is uncertain does not move it', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const queries = yield* SendingQueries
+      const threads = yield* ThreadRepository
+
+      yield* threads.saveMessage(
+        {
+          cc: [],
+          from: { address: hello, name: 'Chris' },
+          id: 'failed-1' as MessageId,
+          mailbox: hello,
+          reason: 'no answer',
+          state: 'failed',
+          subject: 'Hello',
+          text: 'Hi',
+          threadId: 'thread-2' as ThreadId,
+          to: [lee]
+        },
+        {
+          attachments: [],
+          authentication: null,
+          createdBy: null,
+          inReplyTo: null,
+          isOutcomeUncertain: true,
+          rawKey: null,
+          references: [],
+          rfcMessageId: null
+        }
+      )
+
+      const unconfirmed = yield* queries.moveToQueued('failed-1', 'failed', false)
+      const before = yield* queries.findOutgoing('failed-1')
+      const confirmed = yield* queries.moveToQueued('failed-1', 'failed', true)
+
+      return {
+        before: Option.map(before, (found) => found.state),
+        confirmed,
+        unconfirmed
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    before: Option.some('failed'),
+    confirmed: true,
+    unconfirmed: false
+  })
+})
+
+test('an unconfirmed claim of a failed message that is certain moves it', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const queries = yield* SendingQueries
+      const threads = yield* ThreadRepository
+
+      yield* threads.saveMessage(
+        {
+          cc: [],
+          from: { address: hello, name: 'Chris' },
+          id: 'failed-1' as MessageId,
+          mailbox: hello,
+          reason: 'refused',
+          state: 'failed',
+          subject: 'Hello',
+          text: 'Hi',
+          threadId: 'thread-2' as ThreadId,
+          to: [lee]
+        },
+        {
+          attachments: [],
+          authentication: null,
+          createdBy: null,
+          inReplyTo: null,
+          rawKey: null,
+          references: [],
+          rfcMessageId: null
+        }
+      )
+
+      return yield* queries.moveToQueued('failed-1', 'failed', false)
+    })
+  )
+
+  expect(result).toEqual(true)
 })

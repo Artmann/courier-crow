@@ -35,6 +35,7 @@ const baseLayer = Layer.mergeAll(
 ).pipe(Layer.provideMerge(TestDatabase))
 
 type Base = Layer.Success<typeof baseLayer>
+type Queries = Parameters<typeof SendingQueries.of>[0]
 
 const noAccessToBilling =
   'You do not have access to billing@acme.dev. Ask the owner to add you to that mailbox in mail.config.ts.'
@@ -64,9 +65,24 @@ async function setup() {
 
   await run(seedExampleDirectory)
 
+  // Lets a test change what the handlers see as the sending queries, for
+  // example to make something happen between two of their calls.
+  let wrapQueries = (real: Queries): Queries => real
+
+  function useQueries(wrap: (real: Queries) => Queries) {
+    wrapQueries = wrap
+  }
+
   function call(caller: Caller, path: string, init?: RequestInit) {
+    const real = Context.get(context as Context.Context<Base>, SendingQueries)
     const services = Layer.merge(
-      Layer.succeedContext(context as Context.Context<Base>),
+      Layer.succeedContext(
+        Context.add(
+          context as Context.Context<Base>,
+          SendingQueries,
+          wrapQueries(real)
+        )
+      ),
       Layer.merge(
         IdentityFixed(caller),
         // Logs are not what these tests look at.
@@ -198,6 +214,7 @@ async function setup() {
     rows,
     run,
     sent,
+    useQueries,
     writeDraft
   }
 }
@@ -915,14 +932,12 @@ test('nothing is written from an archived mailbox', async () => {
       to: ['x@y.co']
     })
   ).toEqual(refused)
-  expect(
-    (
-      await call(chris, '/api/mailboxes/billing@acme.dev/attachments', {
-        body: new Uint8Array([1]),
-        method: 'POST'
-      })
-    ).status
-  ).toEqual(422)
+  const upload = await call(chris, '/api/mailboxes/billing@acme.dev/attachments', {
+    body: new Uint8Array([1]),
+    method: 'POST'
+  })
+
+  expect({ body: await upload.json(), status: upload.status }).toEqual(refused)
   expect(await json(chris, 'POST', `/api/drafts/${draft.id}/send`)).toEqual(
     refused
   )
@@ -1046,7 +1061,7 @@ test('a draft with too many attachments, or a subject that is too long, is a 422
     )
   ).toEqual({
     body: {
-      message: 'The subject is too long. Keep it under 1000 characters.'
+      message: 'The subject is too long. Keep it to 1000 characters or fewer.'
     },
     status: 422
   })
@@ -1109,11 +1124,31 @@ test('a send whose provider id is already stored is answered as sent', async () 
   const result = await json(chris, 'POST', `/api/drafts/${written.id}/send`)
 
   expect(result.body).toEqual(
-    expect.objectContaining({
-      rfcMessageId: '<recorded-1@recording.test>',
-      state: 'sent'
+    expect.objectContaining({ rfcMessageId: null, state: 'sent' })
+  )
+
+  const stored = await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+
+      return yield* sql<{
+        provider_message_id: string | null
+        rfc_message_id: string | null
+        state: string
+      }>`
+        SELECT state, rfc_message_id, provider_message_id FROM messages
+        WHERE id = ${written.id}
+      `
     })
   )
+
+  expect(stored).toEqual([
+    {
+      provider_message_id: '<recorded-1@recording.test>',
+      rfc_message_id: null,
+      state: 'sent'
+    }
+  ])
 })
 
 test('an upload that a draft drops is deleted from the object store', async () => {
@@ -1159,6 +1194,7 @@ test('an attachment that is not read within 30 seconds fails the send for sure',
         claimAndDeliver({
           from: 'draft',
           id: written.id,
+          isConfirmed: true,
           person: { email: decodeEmail('chris@example.com'), name: 'Chris' },
           prepare: (row) =>
             queueDraft(
@@ -1188,4 +1224,100 @@ test('an attachment that is not read within 30 seconds fails the send for sure',
       state: 'failed'
     })
   )
+})
+
+test('a confirmed retry that is refused leaves the message uncertain, and only a send that works clears it', async () => {
+  const { columns, failWith, json, sent, writeDraft } = await setup()
+  const written = await writeDraft(chris, 'hello@acme.dev')
+  const retry = (body?: unknown) =>
+    json(chris, 'POST', `/api/messages/${written.id}/retry`, body)
+
+  await failWith('no answer', 'uncertain')
+  await json(chris, 'POST', `/api/drafts/${written.id}/send`)
+  await failWith('recipient not allowed', 'refused')
+
+  const refused = await retry({ confirmPossibleDuplicate: true })
+
+  expect(refused.body).toEqual(
+    expect.objectContaining({
+      failureReason: 'recipient not allowed',
+      isOutcomeUncertain: true,
+      message: uncertainMessage,
+      state: 'failed'
+    })
+  )
+  expect((await columns()).map((row) => row.outcome_uncertain)).toEqual([1])
+  expect(await retry()).toEqual({
+    body: { message: possibleDuplicate },
+    status: 409
+  })
+  expect((await sent()).length).toEqual(1)
+
+  await failWith(null)
+
+  const worked = await retry({ confirmPossibleDuplicate: true })
+
+  expect(worked.body.state).toEqual('sent')
+  expect((await columns()).map((row) => row.outcome_uncertain)).toEqual([0])
+})
+
+test('a retry that works leaves the thread unread when mail arrived after the failure', async () => {
+  const { failWith, json, run, writeDraft } = await setup()
+  const first = await run(seedMail('plain', 'hello@acme.dev'))
+
+  if (first._tag !== 'Stored') {
+    throw new Error('The test mail was not stored.')
+  }
+
+  const written = await writeDraft(sam, 'hello@acme.dev', {
+    replyToMessageId: first.messageId,
+    subject: '',
+    to: []
+  })
+  const isRead = async () => {
+    const listed = await json(sam, 'GET', '/api/mailboxes/hello@acme.dev/threads')
+    const threads = listed.body.threads as { isRead: boolean }[]
+
+    return threads.map((thread) => thread.isRead)
+  }
+
+  await failWith('mailbox full')
+  await json(sam, 'POST', `/api/drafts/${written.id}/send`)
+  await run(seedMail('reply', 'hello@acme.dev'))
+  await failWith(null)
+
+  const retried = await json(sam, 'POST', `/api/messages/${written.id}/retry`)
+
+  expect(retried.body.state).toEqual('sent')
+  expect(await isRead()).toEqual([false])
+})
+
+test('a draft saved when the claim lands between its text and its attachments is answered honestly', async () => {
+  const { draft, json, rows, useQueries, writeDraft } = await setup()
+  const written = await writeDraft(chris, 'hello@acme.dev')
+
+  useQueries((real) => ({
+    ...real,
+    updateDraft: (id, content) =>
+      real
+        .updateDraft(id, content)
+        .pipe(Effect.tap(() => real.moveToQueued(id, 'draft', true)))
+  }))
+
+  expect(
+    await json(chris, 'PUT', `/api/drafts/${written.id}`, draft())
+  ).toEqual({
+    body: {
+      message:
+        'This message was sent while you were editing it. The text you saved was sent, but your attachment changes may not be part of it. Open the sent message to check what went out.'
+    },
+    status: 409
+  })
+  expect((await rows()).map((row) => row.state)).toEqual(['queued'])
+})
+
+test('a subject of exactly 1000 characters is accepted', async () => {
+  const { writeDraft } = await setup()
+
+  await writeDraft(chris, 'hello@acme.dev', { subject: 'a'.repeat(1000) })
 })

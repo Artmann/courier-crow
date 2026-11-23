@@ -31,6 +31,7 @@ import { MailSender } from './mail-sender'
 import {
   cleanLine,
   contentOf,
+  possibleDuplicateMessage,
   replySubject,
   textBytes,
   toResponse
@@ -211,7 +212,7 @@ export const SendingHandlers = HttpApiBuilder.group(
         if (body.subject.length > maxSubjectLength) {
           return yield* Effect.fail(
             new Unprocessable({
-              message: `The subject is too long. Keep it under ${maxSubjectLength} characters.`
+              message: `The subject is too long. Keep it to ${maxSubjectLength} characters or fewer.`
             })
           )
         }
@@ -365,16 +366,14 @@ export const SendingHandlers = HttpApiBuilder.group(
               payload?.confirmPossibleDuplicate !== true
             ) {
               return yield* Effect.fail(
-                new Conflict({
-                  message:
-                    'This message may already have been sent. Check with the recipient, then confirm to send it again.'
-                })
+                new Conflict({ message: possibleDuplicateMessage })
               )
             }
 
             return yield* claimAndDeliver({
               from: 'failed',
               id: row.id,
+              isConfirmed: payload?.confirmPossibleDuplicate === true,
               person,
               prepare: (current) =>
                 Result.succeed(
@@ -420,6 +419,7 @@ export const SendingHandlers = HttpApiBuilder.group(
             return yield* claimAndDeliver({
               from: 'draft',
               id: row.id,
+              isConfirmed: true,
               person,
               prepare
             })
@@ -450,8 +450,17 @@ export const SendingHandlers = HttpApiBuilder.group(
               payload.attachmentIds
             )
 
-            // Both writes act only while the message is a draft, so an update
-            // that arrives after Send has claimed it changes nothing.
+            // Send claims the draft (draft to queued) and only then reads it
+            // again, so it sends what is stored after the claim. Every write
+            // below acts only while the message is a draft, so a write is
+            // either before the claim, and sent, or after it, and nothing.
+            // The text goes first. When Send wins that race, nothing was
+            // changed and the answer is a plain 409. When it wins between the
+            // text and the attachments, the new text was written before the
+            // claim and is sent, with whichever attachments were stored at the
+            // claim. The stored sent message is what Send read after its
+            // claim, so it always matches what went out, and the answer says
+            // that the attachment changes were not part of it.
             const isUpdated = yield* queries.updateDraft(row.id, {
               cc: content.cc,
               subject:
@@ -470,11 +479,16 @@ export const SendingHandlers = HttpApiBuilder.group(
               attachmentIds
             )
 
-            if (!attachments.isApplied) {
-              return yield* Effect.fail(alreadySent)
-            }
-
             yield* deleteFiles(attachments.deletedKeys)
+
+            if (!attachments.isApplied) {
+              return yield* Effect.fail(
+                new Conflict({
+                  message:
+                    'This message was sent while you were editing it. The text you saved was sent, but your attachment changes may not be part of it. Open the sent message to check what went out.'
+                })
+              )
+            }
 
             return yield* reload(row.id)
           })

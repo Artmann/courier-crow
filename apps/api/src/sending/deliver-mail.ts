@@ -5,12 +5,17 @@ import { Clock, Effect, Option, Result } from 'effect'
 import { SendingQueries } from '../database/sending-queries'
 import type { OutgoingRow } from '../database/sending-queries'
 import { ThreadRepository } from '../database/thread-repository'
-import { NotFound } from '../http-errors'
+import { Conflict, NotFound } from '../http-errors'
 import type { SignedInPerson } from '../identity/require-access'
 import { RawMailStore } from '../storage/raw-mail-store'
 import { MailSender, SendFailed } from './mail-sender'
 import type { OutgoingMail } from './mail-sender'
-import { cleanLine, toResponse, withBrackets } from './outgoing-message'
+import {
+  cleanLine,
+  possibleDuplicateMessage,
+  toResponse,
+  withBrackets
+} from './outgoing-message'
 
 const messageGone =
   'This message no longer exists. Go back to the mailbox and refresh.'
@@ -84,6 +89,9 @@ function reload(id: string) {
 export function claimAndDeliver(input: {
   from: 'draft' | 'failed'
   id: string
+  // False for a retry the person did not confirm. Such a retry is not claimed
+  // when the message is uncertain.
+  isConfirmed: boolean
   person: SignedInPerson
   // Checks the message as it is after the claim. A refusal is saved as a
   // failed message, so nothing stays queued.
@@ -95,7 +103,21 @@ export function claimAndDeliver(input: {
       const queries = yield* SendingQueries
       const threads = yield* ThreadRepository
 
-      if (!(yield* queries.moveToQueued(input.id, input.from))) {
+      if (!(yield* queries.moveToQueued(input.id, input.from, input.isConfirmed))) {
+        const current = yield* queries.findOutgoing(input.id)
+
+        // Lost because the message became uncertain after the caller read it.
+        if (
+          !input.isConfirmed &&
+          Option.isSome(current) &&
+          current.value.state === 'failed' &&
+          current.value.isOutcomeUncertain
+        ) {
+          return yield* Effect.fail(
+            new Conflict({ message: possibleDuplicateMessage })
+          )
+        }
+
         return yield* reload(input.id)
       }
 
@@ -182,40 +204,46 @@ export function claimAndDeliver(input: {
       const providerId =
         message.state === 'sent' ? message.providerMessageId : null
 
-      const result = yield* threads.saveMessage(message, {
+      const details = {
         attachments: row.attachments,
         authentication: null,
         createdBy: input.person.email,
         inReplyTo: row.inReplyTo,
-        isOutcomeUncertain: outcome._tag === 'Uncertain',
+        // Only a send that worked clears the flag: when a confirmed retry of
+        // an uncertain message is refused, the first attempt may still have
+        // gone out.
+        isOutcomeUncertain:
+          outcome._tag === 'Uncertain' ||
+          (outcome._tag !== 'Sent' && row.isOutcomeUncertain),
         rawKey: null,
-        references: row.references,
+        references: row.references
+      }
+
+      const result = yield* threads.saveMessage(message, {
+        ...details,
         rfcMessageId: providerId ?? row.rfcMessageId
       })
 
       if (result === 'duplicate' && providerId !== null) {
         // Another message in this mailbox already has the provider's id. It
         // can happen when the mail was addressed to a mailbox of ours and that
-        // copy arrived before this save. The mail is sent, so the answer says
-        // sent, but the row stays queued and the message id stays unset.
+        // copy arrived before this save. The mail is sent, so the row is saved
+        // as sent too: without a Message-ID (a missing one is never a
+        // duplicate), and with the provider's id in provider_message_id.
         yield* Effect.logWarning(
-          'The id the provider gave is already stored. The message is sent but its row stays queued.',
+          'The id the provider gave is already stored. The message is saved as sent without a Message-ID.',
           { id: row.id, providerId }
         )
-
-        return toResponse({
-          ...row,
-          failureReason: null,
-          from,
-          isOutcomeUncertain: false,
-          rfcMessageId: providerId,
-          sentAt: now.toISOString(),
-          state: 'sent'
-        })
+        yield* threads.saveMessage(message, { ...details, rfcMessageId: null })
       }
 
-      // A retry that worked: the failed save had made the thread unread.
-      if (providerId !== null && input.from === 'failed') {
+      // A retry that worked: the failed save had made the thread unread. It
+      // stays unread when mail that arrived since is waiting in it.
+      if (
+        providerId !== null &&
+        input.from === 'failed' &&
+        !(yield* queries.hasNewerReceivedMessage(row.id))
+      ) {
         yield* threads.setFlags(row.threadId, { isRead: true })
       }
 
