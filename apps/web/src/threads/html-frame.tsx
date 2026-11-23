@@ -9,8 +9,8 @@ type HtmlFrameProps = {
   title: string
 }
 
-// Shows the HTML of a message in an iframe with an empty sandbox: no scripts,
-// no forms, no access to this page. The frame has a fixed height and scrolls
+// Shows the HTML of a message in a sandboxed iframe: no scripts, no forms, no
+// access to this page. The frame has a fixed height and scrolls
 // on its own, because nothing inside it can report how tall it is.
 export function HtmlFrame({ html, title }: HtmlFrameProps) {
   const [allowImages, setAllowImages] = useState(false)
@@ -46,7 +46,14 @@ export function HtmlFrame({ html, title }: HtmlFrameProps) {
 
       <iframe
         className="h-[32rem] max-h-[70dvh] w-full rounded-md border border-border bg-white"
-        sandbox=""
+        // Without allow-scripts nothing in the mail runs, so a tab opens only
+        // when the reader clicks a link. allow-popups lets that click open a
+        // tab. allow-popups-to-escape-sandbox lets the page in it work
+        // normally. prepareMailHtml gives every link noopener, noreferrer
+        // and no referrer policy, so the tab has no opener, no referrer and
+        // none of this app's origin. Never add allow-scripts,
+        // allow-same-origin, allow-forms, allow-modals or allow-top-navigation.
+        sandbox="allow-popups allow-popups-to-escape-sandbox"
         srcDoc={shown.srcdoc}
         title={title}
       />

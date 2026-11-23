@@ -7,11 +7,21 @@ import invariant from 'tiny-invariant'
 
 import { setThreadFlags } from '../api/actions'
 import { useMe, useThread } from '../api/queries'
-import type { Message, OutgoingMessage, Thread } from '../api/types'
+import type {
+  Attachment,
+  Message,
+  OutgoingMessage,
+  Thread
+} from '../api/types'
 import { mailboxPath } from '../paths'
 import { ComposeForm } from './compose-form'
 import { replySubject, replyTarget } from './compose-helpers'
 import { MessageCard } from './message-card'
+import {
+  forgetUnsaved,
+  readUnsaved,
+  type UnsavedDraft
+} from './unsaved-drafts'
 
 // What the page that opened the thread passes along in the location state.
 export type ThreadLocationState = {
@@ -19,13 +29,28 @@ export type ThreadLocationState = {
   notice?: string
 }
 
-type Editing = { kind: 'draft'; id: string } | { kind: 'reply' }
+// What a compose form opens with. It is taken once, when the session starts,
+// so a refetch of the thread cannot change the form under the reader.
+type SessionStart = {
+  attachments: Attachment[]
+  cc: string[]
+  draftId: string | null
+  replyToMessageId: string | undefined
+  subject: string
+  text: string
+  to: string[]
+}
+
+// One use of the compose form: from opening it to sending or closing it.
+type Session = {
+  // The draft of the form, once there is one. The thread does not show that
+  // draft as a separate row.
+  draftId: string | null
+  key: number
+  start: SessionStart
+}
 
 const noticeDurationInMilliseconds = 6000
-
-// Threads up to this size are shown with every message open. In a longer
-// thread only the newest one is.
-const shortThreadSize = 3
 
 export function ThreadView() {
   const { address, threadId } = useParams()
@@ -48,11 +73,33 @@ export function BackLink({ address }: { address: string }) {
   )
 }
 
+// Only the newest message is open when a thread opens.
 function defaultExpanded(thread: Thread, message: Message): boolean {
-  return (
-    thread.messages.length <= shortThreadSize ||
-    thread.messages.at(-1)?.id === message.id
-  )
+  return thread.messages.at(-1)?.id === message.id
+}
+
+function draftStart(message: Message): SessionStart {
+  return {
+    attachments: message.attachments,
+    cc: message.cc,
+    draftId: message.id,
+    replyToMessageId: undefined,
+    subject: message.subject,
+    text: message.text,
+    to: message.to
+  }
+}
+
+function recoveredStart(recovered: UnsavedDraft): SessionStart {
+  return {
+    attachments: recovered.attachments,
+    cc: recovered.cc,
+    draftId: recovered.draftId,
+    replyToMessageId: recovered.replyToMessageId,
+    subject: recovered.subject,
+    text: recovered.text,
+    to: recovered.to
+  }
 }
 
 function ThreadContent({
@@ -70,7 +117,10 @@ function ThreadContent({
 
   const fromLocation = readLocationState(location.state)
 
-  const [editing, setEditing] = useState<Editing | null>(null)
+  const [session, setSession] = useState<Session | null>(null)
+  const [recovered, setRecovered] = useState<UnsavedDraft | null>(
+    () => readUnsaved(threadId) ?? null
+  )
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [failureNotices, setFailureNotices] = useState<Record<string, string>>(
     fromLocation.failureNotice === undefined
@@ -81,7 +131,13 @@ function ThreadContent({
     fromLocation.notice ?? null
   )
 
-  const hasMarkedRead = useRef(false)
+  // Whether this view marks the thread read. Decided once, from the first data:
+  // a thread that is read when it opens is never marked again, so Mark unread
+  // is not undone by the refetch that follows it.
+  const readDecision = useRef<'leave' | 'mark' | 'unknown'>('unknown')
+  const isMarkingRead = useRef(false)
+  const markReadAttempts = useRef(0)
+  const nextSessionKey = useRef(0)
 
   function refresh() {
     return Promise.all([
@@ -91,21 +147,43 @@ function ThreadContent({
     ])
   }
 
-  // Opening a thread marks it read once. Later refetches of the same thread
-  // do not mark it again, so Mark unread is not undone.
+  // A failed attempt is logged and tried once more on the next refetch.
   useEffect(() => {
-    if (thread.data === undefined || thread.data.isRead || hasMarkedRead.current) {
+    if (thread.data === undefined) {
       return
     }
 
-    hasMarkedRead.current = true
+    if (readDecision.current === 'unknown') {
+      readDecision.current = thread.data.isRead ? 'leave' : 'mark'
+    }
 
-    void setThreadFlags(threadId, { isRead: true }).then(
-      () => refresh(),
-      () => undefined
-    )
+    if (readDecision.current !== 'mark' || isMarkingRead.current) {
+      return
+    }
+
+    isMarkingRead.current = true
+    markReadAttempts.current += 1
+
+    setThreadFlags(threadId, { isRead: true })
+      .then(
+        () => {
+          readDecision.current = 'leave'
+
+          return refresh()
+        },
+        (error: unknown) => {
+          console.error('The thread could not be marked read.', error)
+
+          if (markReadAttempts.current >= 2) {
+            readDecision.current = 'leave'
+          }
+        }
+      )
+      .finally(() => {
+        isMarkingRead.current = false
+      })
     // refresh only reads stable values.
-  }, [thread.data, threadId])
+  }, [thread.data, thread.dataUpdatedAt, threadId])
 
   useEffect(() => {
     if (notice === null) {
@@ -133,8 +211,16 @@ function ThreadContent({
     }
   })
 
+  function startSession(start: SessionStart) {
+    forgetUnsaved(threadId)
+    setRecovered(null)
+    setNotice(null)
+    nextSessionKey.current += 1
+    setSession({ draftId: start.draftId, key: nextSessionKey.current, start })
+  }
+
   function handleSent(result: OutgoingMessage) {
-    setEditing(null)
+    setSession(null)
 
     if (result.state === 'failed') {
       if (result.message !== null) {
@@ -151,7 +237,7 @@ function ThreadContent({
   }
 
   function handleConflict(message: string) {
-    setEditing(null)
+    setSession(null)
     setNotice(message)
     void refresh()
   }
@@ -199,27 +285,32 @@ function ThreadContent({
   function renderThread(data: Thread) {
     const now = new Date()
     const drafts = data.messages.filter((message) => message.state === 'draft')
+    // The draft that the open form edits is shown by the form, not as a row.
     const visible = data.messages.filter(
-      (message) => !(editing?.kind === 'draft' && message.id === editing.id)
+      (message) => message.id !== session?.draftId
     )
     const target = replyTarget(data.messages)
     const activeMailboxes = (me.data?.mailboxes ?? [])
       .filter((mailbox) => mailbox.state === 'active')
       .map((mailbox) => mailbox.address)
     const canSend = activeMailboxes.includes(data.mailbox)
-    const editedDraft =
-      editing?.kind === 'draft'
-        ? data.messages.find((message) => message.id === editing.id)
-        : undefined
 
+    // A reply continues the newest draft of the thread if there is one.
     function startReply() {
       const draft = drafts.at(-1)
 
-      setNotice(null)
-      setEditing(
+      startSession(
         draft === undefined
-          ? { kind: 'reply' }
-          : { id: draft.id, kind: 'draft' }
+          ? {
+              attachments: [],
+              cc: [],
+              draftId: null,
+              replyToMessageId: target?.messageId,
+              subject: replySubject(data.subject),
+              text: '',
+              to: target?.to ?? []
+            }
+          : draftStart(draft)
       )
     }
 
@@ -259,6 +350,24 @@ function ThreadContent({
           ) : null}
         </div>
 
+        {recovered !== null && session === null && canSend ? (
+          <div
+            className="flex flex-col items-start gap-2 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100"
+            role="alert"
+          >
+            <p>Your last changes could not be saved. {recovered.message}</p>
+
+            <Button
+              onClick={() => {
+                startSession(recoveredStart(recovered))
+              }}
+              variant="outline"
+            >
+              Reopen draft
+            </Button>
+          </div>
+        ) : null}
+
         {notice === null ? null : (
           <p
             className="rounded-md bg-accent-soft px-3 py-2 text-sm text-accent"
@@ -271,14 +380,14 @@ function ThreadContent({
         <div className="flex flex-col gap-3">
           {visible.map((message) => (
             <MessageCard
+              canEditDraft={canSend}
               failureNotice={failureNotices[message.id]}
               isExpanded={expanded[message.id] ?? defaultExpanded(data, message)}
               key={message.id}
               message={message}
               now={now}
               onEditDraft={(draft) => {
-                setNotice(null)
-                setEditing({ id: draft.id, kind: 'draft' })
+                startSession(draftStart(draft))
               }}
               onRetried={handleRetried}
               onToggle={() => {
@@ -292,59 +401,44 @@ function ThreadContent({
           ))}
         </div>
 
-        {editing === null && canSend ? (
+        {session === null && canSend ? (
           <div>
             <Button onClick={startReply}>Reply</Button>
           </div>
         ) : null}
 
-        {editing !== null && canSend ? (
+        {session !== null && canSend ? (
           <section
             aria-label="Reply"
             className="rounded-lg border border-border bg-surface p-4"
           >
-            {editedDraft === undefined ? (
-              <ComposeForm
-                from={data.mailbox}
-                initialValues={{
-                  cc: [],
-                  subject: replySubject(data.subject),
-                  text: '',
-                  to: target?.to ?? []
-                }}
-                isFromFixed
-                key="reply"
-                mailboxes={[data.mailbox]}
-                onClose={() => {
-                  setEditing(null)
-                  void refresh()
-                }}
-                onConflict={handleConflict}
-                onSent={handleSent}
-                replyToMessageId={target?.messageId}
-              />
-            ) : (
-              <ComposeForm
-                attachments={editedDraft.attachments}
-                draftId={editedDraft.id}
-                from={data.mailbox}
-                initialValues={{
-                  cc: editedDraft.cc,
-                  subject: editedDraft.subject,
-                  text: editedDraft.text,
-                  to: editedDraft.to
-                }}
-                isFromFixed
-                key={editedDraft.id}
-                mailboxes={[data.mailbox]}
-                onClose={() => {
-                  setEditing(null)
-                  void refresh()
-                }}
-                onConflict={handleConflict}
-                onSent={handleSent}
-              />
-            )}
+            <ComposeForm
+              attachments={session.start.attachments}
+              draftId={session.start.draftId}
+              from={data.mailbox}
+              initialValues={{
+                cc: session.start.cc,
+                subject: session.start.subject,
+                text: session.start.text,
+                to: session.start.to
+              }}
+              isFromFixed
+              key={session.key}
+              mailboxes={[data.mailbox]}
+              onClose={() => {
+                setSession(null)
+                void refresh()
+              }}
+              onConflict={handleConflict}
+              onDraftCreated={(id) => {
+                setSession((current) =>
+                  current === null ? current : { ...current, draftId: id }
+                )
+              }}
+              onSent={handleSent}
+              recoveryKey={threadId}
+              replyToMessageId={session.start.replyToMessageId}
+            />
           </section>
         ) : null}
       </div>

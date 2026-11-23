@@ -54,10 +54,10 @@ export function formatSize(bytes: number): string {
   }
 
   if (bytes < mebibyte) {
-    return `${trimmed(bytes / 1024)} KB`
+    return `${trimmed(bytes / 1024)} KiB`
   }
 
-  return `${trimmed(bytes / mebibyte)} MB`
+  return `${trimmed(bytes / mebibyte)} MiB`
 }
 
 export function invalidAddressMessage(value: string): string {

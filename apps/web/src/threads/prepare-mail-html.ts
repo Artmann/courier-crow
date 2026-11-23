@@ -19,22 +19,56 @@ const baseStyle =
 
 // Elements that can load something or leave the page by themselves, however
 // the sandbox is set.
-const removedElements = 'base, embed, iframe, link, object, script'
+const removedElements =
+  'base, embed, frame, frameset, iframe, link, object, script, track'
 
 const imageElements = 'img, source, video, audio'
+const svgImageElements = 'image, feImage'
 
-// Browsers ignore whitespace and control characters before the scheme.
-function isScriptAddress(address: string): boolean {
-  const cleaned = [...address]
-    .filter((character) => character.charCodeAt(0) > 32)
-    .join('')
-
-  return /^javascript:/i.test(cleaned)
-}
+const allowedLinkProtocols = new Set(['http:', 'https:', 'mailto:'])
 
 const remoteAddress = /^\s*(?:https?:)?\/\//i
 const remoteAddressInList = /(?:https?:)?\/\//i
-const remoteStyleReference = /url\(\s*['"]?\s*(?!data:)|@import/i
+
+// In a value that sets a style: a url() that is not a data URL, image-set(),
+// @import, or a backslash (a CSS escape can spell any of those).
+const remoteStyleReference = /url\(\s*(?!['"]?\s*data:)|image-set\(|@import|\\/i
+
+const remoteUrl = /url\(\s*(?!['"]?\s*data:)[^)]*\)/gi
+const remoteImageSet = /image-set\([^;}]*/gi
+const remoteImport = /@import[^;]*;?/gi
+
+// Browsers ignore whitespace and control characters inside a scheme.
+function withoutControlCharacters(value: string): string {
+  return [...value].filter((character) => character.charCodeAt(0) > 32).join('')
+}
+
+function isAllowedLink(value: string): boolean {
+  try {
+    return allowedLinkProtocols.has(
+      new URL(withoutControlCharacters(value)).protocol
+    )
+  } catch {
+    return false
+  }
+}
+
+// Blanks the remote parts of the text of a style element. Null when the text
+// has a CSS escape: that cannot be read safely, so the block goes.
+function blankRemoteStyle(
+  css: string
+): { blocked: boolean; css: string } | null {
+  if (css.includes('\\')) {
+    return null
+  }
+
+  const blanked = css
+    .replaceAll(remoteImport, '')
+    .replaceAll(remoteImageSet, 'none')
+    .replaceAll(remoteUrl, 'none')
+
+  return { blocked: blanked !== css, css: blanked }
+}
 
 // Prepares the HTML of a received message to be shown in a sandboxed iframe.
 // The parent does the work, because the iframe runs no scripts. Remote images
@@ -56,14 +90,19 @@ export function prepareMailHtml(
   }
 
   for (const element of document.querySelectorAll('meta')) {
-    if (element.hasAttribute('http-equiv')) {
+    if (
+      element.hasAttribute('http-equiv') ||
+      element.getAttribute('name')?.toLowerCase() === 'referrer'
+    ) {
       element.remove()
     }
   }
 
   for (const element of document.querySelectorAll('*')) {
     for (const attribute of [...element.attributes]) {
-      if (attribute.name.toLowerCase().startsWith('on')) {
+      const name = attribute.name.toLowerCase()
+
+      if (name.startsWith('on') || name === 'referrerpolicy') {
         element.removeAttribute(attribute.name)
       }
     }
@@ -77,16 +116,29 @@ export function prepareMailHtml(
     element.removeAttribute('formaction')
   }
 
+  // Only real web and mail links stay. Relative and scheme-less addresses
+  // would resolve against the address of this app.
   for (const element of document.querySelectorAll('a, area')) {
-    const address = element.getAttribute('href')
+    for (const name of ['href', 'xlink:href']) {
+      const value = element.getAttribute(name)
 
-    if (address !== null && isScriptAddress(address)) {
-      element.removeAttribute('href')
+      if (value !== null && !isAllowedLink(value)) {
+        element.removeAttribute(name)
+      }
     }
 
-    if (element.hasAttribute('href')) {
-      element.setAttribute('target', '_blank')
-      element.setAttribute('rel', 'noopener noreferrer')
+    element.removeAttribute('download')
+    element.removeAttribute('ping')
+    element.setAttribute('target', '_blank')
+    element.setAttribute('rel', 'noopener noreferrer')
+  }
+
+  for (const element of document.querySelectorAll('use')) {
+    const value = element.getAttribute('href') ?? element.getAttribute('xlink:href')
+
+    if (value !== null && !value.trim().startsWith('#')) {
+      element.removeAttribute('href')
+      element.removeAttribute('xlink:href')
     }
   }
 
@@ -121,6 +173,20 @@ export function prepareMailHtml(
       }
     }
 
+    for (const element of document.querySelectorAll(svgImageElements)) {
+      for (const name of ['href', 'xlink:href']) {
+        const value = element.getAttribute(name)
+
+        if (value !== null && !/^\s*data:/i.test(value)) {
+          element.removeAttribute(name)
+
+          if (remoteAddress.test(value)) {
+            block()
+          }
+        }
+      }
+    }
+
     for (const element of document.querySelectorAll('input')) {
       const source = element.getAttribute('src')
 
@@ -151,8 +217,13 @@ export function prepareMailHtml(
     }
 
     for (const element of document.querySelectorAll('style')) {
-      if (remoteStyleReference.test(element.textContent)) {
+      const result = blankRemoteStyle(element.textContent)
+
+      if (result === null) {
         element.remove()
+        block()
+      } else if (result.blocked) {
+        element.textContent = result.css
         block()
       }
     }
@@ -166,11 +237,18 @@ export function prepareMailHtml(
     options.allowImages ? policyWithImages : policyWithoutImages
   )
 
+  // A srcdoc document sends the address of this app as referrer to anything
+  // it loads. The mail must not be able to change that.
+  const referrer = document.createElement('meta')
+
+  referrer.setAttribute('name', 'referrer')
+  referrer.setAttribute('content', 'no-referrer')
+
   const style = document.createElement('style')
 
   style.textContent = baseStyle
 
-  document.head.prepend(policy, style)
+  document.head.prepend(policy, referrer, style)
 
   return {
     blockedSomething,

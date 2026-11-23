@@ -1,14 +1,16 @@
-import { afterEach, describe, expect, it } from 'bun:test'
-import { cleanup, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, spyOn } from 'bun:test'
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useLocation } from 'react-router'
+import { Link, useLocation } from 'react-router'
 
 import { AppRoutes } from '../app'
 import { jsonResponse, renderWithProviders } from '../test-utils'
 import {
+  meWith,
   message,
   outgoing,
   pause,
+  refocus,
   serveApi,
   thread,
   writes
@@ -34,6 +36,12 @@ function renderThread(route = '/hello@acme.dev/t1') {
     </>,
     route
   )
+}
+
+function renderThreadWithContainer(options: Parameters<typeof serveApi>[0]) {
+  serveApi(options)
+
+  return renderThread()
 }
 
 async function reply(user: ReturnType<typeof userEvent.setup>) {
@@ -191,7 +199,7 @@ describe('ThreadView', () => {
     expect(screen.getAllByRole('button', { name: 'Details' })).toHaveLength(1)
   })
 
-  it('shows every message of a short thread', async () => {
+  it('expands only the newest message of a short thread too', async () => {
     serveApi({
       thread: () =>
         thread({
@@ -203,7 +211,110 @@ describe('ThreadView', () => {
 
     await screen.findByRole('heading', { name: 'Pricing' })
 
-    expect(screen.getAllByRole('button', { name: 'Details' })).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: 'Details' })).toHaveLength(1)
+  })
+
+  it('shows an invalid date as nothing instead of failing', async () => {
+    serveApi({
+      thread: () => thread({ messages: [message({ createdAt: 'not a date' })] })
+    })
+
+    renderThread()
+
+    expect(await screen.findByRole('heading', { name: 'Pricing' })).not.toBeNull()
+    expect(screen.getByRole('article').querySelector('time')?.textContent).toEqual('')
+  })
+
+  it('marks a thread that was read when opened as unread once and leaves it unread', async () => {
+    const user = userEvent.setup()
+    let isRead = true
+
+    const calls = serveApi({
+      respond: (call) => {
+        if (call.path.endsWith('/flags')) {
+          isRead = Boolean(Reflect.get(Object(call.body), 'isRead'))
+
+          return new Response(null, { status: 204 })
+        }
+
+        return undefined
+      },
+      thread: () => thread({ isRead })
+    })
+
+    renderThread()
+
+    await user.click(await screen.findByRole('button', { name: 'Mark unread' }))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('location').textContent).toEqual('/hello%40acme.dev')
+    })
+    await pause(100)
+
+    expect(calls.filter((call) => call.method === 'POST')).toEqual([
+      { body: { isRead: false }, method: 'POST', path: '/api/threads/t1/flags' }
+    ])
+  })
+
+  it('does not mark a thread read that turns unread while it is open', async () => {
+    let isRead = true
+
+    const calls = serveApi({ thread: () => thread({ isRead }) })
+
+    renderThread()
+
+    await screen.findByRole('heading', { name: 'Pricing' })
+
+    isRead = false
+    await refocus()
+    await pause(150)
+
+    expect(calls.filter((call) => call.method === 'POST')).toEqual([])
+  })
+
+  it('tries again once on the next refresh when marking a thread read fails', async () => {
+    const log = spyOn(console, 'error').mockImplementation(() => undefined)
+    let attempts = 0
+
+    const calls = serveApi({
+      respond: (call) => {
+        if (call.path.endsWith('/flags')) {
+          attempts += 1
+
+          return attempts === 1
+            ? jsonResponse({ message: 'The server is busy.' }, 500)
+            : new Response(null, { status: 204 })
+        }
+
+        return undefined
+      },
+      thread: () => thread({ isRead: false })
+    })
+
+    renderThread()
+
+    await screen.findByRole('heading', { name: 'Pricing' })
+    await waitFor(() => {
+      expect(attempts).toEqual(1)
+    })
+
+    await refocus()
+
+    await waitFor(() => {
+      expect(attempts).toEqual(2)
+    })
+
+    await refocus()
+    await pause(100)
+
+    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(2)
+    expect(
+      log.mock.calls.filter(
+        (call) => call[0] === 'The thread could not be marked read.'
+      )
+    ).toHaveLength(1)
+
+    log.mockRestore()
   })
 
   it('shows the time with the full date as a title', async () => {
@@ -216,7 +327,12 @@ describe('ThreadView', () => {
     const time = screen.getByRole('article').querySelector('time')
 
     expect(time?.getAttribute('datetime')).toEqual('2020-03-01T10:42:00Z')
-    expect(time?.getAttribute('title')).toContain('2020')
+    expect(time?.getAttribute('title')).toEqual(
+      new Date('2020-03-01T10:42:00Z').toLocaleString(undefined, {
+        dateStyle: 'full',
+        timeStyle: 'short'
+      })
+    )
   })
 })
 
@@ -240,7 +356,9 @@ describe('Message display', () => {
     const frame = await screen.findByTitle('Message from Sam Lee')
 
     expect(frame.tagName).toEqual('IFRAME')
-    expect(frame.getAttribute('sandbox')).toEqual('')
+    expect(frame.getAttribute('sandbox')).toEqual(
+      'allow-popups allow-popups-to-escape-sandbox'
+    )
     expect(frame.getAttribute('srcdoc')).toContain('Hello')
     expect(frame.getAttribute('srcdoc')).not.toContain('tracker.test')
 
@@ -373,7 +491,8 @@ describe('Message display', () => {
     const link = await screen.findByRole('link', { name: /quote\.pdf/ })
 
     expect(link.getAttribute('href')).toEqual('/api/attachments/a1')
-    expect(link.textContent).toContain('1.5 KB')
+    expect(link.getAttribute('download')).toEqual('quote.pdf')
+    expect(link.textContent).toContain('1.5 KiB')
   })
 
   it('shows Sending… for a queued message and no actions', async () => {
@@ -537,6 +656,40 @@ describe('Failed messages', () => {
           path: '/api/messages/m2/retry'
         }
       ])
+    })
+  })
+
+  it('shows the confirmation outside the alert, makes the page inert, and keeps the focus somewhere sensible after confirming', async () => {
+    const user = userEvent.setup()
+    let finish: (response: Response) => void = () => undefined
+
+    const { container } = renderThreadWithContainer({
+      respond: (call) =>
+        call.path === '/api/messages/m2/retry'
+          ? new Promise<Response>((resolve) => {
+              finish = resolve
+            })
+          : undefined,
+      thread: () => failedThread(true)
+    })
+
+    await user.click(await screen.findByRole('button', { name: 'Send again' }))
+
+    const dialog = screen.getByRole('dialog', { name: 'Send again?' })
+
+    expect(dialog.closest('[role="alert"]')).toBeNull()
+    expect(container.hasAttribute('inert')).toEqual(true)
+
+    await user.click(within(dialog).getByRole('button', { name: 'Send again' }))
+
+    expect(container.hasAttribute('inert')).toEqual(false)
+
+    // The button that opened the dialog is disabled while the retry runs.
+    expect((await screen.findByRole('article', { name: 'Message from hello@acme.dev' })) === document.activeElement).toEqual(true)
+
+    await act(async () => {
+      finish(jsonResponse(outgoing({ id: 'm2', state: 'sent' })))
+      await pause(50)
     })
   })
 
@@ -814,5 +967,168 @@ describe('Replying', () => {
 
     expect(await screen.findByText('This draft was already sent by Ana.')).not.toBeNull()
     expect(screen.queryByRole('form', { name: 'New message' })).toBeNull()
+  })
+})
+
+const ownDraft = (overrides: Parameters<typeof message>[0] = {}) =>
+  message({
+    from: { address: 'hello@acme.dev', name: null },
+    id: 'd1',
+    state: 'draft',
+    subject: 'Re: Pricing',
+    text: 'Thanks',
+    to: ['sam@lee.co'],
+    ...overrides
+  })
+
+describe('The form of a compose session', () => {
+  it('does not show the draft of the open reply as a second draft after a refresh', async () => {
+    const user = userEvent.setup()
+    let hasDraft = false
+
+    const calls = serveApi({
+      respond: (call) =>
+        call.method === 'GET' ? undefined : jsonResponse(outgoing()),
+      thread: () =>
+        hasDraft ? thread({ messages: [message(), ownDraft()] }) : thread()
+    })
+
+    renderThread()
+
+    const form = await reply(user)
+
+    await user.type(within(form).getByLabelText('Message'), 'Thanks')
+    await waitFor(() => {
+      expect(writes(calls)).toContain('POST /api/mailboxes/hello@acme.dev/drafts')
+    })
+
+    hasDraft = true
+    await refocus()
+    await pause(100)
+
+    expect(screen.queryByRole('button', { name: 'Edit draft' })).toBeNull()
+    expect(
+      (screen.getByLabelText('Message') as HTMLTextAreaElement).value
+    ).toEqual('Thanks')
+  })
+
+  it('keeps the form when its draft disappears from a refresh and shows the API message on save', async () => {
+    const user = userEvent.setup()
+    let hasDraft = true
+
+    serveApi({
+      respond: (call) =>
+        call.method === 'PUT'
+          ? jsonResponse({ message: 'This draft was already sent by Ana.' }, 409)
+          : undefined,
+      thread: () =>
+        hasDraft
+          ? thread({ messages: [message(), ownDraft({ id: 'm2' })] })
+          : thread()
+    })
+
+    renderThread()
+
+    await user.click(await screen.findByRole('button', { name: 'Edit draft' }))
+
+    hasDraft = false
+    await refocus()
+    await pause(100)
+
+    const text = screen.getByLabelText('Message') as HTMLTextAreaElement
+
+    expect(text.value).toEqual('Thanks')
+
+    await user.type(text, '!')
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+
+    expect(await screen.findByText('This draft was already sent by Ana.')).not.toBeNull()
+    expect(screen.queryByRole('form', { name: 'New message' })).toBeNull()
+  })
+
+  it('does not lose the text when the last save fails on the way out, and reopens it', async () => {
+    const user = userEvent.setup()
+
+    serveApi({
+      respond: (call) => {
+        if (call.method === 'POST') {
+          return jsonResponse(outgoing())
+        }
+
+        if (call.method === 'PUT') {
+          return jsonResponse({ message: 'The server is busy.' }, 503)
+        }
+
+        return undefined
+      },
+      thread: () => thread()
+    })
+
+    renderWithProviders(
+      <>
+        <AppRoutes />
+        <Link to="/hello%40acme.dev/t1">Go to thread</Link>
+        <Location />
+      </>,
+      '/hello@acme.dev/t1'
+    )
+
+    const form = await reply(user)
+
+    await user.type(within(form).getByLabelText('Message'), 'Hel')
+    await user.type(within(form).getByLabelText('Message'), 'lo')
+
+    // Leaves the thread before the pending save.
+    await user.click(screen.getByRole('link', { name: 'Back to hello@acme.dev' }))
+    await waitFor(() => {
+      expect(screen.getByTestId('location').textContent).toEqual('/hello%40acme.dev')
+    })
+    await pause(50)
+    await user.click(screen.getByRole('link', { name: 'Go to thread' }))
+
+    expect(
+      await screen.findByText('Your last changes could not be saved. The server is busy.')
+    ).not.toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Reopen draft' }))
+
+    expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toEqual(
+      'Hello'
+    )
+    expect(screen.queryByRole('button', { name: 'Reopen draft' })).toBeNull()
+  })
+
+  it('shows the draft of an archived mailbox read-only', async () => {
+    serveApi({
+      me: meWith([{ address: 'hello@acme.dev', state: 'archived', unreadCount: 0 }]),
+      thread: () => thread({ messages: [message(), ownDraft({ text: 'Half a thought' })] })
+    })
+
+    renderThread()
+
+    expect(
+      await screen.findByText(
+        'This mailbox is archived. Drafts can be read but not sent.'
+      )
+    ).not.toBeNull()
+    expect(screen.getByText('Half a thought')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Edit draft' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Reply' })).toBeNull()
+  })
+
+  it('opens links of an HTML message in a new tab without an opener', async () => {
+    serveApi({
+      thread: () =>
+        thread({
+          messages: [message({ html: '<a href="https://acme.dev/pay">Pay</a>' })]
+        })
+    })
+
+    renderThread()
+
+    const srcdoc = (await screen.findByTitle('Message from Sam Lee')).getAttribute('srcdoc')
+
+    expect(srcdoc).toContain('target="_blank"')
+    expect(srcdoc).toContain('rel="noopener noreferrer"')
   })
 })

@@ -233,4 +233,156 @@ describe('prepareMailHtml', () => {
     expect(document.querySelector('h1')?.textContent).toEqual('Your payout')
     expect(document.querySelector('b')?.textContent).toEqual('Sam')
   })
+
+  it('puts the content security policy first and the referrer policy second', () => {
+    const { document } = prepare('<meta name="referrer" content="unsafe-url"><p>x</p>')
+
+    const [first, second] = [...document.head.children]
+
+    expect(first?.getAttribute('http-equiv')).toEqual('Content-Security-Policy')
+    expect(second?.getAttribute('name')).toEqual('referrer')
+    expect(second?.getAttribute('content')).toEqual('no-referrer')
+    expect(document.querySelectorAll('meta[name="referrer"]')).toHaveLength(1)
+  })
+
+  it('removes referrerpolicy attributes', () => {
+    const { document } = prepare(
+      '<img referrerpolicy="unsafe-url" src="data:image/gif;base64,R0lGOD"><a href="https://a.test" referrerpolicy="unsafe-url">a</a>',
+      true
+    )
+
+    expect(document.querySelector('[referrerpolicy]')).toBeNull()
+  })
+})
+
+describe('prepareMailHtml links', () => {
+  function hrefs(html: string): (string | null)[] {
+    return [...prepare(html).document.querySelectorAll('a')].map((link) =>
+      link.getAttribute('href')
+    )
+  }
+
+  it('keeps http, https and mailto links only', () => {
+    expect(
+      hrefs(
+        [
+          '<a href="http://a.test/x">1</a>',
+          '<a href="https://a.test/x">2</a>',
+          '<a href="mailto:sam@lee.co">3</a>',
+          '<a href="data:text/html,<p>x</p>">4</a>',
+          '<a href="javascript:alert(1)">5</a>',
+          '<a href="vbscript:msgbox(1)">6</a>',
+          '<a href="/relative/path">7</a>',
+          '<a href="//host.test/x">8</a>',
+          '<a href="page.html">9</a>',
+          '<a href="  JAVA\tSCRIPT:alert(1)">10</a>'
+        ].join('')
+      )
+    ).toEqual([
+      'http://a.test/x',
+      'https://a.test/x',
+      'mailto:sam@lee.co',
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ])
+  })
+
+  it('removes xlink:href that is not an allowed link', () => {
+    const { document } = prepare(
+      '<svg><a xlink:href="javascript:alert(1)"><text>x</text></a><a xlink:href="https://a.test/ok"><text>y</text></a></svg>'
+    )
+
+    const links = [...document.querySelectorAll('a')]
+
+    expect(links[0]?.getAttribute('xlink:href')).toBeNull()
+    expect(links[1]?.getAttribute('xlink:href')).toEqual('https://a.test/ok')
+  })
+
+  it('removes ping, download and referrerpolicy from links', () => {
+    const { document } = prepare(
+      '<a href="https://a.test" ping="https://t.test/p" download="x" referrerpolicy="unsafe-url">a</a>'
+    )
+
+    const link = document.querySelector('a')
+
+    expect(link?.hasAttribute('ping')).toEqual(false)
+    expect(link?.hasAttribute('download')).toEqual(false)
+    expect(link?.hasAttribute('referrerpolicy')).toEqual(false)
+  })
+
+  it('opens every link, also an svg link, in a new tab without an opener', () => {
+    const { document } = prepare(
+      '<a href="https://a.test">a</a><a>no href</a><map><area href="https://a.test"></map><svg><a xlink:href="https://a.test"><text>x</text></a></svg>'
+    )
+
+    const elements = [...document.querySelectorAll('a, area')]
+
+    expect(elements).toHaveLength(4)
+
+    for (const element of elements) {
+      expect(element.getAttribute('target')).toEqual('_blank')
+      expect(element.getAttribute('rel')).toEqual('noopener noreferrer')
+    }
+  })
+})
+
+describe('prepareMailHtml more remote content', () => {
+  it('removes track, frame and frameset elements', () => {
+    const { document } = prepare(
+      '<video><track src="https://a.test/t.vtt"></video><frameset><frame src="https://a.test/f"></frameset>'
+    )
+
+    expect(document.querySelector('track')).toBeNull()
+    expect(document.querySelector('frame')).toBeNull()
+    expect(document.querySelector('frameset')).toBeNull()
+  })
+
+  it('removes remote references of svg image, use and feImage', () => {
+    const { blockedSomething, document } = prepare(
+      '<svg><image href="https://a.test/i.png"></image><image xlink:href="https://a.test/j.png"></image><use href="https://a.test/s.svg#a"></use><filter><feImage href="https://a.test/k.png"></feImage></filter></svg>'
+    )
+
+    expect(blockedSomething).toEqual(true)
+    expect(document.querySelectorAll('[href], [xlink\\:href]')).toHaveLength(0)
+  })
+
+  it('treats image-set() in an inline style as remote', () => {
+    const { blockedSomething, document } = prepare(
+      '<div style="background: image-set(\'https://a.test/a.png\' 1x)">x</div>'
+    )
+
+    expect(blockedSomething).toEqual(true)
+    expect(document.querySelector('div')?.hasAttribute('style')).toEqual(false)
+  })
+
+  it('treats a CSS escape in a style as remote', () => {
+    const { blockedSomething, document } = prepare(
+      '<div style="background: \\75rl(https://a.test/a.png)">x</div><style>p { background: \\75 rl(https://a.test/b.png) }</style>'
+    )
+
+    expect(blockedSomething).toEqual(true)
+    expect(document.querySelector('div')?.hasAttribute('style')).toEqual(false)
+    expect(document.documentElement.outerHTML).not.toContain('b.png')
+  })
+
+  it('keeps a style block and blanks only its remote parts', () => {
+    const { blockedSomething, document } = prepare(
+      '<style>@import url("https://a.test/x.css"); p { color: red; background: url(https://a.test/bg.png) } .logo { background: url(data:image/gif;base64,R0lGOD) } .set { background: image-set("https://a.test/a.png" 1x); color: blue }</style><p>x</p>'
+    )
+
+    const css = [...document.querySelectorAll('style')]
+      .map((element) => element.textContent)
+      .join('\n')
+
+    expect(blockedSomething).toEqual(true)
+    expect(css).not.toContain('a.test')
+    expect(css).toContain('color: red')
+    expect(css).toContain('data:image/gif')
+    expect(css).toContain('color: blue')
+  })
 })

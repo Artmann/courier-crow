@@ -4,16 +4,14 @@ import type { DragEvent, KeyboardEvent } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { Controller, useForm } from 'react-hook-form'
 
-import { sendDraft, uploadAttachment, type UploadFile } from '../api/actions'
+import { sendDraft, type UploadFile } from '../api/actions'
 import { ApiError } from '../api/client'
 import type { Attachment, DraftBody, OutgoingMessage } from '../api/types'
-import {
-  attachmentLimitMessage,
-  commitRecipients,
-  formatSize
-} from './compose-helpers'
+import { commitRecipients, formatSize } from './compose-helpers'
 import { DraftSaver, type SaverStatus } from './draft-saver'
 import { RecipientField } from './recipient-field'
+import { rememberUnsaved } from './unsaved-drafts'
+import { useAttachments } from './use-attachments'
 
 type ComposeFormProps = {
   attachments?: Attachment[]
@@ -35,7 +33,12 @@ type ComposeFormProps = {
   onClose: () => void
   // The draft was sent by someone else, or is gone.
   onConflict: (message: string) => void
+  // The draft exists on the server now.
+  onDraftCreated?: (id: string) => void
   onSent: (result: OutgoingMessage) => void
+  // Where to keep what was typed when the last save fails as the form goes
+  // away. The page reads it again from there.
+  recoveryKey: string
   replyToMessageId?: string | undefined
   uploadFile?: UploadFile
 }
@@ -55,17 +58,6 @@ type Pending = {
 
 type RecipientName = 'cc' | 'to'
 
-// A file that is uploading, uploaded or failed. "attachment" is set once the
-// upload is done.
-type UploadEntry = {
-  attachment: Attachment | null
-  error: string | null
-  filename: string
-  key: string
-  progress: number
-  sizeInBytes: number
-}
-
 const defaultDelayInMilliseconds = 2000
 
 const selectClassName =
@@ -81,9 +73,11 @@ export function ComposeForm({
   mailboxes,
   onClose,
   onConflict,
+  onDraftCreated,
   onSent,
+  recoveryKey,
   replyToMessageId,
-  uploadFile = uploadAttachment
+  uploadFile
 }: ComposeFormProps) {
   const form = useForm<ComposeValues>({
     defaultValues: {
@@ -96,19 +90,8 @@ export function ComposeForm({
   })
 
   const [dragging, setDragging] = useState(false)
-  const [entries, setEntries] = useState<UploadEntry[]>(() =>
-    attachments.map((attachment) => ({
-      attachment,
-      error: null,
-      filename: attachment.filename,
-      key: attachment.id,
-      progress: 1,
-      sizeInBytes: attachment.sizeInBytes
-    }))
-  )
   const [hasDraft, setHasDraft] = useState(draftId !== null)
   const [isSending, setIsSending] = useState(false)
-  const [limitError, setLimitError] = useState<string | null>(null)
   const [pending, setPending] = useState<Pending>({ cc: '', to: '' })
   const [recipientErrors, setRecipientErrors] = useState<
     Partial<Record<RecipientName, string | null>>
@@ -117,11 +100,35 @@ export function ComposeForm({
   const [saveStatus, setSaveStatus] = useState<SaverStatus>('idle')
   const [sendError, setSendError] = useState<string | null>(null)
 
-  const entriesReference = useRef(entries)
-  const nextKey = useRef(0)
+  // Set while a send is under way. A state update is too late to stop a second
+  // click or key repeat in the same moment.
+  const isSendingReference = useRef(false)
   const pendingReference = useRef(pending)
+  const reportedDraft = useRef(draftId)
 
   pendingReference.current = pending
+
+  const files = useAttachments({
+    attachments,
+    getAddress: () => form.getValues('from'),
+    onChanged: () => {
+      saver.markChanged()
+    },
+    uploadFile
+  })
+
+  // What the draft holds now, as the saver sends it and as a recovery keeps it.
+  function snapshot() {
+    const values = form.getValues()
+
+    return {
+      attachments: files.attachments(),
+      cc: values.cc,
+      subject: values.subject,
+      text: values.text,
+      to: values.to
+    }
+  }
 
   const [saver] = useState(
     () =>
@@ -130,17 +137,15 @@ export function ComposeForm({
         draftId,
         getAddress: () => form.getValues('from'),
         getBody: (): DraftBody => {
-          const values = form.getValues()
+          const current = snapshot()
 
           return {
-            attachmentIds: entriesReference.current.flatMap((entry) =>
-              entry.attachment === null ? [] : [entry.attachment.id]
-            ),
-            cc: values.cc,
+            attachmentIds: current.attachments.map((item) => item.id),
+            cc: current.cc,
             ...(replyToMessageId === undefined ? {} : { replyToMessageId }),
-            subject: values.subject,
-            text: values.text,
-            to: values.to
+            subject: current.subject,
+            text: current.text,
+            to: current.to
           }
         },
         onConflict,
@@ -148,6 +153,11 @@ export function ComposeForm({
           setSaveStatus(status)
           setSaveMessage(message ?? null)
           setHasDraft(saver.draftId !== null)
+
+          if (saver.draftId !== null && saver.draftId !== reportedDraft.current) {
+            reportedDraft.current = saver.draftId
+            onDraftCreated?.(saver.draftId)
+          }
         }
       })
   )
@@ -188,128 +198,32 @@ export function ComposeForm({
         }
       }
 
-      const hasChanges = saver.hasUnsavedChanges
+      // The last save. If it fails the text is kept in memory, and the page
+      // offers it again.
+      const lastText = snapshot()
 
-      saver.dispose()
-
-      if (hasChanges) {
-        void saver.flush().catch(() => undefined)
-      }
+      saver.disposeAndFlush().catch((error: unknown) => {
+        rememberUnsaved(recoveryKey, {
+          ...lastText,
+          draftId: saver.draftId,
+          message:
+            error instanceof Error
+              ? error.message
+              : 'The draft could not be saved. Try again.',
+          replyToMessageId
+        })
+      })
     }
-  }, [form, saver])
+    // snapshot and the props it reads are the ones of the first render.
+  }, [form, recoveryKey, saver])
 
   useEffect(() => {
     form.setFocus(initialValues.to.length > 0 ? 'text' : 'to')
     // Only when the form opens.
   }, [])
 
-  const isUploading = entries.some(
-    (entry) => entry.attachment === null && entry.error === null
-  )
-  const isFromLocked = isFromFixed || hasDraft || entries.length > 0
-  const isSendDisabled = isSending || isUploading || saveStatus === 'saving'
-
-  function updateEntries(change: (current: UploadEntry[]) => UploadEntry[]) {
-    entriesReference.current = change(entriesReference.current)
-    setEntries(entriesReference.current)
-  }
-
-  function addFiles(files: File[]) {
-    if (files.length === 0) {
-      return
-    }
-
-    const attached = entriesReference.current.reduce(
-      (sum, entry) => sum + entry.sizeInBytes,
-      0
-    )
-    const added = files.reduce((sum, file) => sum + file.size, 0)
-    const message = attachmentLimitMessage(attached + added)
-
-    setLimitError(message)
-
-    if (message !== null) {
-      return
-    }
-
-    const address = form.getValues('from')
-
-    for (const file of files) {
-      nextKey.current += 1
-
-      const key = `upload-${nextKey.current}`
-
-      updateEntries((current) => [
-        ...current,
-        {
-          attachment: null,
-          error: null,
-          filename: file.name,
-          key,
-          progress: 0,
-          sizeInBytes: file.size
-        }
-      ])
-
-      void uploadFile(address, file, (progress) => {
-        updateEntries((current) =>
-          current.map((entry) =>
-            entry.key === key ? { ...entry, progress } : entry
-          )
-        )
-      }).then(
-        ({ id }) => {
-          if (!entriesReference.current.some((entry) => entry.key === key)) {
-            return
-          }
-
-          updateEntries((current) =>
-            current.map((entry) =>
-              entry.key === key
-                ? {
-                    ...entry,
-                    attachment: {
-                      contentType: file.type,
-                      filename: file.name,
-                      id,
-                      sizeInBytes: file.size
-                    },
-                    progress: 1
-                  }
-                : entry
-            )
-          )
-          saver.markChanged()
-        },
-        (error: unknown) => {
-          updateEntries((current) =>
-            current.map((entry) =>
-              entry.key === key
-                ? {
-                    ...entry,
-                    error:
-                      error instanceof Error
-                        ? error.message
-                        : 'The file could not be uploaded. Try again.'
-                  }
-                : entry
-            )
-          )
-        }
-      )
-    }
-  }
-
-  function removeEntry(key: string) {
-    const entry = entriesReference.current.find((item) => item.key === key)
-
-    updateEntries((current) => current.filter((item) => item.key !== key))
-    setLimitError(null)
-
-    if (entry?.attachment !== null) {
-      saver.markChanged()
-    }
-  }
+  const isFromLocked = isFromFixed || hasDraft || files.entries.length > 0
+  const isSendDisabled = isSending || files.isUploading || saveStatus === 'saving'
 
   // Turns what is typed in the To or Cc input into recipients. False when
   // some of it is not an address.
@@ -359,14 +273,24 @@ export function ComposeForm({
   }
 
   async function submit() {
-    const isToValid = commitPending('to')
-    const isCcValid = commitPending('cc')
-
-    if (!isToValid || !isCcValid) {
+    if (isSendingReference.current) {
       return
     }
 
-    await form.handleSubmit(send)()
+    isSendingReference.current = true
+
+    try {
+      const isToValid = commitPending('to')
+      const isCcValid = commitPending('cc')
+
+      if (!isToValid || !isCcValid) {
+        return
+      }
+
+      await form.handleSubmit(send)()
+    } finally {
+      isSendingReference.current = false
+    }
   }
 
   async function close() {
@@ -399,7 +323,7 @@ export function ComposeForm({
   function handleDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault()
     setDragging(false)
-    addFiles([...event.dataTransfer.files])
+    files.add([...event.dataTransfer.files])
   }
 
   function recipientField(name: RecipientName, label: string) {
@@ -524,7 +448,7 @@ export function ComposeForm({
             className="sr-only"
             multiple
             onChange={(event) => {
-              addFiles([...(event.target.files ?? [])])
+              files.add([...(event.target.files ?? [])])
               event.target.value = ''
             }}
             type="file"
@@ -535,15 +459,15 @@ export function ComposeForm({
           Or drop files here. Up to 25 MiB in total.
         </p>
 
-        {limitError === null ? null : (
+        {files.limitError === null ? null : (
           <p className="text-sm text-red-700 dark:text-red-300" role="alert">
-            {limitError}
+            {files.limitError}
           </p>
         )}
 
-        {entries.length > 0 ? (
+        {files.entries.length > 0 ? (
           <ul aria-label="Attached files" className="flex flex-col gap-2">
-            {entries.map((entry) => (
+            {files.entries.map((entry) => (
               <li
                 className="flex items-center gap-2 rounded-md bg-muted px-3 py-1.5 text-sm"
                 key={entry.key}
@@ -581,7 +505,7 @@ export function ComposeForm({
                   aria-label={`Remove ${entry.filename}`}
                   className="inline-flex size-11 shrink-0 items-center justify-center rounded-md outline-none hover:bg-border focus-visible:ring-2 focus-visible:ring-accent md:size-8"
                   onClick={() => {
-                    removeEntry(entry.key)
+                    files.remove(entry.key)
                   }}
                   type="button"
                 >

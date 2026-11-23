@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 
 type DialogProps = {
   // The buttons. The first one gets the focus when the dialog opens.
@@ -12,8 +13,11 @@ type DialogProps = {
 
 const focusable = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
-// A modal dialog. Focus moves into it when it opens, stays inside while it is
-// open and goes back to where it was when it closes. Escape closes it.
+// A modal dialog. It is drawn straight in the body, outside whatever opened
+// it, and the rest of the page is inert while it is open. Focus moves into it
+// when it opens, stays inside while it is open and goes back to where it was
+// when it closes, or to the nearest element that can take focus if that one
+// cannot any more. Escape closes it.
 export function Dialog({
   children,
   description,
@@ -25,10 +29,19 @@ export function Dialog({
     return null
   }
 
-  return (
+  return createPortal(
     <OpenDialog description={description} onClose={onClose} title={title}>
       {children}
-    </OpenDialog>
+    </OpenDialog>,
+    document.body
+  )
+}
+
+function canTakeFocus(element: Element): element is HTMLElement {
+  return (
+    element instanceof HTMLElement &&
+    element.isConnected &&
+    !element.hasAttribute('disabled')
   )
 }
 
@@ -40,16 +53,42 @@ function OpenDialog({
 }: Omit<DialogProps, 'open'>) {
   const descriptionId = useId()
   const titleId = useId()
+  const overlay = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
+    // Read before the page goes inert, which takes the focus away.
     const previous = document.activeElement
+    const inerted: Element[] = []
+
+    for (const child of document.body.children) {
+      if (child !== overlay.current && !child.hasAttribute('inert')) {
+        child.setAttribute('inert', '')
+        inerted.push(child)
+      }
+    }
 
     panel.current?.querySelector<HTMLElement>(focusable)?.focus()
 
     return () => {
-      if (previous instanceof HTMLElement && previous.isConnected) {
+      for (const child of inerted) {
+        child.removeAttribute('inert')
+      }
+
+      if (previous === null) {
+        return
+      }
+
+      if (canTakeFocus(previous)) {
         previous.focus()
+
+        return
+      }
+
+      const fallback = previous.closest('[tabindex="-1"]')
+
+      if (fallback !== null && canTakeFocus(fallback)) {
+        fallback.focus()
       }
     }
   }, [])
@@ -89,6 +128,7 @@ function OpenDialog({
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-foreground/40 p-4 sm:items-center"
       onKeyDown={handleKeyDown}
+      ref={overlay}
       role="presentation"
     >
       <div

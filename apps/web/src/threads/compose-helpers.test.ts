@@ -38,9 +38,9 @@ describe('formatSize', () => {
   it('writes sizes for people', () => {
     expect(formatSize(0)).toEqual('0 B')
     expect(formatSize(512)).toEqual('512 B')
-    expect(formatSize(1536)).toEqual('1.5 KB')
-    expect(formatSize(10 * 1024)).toEqual('10 KB')
-    expect(formatSize(3 * 1024 * 1024)).toEqual('3 MB')
+    expect(formatSize(1536)).toEqual('1.5 KiB')
+    expect(formatSize(10 * 1024)).toEqual('10 KiB')
+    expect(formatSize(3 * 1024 * 1024)).toEqual('3 MiB')
   })
 })
 

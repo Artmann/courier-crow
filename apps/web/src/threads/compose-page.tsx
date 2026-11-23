@@ -8,6 +8,7 @@ import type { OutgoingMessage } from '../api/types'
 import { mailboxPath, threadPath } from '../paths'
 import { ComposeForm } from './compose-form'
 import { BackLink, type ThreadLocationState } from './thread-view'
+import { forgetUnsaved, readUnsaved } from './unsaved-drafts'
 
 // Writing a new message, as its own screen: full screen on a phone, the third
 // pane from md up.
@@ -22,6 +23,17 @@ export function ComposePage() {
   invariant(me.data, 'The shell only renders routes once /api/me has loaded.')
 
   const currentAddress = address
+  const recoveryKey = `compose:${address}`
+
+  // What was typed here when the last save failed on the way out. It is taken
+  // once and opens the form again.
+  const [recovered] = useState(() => {
+    const found = readUnsaved(recoveryKey)
+
+    forgetUnsaved(recoveryKey)
+
+    return found
+  })
   const active = me.data.mailboxes
     .filter((mailbox) => mailbox.state === 'active')
     .map((mailbox) => mailbox.address)
@@ -35,7 +47,7 @@ export function ComposePage() {
         : { notice: 'Sent.' }
 
     void queryClient.invalidateQueries({ queryKey: ['threads'] })
-    void navigate(threadPath(currentAddress,result.threadId), { state })
+    void navigate(threadPath(currentAddress, result.threadId), { state })
   }
 
   return (
@@ -57,10 +69,23 @@ export function ComposePage() {
             mailbox back to mail.config.ts and deploy.
           </p>
         ) : (
-          <div className="rounded-lg border border-border bg-surface p-4">
+          <div className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
+            {recovered === undefined ? null : (
+              <p className="text-sm text-red-700 dark:text-red-300" role="alert">
+                Your last changes could not be saved. {recovered.message}
+              </p>
+            )}
+
             <ComposeForm
+              attachments={recovered?.attachments ?? []}
+              draftId={recovered?.draftId ?? null}
               from={active.includes(address) ? address : (active[0] ?? address)}
-              initialValues={{ cc: [], subject: '', text: '', to: [] }}
+              initialValues={{
+                cc: recovered?.cc ?? [],
+                subject: recovered?.subject ?? '',
+                text: recovered?.text ?? '',
+                to: recovered?.to ?? []
+              }}
               isFromFixed={false}
               mailboxes={active}
               onClose={() => {
@@ -69,6 +94,8 @@ export function ComposePage() {
               }}
               onConflict={setConflict}
               onSent={handleSent}
+              recoveryKey={recoveryKey}
+              replyToMessageId={recovered?.replyToMessageId}
             />
           </div>
         )}

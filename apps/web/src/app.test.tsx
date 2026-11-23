@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { act, screen } from '@testing-library/react'
-import { useLocation } from 'react-router'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, render, screen } from '@testing-library/react'
+import { MemoryRouter, useLocation } from 'react-router'
 
 import { AppRoutes } from './app'
 import type { Me } from './api/types'
@@ -136,6 +137,60 @@ describe('AppRoutes', () => {
     expect(screen.getByRole('navigation', { name: 'Mailboxes' })).not.toBeNull()
     expect(screen.getByText('No mail in hello@acme.dev yet.')).not.toBeNull()
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+  })
+
+  it('polls /api/me once a minute however many components read it', async () => {
+    let calls = 0
+
+    mockFetch((url) => {
+      if (url.pathname === '/api/me') {
+        calls += 1
+
+        return jsonResponse(
+          me([{ address: 'hello@acme.dev', state: 'active', unreadCount: 0 }])
+        )
+      }
+
+      if (url.pathname === '/api/threads/t1') {
+        return jsonResponse({
+          id: 't1',
+          isArchived: false,
+          isRead: true,
+          mailbox: 'hello@acme.dev',
+          messages: [],
+          subject: 'Pricing'
+        })
+      }
+
+      return jsonResponse({ nextCursor: null, threads: [] })
+    })
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } }
+    })
+
+    // The shell, the mailbox route and the thread view all read /api/me.
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/hello@acme.dev/t1']}>
+          <AppRoutes />
+        </MemoryRouter>
+      </QueryClientProvider>
+    )
+
+    await screen.findByRole('heading', { name: 'Pricing' })
+
+    const observers = client.getQueryCache().find({ queryKey: ['me'] })?.observers ?? []
+    const polling = observers.filter(
+      (observer) => typeof observer.options.refetchInterval === 'number'
+    )
+
+    // Several components read the query, and exactly one of them polls it, so
+    // there is one request a minute and not one per component.
+    expect(observers.length).toBeGreaterThan(1)
+    expect(polling).toHaveLength(1)
+    expect(polling[0]?.options.refetchInterval).toEqual(60_000)
+    expect(calls).toBeGreaterThan(0)
   })
 
   it('shows the message of a failed /api/me request', async () => {

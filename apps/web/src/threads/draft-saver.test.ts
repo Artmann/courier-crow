@@ -201,6 +201,80 @@ describe('DraftSaver', () => {
     saver.dispose()
   })
 
+  it('rejects a flush after a conflict without another request, and reports the conflict once', async () => {
+    let calls = 0
+
+    mockFetch((_url, init) => {
+      calls += 1
+
+      return init?.method === 'PUT'
+        ? jsonResponse({ message: 'This draft was already sent.' }, 409)
+        : jsonResponse(outgoing())
+    })
+
+    const { conflicts, saver } = setup()
+
+    saver.markChanged()
+    await pause(10)
+    saver.markChanged()
+    await pause(80)
+
+    await expect(saver.flush()).rejects.toThrow('This draft was already sent.')
+    await expect(saver.flush()).rejects.toThrow('This draft was already sent.')
+
+    expect(calls).toEqual(2)
+    expect(conflicts).toEqual(['This draft was already sent.'])
+
+    saver.dispose()
+  })
+
+  it('does nothing after it is disposed, except the last save that dispose asks for', async () => {
+    const calls: string[] = []
+
+    mockFetch((url, init) => {
+      calls.push(`${init?.method ?? 'GET'} ${url.pathname}`)
+
+      return jsonResponse(outgoing())
+    })
+
+    const { saver } = setup(10)
+
+    saver.markChanged()
+    await pause(20)
+    saver.markChanged()
+
+    await saver.disposeAndFlush()
+
+    expect(calls).toEqual([
+      'POST /api/mailboxes/hello%40acme.dev/drafts',
+      'PUT /api/drafts/d1'
+    ])
+
+    saver.markChanged()
+    await pause(50)
+
+    await expect(saver.flush()).resolves.toEqual('d1')
+    expect(calls).toHaveLength(2)
+  })
+
+  it('does not create a draft when it is disposed before the first change', async () => {
+    const calls: string[] = []
+
+    mockFetch((url, init) => {
+      calls.push(`${init?.method ?? 'GET'} ${url.pathname}`)
+
+      return jsonResponse(outgoing())
+    })
+
+    const { saver } = setup(10)
+
+    await saver.disposeAndFlush()
+    saver.markChanged()
+    await pause(50)
+
+    expect(calls).toEqual([])
+  })
+
   it('shows an error status when a save fails and saves again on the next change', async () => {
     let fail = true
 

@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, mock } from 'bun:test'
 
 import { jsonResponse } from '../test-utils'
-import { ApiError, apiFetch } from './client'
+import { ApiError, apiFetch, resetReloadState } from './client'
 
 const originalFetch = globalThis.fetch
 const originalReload = window.location.reload
 
 afterEach(() => {
+  resetReloadState()
   window.sessionStorage.clear()
   Reflect.set(globalThis, 'fetch', originalFetch)
   Reflect.set(window.location, 'reload', originalReload)
@@ -107,6 +108,9 @@ describe('apiFetch', () => {
 
     expect(await settlesWithin(apiFetch('/api/me'))).toEqual(false)
 
+    // The page that was reloaded starts again, and the session is still bad.
+    resetReloadState()
+
     const error = await apiFetch('/api/me').catch((caught: unknown) => caught)
 
     expect(reload).toHaveBeenCalledTimes(1)
@@ -116,6 +120,44 @@ describe('apiFetch', () => {
         'Your session could not be refreshed. Reload the page or sign in again.',
       status: 401
     })
+  })
+
+  it('shows the session error instead of reloading when sessionStorage is not available', async () => {
+    const reload = stubReload()
+    const original = Object.getOwnPropertyDescriptor(window, 'sessionStorage')
+
+    Object.defineProperty(window, 'sessionStorage', {
+      configurable: true,
+      get() {
+        throw new Error('Storage is blocked.')
+      }
+    })
+
+    stubFetch(() => Promise.resolve(jsonResponse({}, 401)))
+
+    try {
+      const error = await apiFetch('/api/me').catch((caught: unknown) => caught)
+
+      expect(reload).not.toHaveBeenCalled()
+      expect(error).toMatchObject({ status: 401 })
+    } finally {
+      if (original !== undefined) {
+        Object.defineProperty(window, 'sessionStorage', original)
+      }
+    }
+  })
+
+  it('lets a second 401 on the same page wait for the reload instead of showing an error', async () => {
+    const reload = stubReload()
+
+    stubFetch(() => Promise.resolve(jsonResponse({}, 401)))
+
+    const first = apiFetch('/api/me')
+    const second = apiFetch('/api/threads/t1')
+
+    expect(await settlesWithin(first)).toEqual(false)
+    expect(await settlesWithin(second)).toEqual(false)
+    expect(reload).toHaveBeenCalledTimes(1)
   })
 
   it('maps a 200 that is not JSON to an ApiError', async () => {

@@ -1,3 +1,5 @@
+import { act } from '@testing-library/react'
+
 import type {
   Me,
   Message,
@@ -75,6 +77,15 @@ export function outgoing(overrides: Partial<OutgoingMessage> = {}): OutgoingMess
 
 export function pause(milliseconds: number) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds))
+}
+
+// What happens when the reader comes back to the tab: stale queries refetch.
+// Waits long enough for the refetch to finish.
+export async function refocus() {
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+    await pause(100)
+  })
 }
 
 // Serves /api/me and the thread. Everything the person does is recorded in

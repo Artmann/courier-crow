@@ -9,10 +9,12 @@ import { AttachmentList } from './attachment-list'
 import { HtmlFrame } from './html-frame'
 
 type MessageCardProps = {
-  isExpanded: boolean
-  message: Message
+  // False in an archived mailbox, where a draft can be read but not sent.
+  canEditDraft: boolean
   // The text the API gave when this message failed to send, if it is known.
   failureNotice?: string | undefined
+  isExpanded: boolean
+  message: Message
   now: Date
   onEditDraft: (message: Message) => void
   onRetried: (result: OutgoingMessage) => void
@@ -24,6 +26,7 @@ type CheckResult = 'Failed' | 'Not checked' | 'Passed'
 const failedResults = new Set(['fail', 'permerror', 'softfail', 'temperror'])
 
 export function MessageCard({
+  canEditDraft,
   failureNotice,
   isExpanded,
   message,
@@ -33,7 +36,13 @@ export function MessageCard({
   onToggle
 }: MessageCardProps) {
   if (message.state === 'draft') {
-    return <DraftRow message={message} onEdit={onEditDraft} />
+    return (
+      <DraftRow
+        canEdit={canEditDraft}
+        message={message}
+        onEdit={onEditDraft}
+      />
+    )
   }
 
   const time = message.sentAt ?? message.createdAt
@@ -42,7 +51,8 @@ export function MessageCard({
   return (
     <article
       aria-label={`Message from ${sender.name}`}
-      className="rounded-lg border border-border bg-surface"
+      className="rounded-lg border border-border bg-surface outline-none"
+      tabIndex={-1}
     >
       <button
         aria-expanded={isExpanded}
@@ -170,12 +180,39 @@ function Details({ message }: { message: Message }) {
 }
 
 function DraftRow({
+  canEdit,
   message,
   onEdit
 }: {
+  canEdit: boolean
   message: Message
   onEdit: (message: Message) => void
 }) {
+  if (!canEdit) {
+    return (
+      <article
+        aria-label="Draft"
+        className="flex flex-col gap-2 rounded-lg border border-dashed border-border bg-surface px-4 py-3"
+      >
+        <span className="text-sm font-semibold">Draft</span>
+
+        {message.to.length > 0 ? (
+          <span className="text-sm text-muted-foreground">
+            To {message.to.join(', ')}
+          </span>
+        ) : null}
+
+        <p className="text-sm break-words whitespace-pre-wrap">
+          {message.text === '' ? 'This draft has no text.' : message.text}
+        </p>
+
+        <p className="text-sm text-muted-foreground">
+          This mailbox is archived. Drafts can be read but not sent.
+        </p>
+      </article>
+    )
+  }
+
   return (
     <article
       aria-label="Draft"
@@ -305,7 +342,13 @@ function FailedActions({
 }
 
 function fullTime(value: string): string {
-  return new Date(value).toLocaleString(undefined, {
+  const date = new Date(value)
+
+  if (Number.isNaN(date.getTime())) {
+    return ''
+  }
+
+  return date.toLocaleString(undefined, {
     dateStyle: 'full',
     timeStyle: 'short'
   })
@@ -395,7 +438,9 @@ function MessageTime({ now, value }: { now: Date; value: string }) {
       dateTime={value}
       title={fullTime(value)}
     >
-      {formatThreadTime(value, { now })}
+      {Number.isNaN(new Date(value).getTime())
+        ? ''
+        : formatThreadTime(value, { now })}
     </time>
   )
 }

@@ -19,7 +19,7 @@ type DraftSaverOptions = {
 // creates the draft. Later changes save a short while after the last one.
 // Saves never overlap: a change made during a save is saved right after it.
 export class DraftSaver {
-  private conflict = false
+  private conflictError: ApiError | null = null
   private dirty = false
   private disposed = false
   private id: string | null
@@ -51,12 +51,38 @@ export class DraftSaver {
     this.clearTimer()
   }
 
+  // Stops the saver and makes the one last save of what is pending. After
+  // this nothing starts a save again. Rejects when that save fails.
+  async disposeAndFlush(): Promise<void> {
+    const hasPending = this.hasUnsavedChanges
+
+    this.dispose()
+
+    if (hasPending) {
+      await this.drain()
+    }
+  }
+
   // Saves what is pending and gives back the id of the draft. Rejects when the
-  // save fails.
-  async flush(): Promise<string> {
+  // save fails, and with the same conflict again once there was one.
+  flush(): Promise<string> {
+    if (this.disposed) {
+      return this.id === null
+        ? Promise.reject(new Error('The draft is closed.'))
+        : Promise.resolve(this.id)
+    }
+
+    return this.drain()
+  }
+
+  private async drain(): Promise<string> {
     this.clearTimer()
 
     for (;;) {
+      if (this.conflictError !== null) {
+        throw this.conflictError
+      }
+
       if (this.running !== null) {
         await this.running.catch(() => undefined)
 
@@ -80,7 +106,7 @@ export class DraftSaver {
   }
 
   markChanged() {
-    if (this.conflict) {
+    if (this.conflictError !== null || this.disposed) {
       return
     }
 
@@ -128,7 +154,7 @@ export class DraftSaver {
       this.dirty = true
 
       if (error instanceof ApiError && error.status === 409) {
-        this.conflict = true
+        this.conflictError = error
 
         if (!this.disposed) {
           this.options.onConflict(error.message)

@@ -54,13 +54,7 @@ export async function apiFetch<T>(
   // Reloading sends the whole page through the sign-in. The promise never
   // settles so no error flashes while the page reloads.
   if (response.type === 'opaqueredirect' || response.status === 401) {
-    if (reloadedRecently()) {
-      throw new ApiError(sessionMessage, 401)
-    }
-
-    window.location.reload()
-
-    return new Promise<T>(() => {})
+    return reloadForSession<T>()
   }
 
   if (!response.ok) {
@@ -78,8 +72,35 @@ export async function apiFetch<T>(
   }
 }
 
-// A session that cannot be refreshed would reload the page forever. Reloading
-// at most once every 30 seconds turns that into an error the reader can read.
+// True from the first reload of this page until the page is gone, so a second
+// request that fails with 401 meanwhile waits for the reload as well.
+let isReloading = false
+
+// A reload starts a fresh page, which starts with the flag false. Tests call
+// this to get that state back.
+export function resetReloadState() {
+  isReloading = false
+}
+
+// The page is reloaded to send the reader through the sign-in again. The
+// promise never settles, so no error flashes while the page reloads. A session
+// that cannot be refreshed would reload the page forever, so this reloads at
+// most once every 30 seconds and shows an error the reader can read after that.
+export function reloadForSession<T>(): Promise<T> {
+  if (!isReloading) {
+    if (reloadedRecently()) {
+      return Promise.reject(new ApiError(sessionMessage, 401))
+    }
+
+    isReloading = true
+    window.location.reload()
+  }
+
+  return new Promise<T>(() => {})
+}
+
+// Storage that cannot be read or written counts as a recent reload: without it
+// there is no guard against a loop.
 function reloadedRecently(): boolean {
   const now = Date.now()
 
@@ -92,7 +113,7 @@ function reloadedRecently(): boolean {
 
     window.sessionStorage.setItem(reloadKey, String(now))
   } catch {
-    return false
+    return true
   }
 
   return false

@@ -1,11 +1,11 @@
-import { apiFetch, ApiError } from './client'
+import { apiFetch, ApiError, reloadForSession } from './client'
 import type {
   DraftBody,
   OutgoingMessage,
   ThreadFlags
 } from './types'
 
-const uploadTimeoutInMilliseconds = 120_000
+const uploadTimeoutInMilliseconds = 300_000
 
 export function createDraft(
   address: string,
@@ -56,15 +56,42 @@ export function updateDraft(
 export type UploadFile = (
   address: string,
   file: File,
-  onProgress: (fraction: number) => void
+  onProgress: (fraction: number) => void,
+  signal: AbortSignal
 ) => Promise<{ id: string }>
 
+function abortError(): DOMException {
+  return new DOMException('The upload was cancelled.', 'AbortError')
+}
+
 // Uploads the bytes of a file. Fetch cannot report upload progress, so this
-// uses XMLHttpRequest.
-export const uploadAttachment: UploadFile = (address, file, onProgress) => {
+// uses XMLHttpRequest. Aborting the signal stops the upload.
+export const uploadAttachment: UploadFile = (
+  address,
+  file,
+  onProgress,
+  signal
+) => {
   return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(abortError())
+
+      return
+    }
+
     const request = new XMLHttpRequest()
     const query = new URLSearchParams({ filename: file.name })
+
+    function handleAbort() {
+      request.abort()
+    }
+
+    signal.addEventListener('abort', handleAbort, { once: true })
+
+    request.onabort = () => {
+      signal.removeEventListener('abort', handleAbort)
+      reject(abortError())
+    }
 
     request.open(
       'POST',
@@ -83,6 +110,7 @@ export const uploadAttachment: UploadFile = (address, file, onProgress) => {
     }
 
     request.onerror = () => {
+      signal.removeEventListener('abort', handleAbort)
       reject(
         new ApiError(
           'You seem to be offline. Check your connection and try again.',
@@ -92,14 +120,18 @@ export const uploadAttachment: UploadFile = (address, file, onProgress) => {
     }
 
     request.ontimeout = () => {
+      signal.removeEventListener('abort', handleAbort)
       reject(new ApiError('The upload took too long. Try again.', 0))
     }
 
     request.onload = () => {
+      signal.removeEventListener('abort', handleAbort)
+
       // An expired Access session answers with the login page. Reloading
-      // sends the whole page through the sign-in.
+      // sends the whole page through the sign-in, with the same guard as
+      // every other request.
       if (request.status === 401) {
-        window.location.reload()
+        reloadForSession<{ id: string }>().then(resolve, reject)
 
         return
       }

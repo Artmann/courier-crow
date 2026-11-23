@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useLocation } from 'react-router'
+import { Link, useLocation } from 'react-router'
 
 import type { UploadFile } from '../api/actions'
 import { AppRoutes } from '../app'
@@ -60,6 +60,7 @@ function renderForm(overrides: FormOverrides = {}) {
       onSent={(result) => {
         events.sent.push(result.id)
       }}
+      recoveryKey="test"
       {...overrides}
     />
   )
@@ -221,6 +222,7 @@ describe('Compose page', () => {
   it('disables Send while a send is in flight', async () => {
     const user = userEvent.setup()
     let finish: (response: Response) => void = () => undefined
+    let sendCalls = 0
 
     serveApi({
       respond: (call) => {
@@ -229,6 +231,8 @@ describe('Compose page', () => {
         }
 
         if (call.path === '/api/drafts/d1/send') {
+          sendCalls += 1
+
           return new Promise<Response>((resolve) => {
             finish = resolve
           })
@@ -256,9 +260,74 @@ describe('Compose page', () => {
     })
     expect(screen.getByText('Sending…')).not.toBeNull()
 
+    // A second click does nothing.
+    await user.click(send)
+
     finish(jsonResponse(outgoing({ state: 'sent', threadId: 't9' })))
 
     expect(await screen.findByText('Sent.')).not.toBeNull()
+    expect(sendCalls).toEqual(1)
+  })
+
+  it('sends once for a double click and for a held shortcut', async () => {
+    const user = userEvent.setup()
+    let sendCalls = 0
+
+    serveApi({
+      respond: async (call) => {
+        if (call.path === '/api/drafts/d1/send') {
+          sendCalls += 1
+          await pause(50)
+
+          return jsonResponse(outgoing({ state: 'sent', threadId: 't9' }))
+        }
+
+        return call.method === 'GET' ? undefined : jsonResponse(outgoing())
+      },
+      thread: () => thread({ id: 't9' })
+    })
+
+    renderPage()
+
+    await user.type(await screen.findByLabelText('To'), 'sam@lee.co{Enter}')
+    await user.type(screen.getByLabelText('Message'), 'Hi')
+    await user.dblClick(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => {
+      expect(sendCalls).toEqual(1)
+    })
+    await screen.findByText('Sent.')
+
+    expect(sendCalls).toEqual(1)
+  })
+
+  it('does not send twice when the shortcut is held down', async () => {
+    const user = userEvent.setup()
+    let sendCalls = 0
+
+    serveApi({
+      respond: async (call) => {
+        if (call.path === '/api/drafts/d1/send') {
+          sendCalls += 1
+          await pause(50)
+
+          return jsonResponse(outgoing({ state: 'sent', threadId: 't9' }))
+        }
+
+        return call.method === 'GET' ? undefined : jsonResponse(outgoing())
+      },
+      thread: () => thread({ id: 't9' })
+    })
+
+    renderPage()
+
+    await user.type(await screen.findByLabelText('To'), 'sam@lee.co{Enter}')
+    await user.type(
+      screen.getByLabelText('Message'),
+      'Hi{Control>}{Enter}{Enter}{Enter}{/Control}'
+    )
+    await screen.findByText('Sent.')
+
+    expect(sendCalls).toEqual(1)
   })
 
   it('sends with Ctrl+Enter', async () => {
@@ -321,6 +390,45 @@ describe('Compose page', () => {
     ).not.toBeNull()
     expect(screen.getByRole('form', { name: 'New message' })).not.toBeNull()
     expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toEqual(false)
+  })
+
+  it('offers what was typed again when the last save failed on the way out', async () => {
+    const user = userEvent.setup()
+
+    serveApi({
+      respond: (call) => {
+        if (call.method === 'POST') {
+          return jsonResponse(outgoing())
+        }
+
+        return call.method === 'PUT'
+          ? jsonResponse({ message: 'The server is busy.' }, 503)
+          : undefined
+      }
+    })
+
+    renderWithProviders(
+      <>
+        <AppRoutes />
+        <Link to="/hello%40acme.dev/compose">Write again</Link>
+        <Location />
+      </>,
+      '/hello@acme.dev/compose'
+    )
+
+    await user.type(await screen.findByLabelText('Subject'), 'H')
+    await user.type(screen.getByLabelText('Subject'), 'ello')
+    await user.click(screen.getByRole('link', { name: 'Back to hello@acme.dev' }))
+    await waitFor(() => {
+      expect(screen.getByTestId('location').textContent).toEqual('/hello%40acme.dev')
+    })
+    await pause(50)
+    await user.click(screen.getByRole('link', { name: 'Write again' }))
+
+    expect(
+      await screen.findByText('Your last changes could not be saved. The server is busy.')
+    ).not.toBeNull()
+    expect((screen.getByLabelText('Subject') as HTMLInputElement).value).toEqual('Hello')
   })
 
   it('goes back to the list with Close', async () => {
@@ -432,7 +540,7 @@ describe('ComposeForm saving', () => {
 
     await user.type(screen.getByLabelText('Subject'), 'H')
     await waitFor(() => {
-      expect(writes(calls)).toEqual(['POST /api/mailboxes/hello%40acme.dev/drafts'.replace('%40', '@')])
+      expect(writes(calls)).toEqual(['POST /api/mailboxes/hello@acme.dev/drafts'])
     })
 
     await user.type(screen.getByLabelText('Subject'), 'ello')
@@ -680,5 +788,98 @@ describe('ComposeForm attachments', () => {
     await waitFor(() => {
       expect(uploads).toEqual(['dropped.txt'])
     })
+  })
+
+  it('aborts an upload that is removed, and adds no attachment', async () => {
+    const user = userEvent.setup()
+    let finish: (value: { id: string }) => void = () => undefined
+    let signal: AbortSignal | undefined
+
+    const calls = serveApi({ respond: () => jsonResponse(outgoing()) })
+
+    renderForm({
+      uploadFile: (_address, _file, _onProgress, uploadSignal) => {
+        signal = uploadSignal
+
+        return new Promise((resolve) => {
+          finish = resolve
+        })
+      }
+    })
+
+    await user.upload(screen.getByLabelText('Attach files'), new File(['hello'], 'report.pdf'))
+    await user.click(screen.getByRole('button', { name: 'Remove report.pdf' }))
+
+    expect(signal?.aborted).toEqual(true)
+
+    finish({ id: 'a1' })
+    await pause(80)
+
+    expect(screen.queryByText('report.pdf')).toBeNull()
+    expect(writes(calls)).toEqual([])
+  })
+
+  it('aborts an upload when the form goes away and creates no draft afterwards', async () => {
+    const user = userEvent.setup()
+    let finish: (value: { id: string }) => void = () => undefined
+    let signal: AbortSignal | undefined
+
+    const calls = serveApi({ respond: () => jsonResponse(outgoing()) })
+
+    const { unmount } = renderForm({
+      uploadFile: (_address, _file, _onProgress, uploadSignal) => {
+        signal = uploadSignal
+
+        return new Promise((resolve) => {
+          finish = resolve
+        })
+      }
+    })
+
+    await user.upload(screen.getByLabelText('Attach files'), new File(['hello'], 'report.pdf'))
+    unmount()
+
+    expect(signal?.aborted).toEqual(true)
+
+    finish({ id: 'a1' })
+    await pause(80)
+
+    expect(writes(calls)).toEqual([])
+  })
+
+  it('does not count an upload that failed towards the limit', async () => {
+    const user = userEvent.setup()
+    let attempt = 0
+
+    serveApi({ respond: () => jsonResponse(outgoing()) })
+
+    renderForm({
+      uploadFile: () => {
+        attempt += 1
+
+        return attempt === 1
+          ? Promise.reject(new Error('The upload took too long. Try again.'))
+          : Promise.resolve({ id: 'a2' })
+      }
+    })
+
+    await user.upload(screen.getByLabelText('Attach files'), bigFile('one.bin', 20 * mebibyte))
+    await screen.findByText('The upload took too long. Try again.')
+    await user.upload(screen.getByLabelText('Attach files'), bigFile('two.bin', 20 * mebibyte))
+
+    expect(screen.queryByText(/The limit is 25 MiB/)).toBeNull()
+    expect(attempt).toEqual(2)
+  })
+
+  it('shows sizes in the same units as the limit message', async () => {
+    const user = userEvent.setup()
+
+    serveApi({ respond: () => jsonResponse(outgoing()) })
+
+    renderForm({ uploadFile: uploaded })
+
+    await user.upload(screen.getByLabelText('Attach files'), bigFile('two.bin', 3 * mebibyte))
+
+    expect(await screen.findByText('3 MiB')).not.toBeNull()
   })
 })
