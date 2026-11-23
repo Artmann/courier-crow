@@ -112,10 +112,7 @@ export function buildPlan(
               const mxRecords = yield* cloudflare.foreignMxRecords(zone)
               const rules = yield* cloudflare.routingRules(zone)
 
-              return {
-                mxRecords,
-                ruleIds: rules.map((rule) => rule.id)
-              }
+              return { mxRecords, rules }
             }).pipe(
               Effect.mapError((error) =>
                 error.kind === 'forbidden'
@@ -186,12 +183,29 @@ export function buildPlan(
         }
       )
 
-      // A Worker with our name that the app does not answer for, and that has
-      // no Access application of ours, belongs to someone else. (A first
-      // deploy that stopped half way has the Access application.)
+      // The rule: a Worker with our name that the app does not answer for,
+      // and that has no Access application on our hostname, belongs to
+      // someone else. (A first deploy that stopped half way has the Access
+      // application, so it passes.) Two known misjudgements:
+      // - our own app, after app.hostname changed: no Access application on
+      //   the new hostname yet. The tokens tell this apart, see below.
+      // - a foreign Worker that has an Access application on our hostname is
+      //   taken for ours.
       if (worker && Option.isNone(version) && Option.isNone(application)) {
         if (!options.takeOver) {
-          return yield* new DeployBlocked({ message: foreignWorkerMessage })
+          const tokens = yield* cloudflare.serviceTokens()
+          const other = tokens
+            .map((token) => token.name.match(/^mailbox deploy (.+)$/)?.[1])
+            .find(
+              (found) => found !== undefined && found !== config.app.hostname
+            )
+
+          return yield* new DeployBlocked({
+            message:
+              other === undefined
+                ? foreignWorkerMessage
+                : `A Mailbox app is already deployed at ${other}. Changing app.hostname moves the app; run deploy with --take-over to replace the Worker and set up ${config.app.hostname}.`
+          })
         }
 
         resources.push({ _tag: 'Worker', name: workerName, state: 'replace' })

@@ -8,6 +8,8 @@ interface TerminalShape {
   ask: (question: string) => Effect.Effect<string>
   print: (text: string) => Effect.Effect<void>
   stdinIsTerminal: boolean
+  // A problem that does not stop the run. Goes to stderr at once.
+  warn: (text: string) => Effect.Effect<void>
   stdoutIsTerminal: boolean
 }
 
@@ -49,7 +51,11 @@ export function TerminalFake(
           lines.push(text)
         }),
       stdinIsTerminal: options.stdinIsTerminal ?? true,
-      stdoutIsTerminal: options.stdoutIsTerminal ?? true
+      stdoutIsTerminal: options.stdoutIsTerminal ?? true,
+      warn: (text) =>
+        Effect.sync(() => {
+          lines.push(text)
+        })
     })
   )
 }
@@ -88,6 +94,10 @@ export const TerminalLive: Layer.Layer<Terminal> = Layer.succeed(
         console.log(text)
       }),
     stdinIsTerminal: process.stdin.isTTY === true,
-    stdoutIsTerminal: process.stdout.isTTY === true
+    stdoutIsTerminal: process.stdout.isTTY === true,
+    warn: (text) =>
+      Effect.sync(() => {
+        console.error(text)
+      })
   })
 )

@@ -22,9 +22,50 @@ const dnsRecord = Schema.Struct({
 // The rules list may or may not include the catch-all rule, which has the
 // matcher type "all". It is never one of the "other" rules.
 const routingRule = Schema.Struct({
+  actions: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        type: Schema.String,
+        value: Schema.optional(Schema.Array(Schema.String))
+      })
+    )
+  ),
   id: Schema.optional(Schema.String),
-  matchers: Schema.optional(Schema.Array(Schema.Struct({ type: Schema.String })))
+  matchers: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        type: Schema.String,
+        value: Schema.optional(Schema.String)
+      })
+    )
+  )
 })
+
+// What a rule matches and does, in words: "sales@acme.dev → forward to x@y.z".
+function describeRule(rule: Schema.Schema.Type<typeof routingRule>): string {
+  const matches = (rule.matchers ?? []).map((matcher) =>
+    matcher.type === 'all' ? 'all mail' : (matcher.value ?? matcher.type)
+  )
+  const actions = (rule.actions ?? []).map((action) => {
+    const values = (action.value ?? []).join(', ')
+
+    if (action.type === 'forward') {
+      return `forward to ${values}`
+    }
+
+    if (action.type === 'worker') {
+      return `send to the Worker ${values}`
+    }
+
+    return action.type
+  })
+
+  return matches.length === 0 && actions.length === 0
+    ? (rule.id ?? 'unknown rule')
+    : [matches.join(', '), actions.join(', ')]
+        .filter((part) => part !== '')
+        .join(' → ')
+}
 const catchAllRule = Schema.Struct({
   actions: Schema.Array(
     Schema.Struct({
@@ -292,7 +333,9 @@ export function zoneMethods(
       otherRules(zone.id).pipe(
         Effect.map((rules) =>
           rules.flatMap((rule) =>
-            rule.id === undefined ? [] : [{ id: rule.id }]
+            rule.id === undefined
+              ? []
+              : [{ description: describeRule(rule), id: rule.id }]
           )
         )
       ),

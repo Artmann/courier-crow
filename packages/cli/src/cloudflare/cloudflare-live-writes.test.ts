@@ -418,7 +418,11 @@ test('lists the other MX records and rules with their ids', async () => {
     'GET /zones/zone-1/email/routing/rules': {
       body: {
         result: [
-          { id: 'rule-1' },
+          {
+            actions: [{ type: 'forward', value: ['x@y.z'] }],
+            id: 'rule-1',
+            matchers: [{ field: 'to', type: 'literal', value: 'sales@acme.dev' }]
+          },
           { id: 'rule-2' },
           { id: 'catch', matchers: [{ type: 'all' }] }
         ]
@@ -430,8 +434,8 @@ test('lists the other MX records and rules with their ids', async () => {
     { host: 'aspmx.l.google.com', id: 'r2', priority: 10 }
   ])
   expect(await use(layer, (cloudflare) => cloudflare.routingRules(zone))).toEqual([
-    { id: 'rule-1' },
-    { id: 'rule-2' }
+    { description: 'sales@acme.dev → forward to x@y.z', id: 'rule-1' },
+    { description: 'rule-2', id: 'rule-2' }
   ])
 })
 
@@ -528,7 +532,7 @@ test('says what is missing when the Access organization cannot be read', async (
     new CloudflareError({
       kind: 'forbidden',
       message:
-        'The Cloudflare API token cannot read the Access organization. Add the permission Account > Access: Organizations, Identity Providers, and Groups > Read to the token and run deploy again.'
+        'The Cloudflare API token cannot read the Access organization. Add the permission Account > Access: Organizations, Identity Providers, and Groups > Edit to the token and run deploy again.'
     })
   )
 })

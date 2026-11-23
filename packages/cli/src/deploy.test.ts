@@ -505,7 +505,8 @@ test('says what --take-over replaces, then replaces it', async () => {
   await Effect.runPromise(run(config, { takeOver: true }))
 
   expect(lines[0]).toContain('  - replace MX records pointing to aspmx.l.google.com')
-  expect(lines[0]).toContain('  - remove 2 other Email Routing rules')
+  expect(lines[0]).toContain('  - remove routing rule: mail for rule-acme.dev-0')
+  expect(lines[0]).toContain('  - remove routing rule: mail for rule-acme.dev-1')
   expect(calls.filter((call) => /^(delete|enableRouting)/.test(call))).toEqual([
     'deleteDnsRecord acme.dev mx-acme.dev-0',
     'deleteRoutingRule acme.dev rule-acme.dev-0',

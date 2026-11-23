@@ -3,10 +3,10 @@
 export const accountPermissions = {
   accessApplications: 'Account > Access: Apps and Policies > Edit',
   accessOrganization:
-    'Account > Access: Organizations, Identity Providers, and Groups > Read',
+    'Account > Access: Organizations, Identity Providers, and Groups > Edit',
   accessServiceTokens: 'Account > Access: Service Tokens > Edit',
-  databases: 'Account > D1 > Edit',
   buckets: 'Account > Workers R2 Storage > Edit',
+  databases: 'Account > D1 > Edit',
   workers: 'Account > Workers Scripts > Edit'
 } as const
 

@@ -144,7 +144,14 @@ test('says what --take-over replaces', () => {
               { host: 'alt1.aspmx.l.google.com', id: 'r2', priority: 5 }
             ]
           },
-          { _tag: 'RemoveRoutingRules', domain, ruleIds: ['a', 'b'] },
+          {
+            _tag: 'RemoveRoutingRules',
+            domain,
+            rules: [
+              { description: 'sales@acme.dev → forward to x@y.z', id: 'a' },
+              { description: 'all mail → drop', id: 'b' }
+            ]
+          },
           { _tag: 'EnableRouting', domain }
         ],
         currentPeople: [],
@@ -157,7 +164,8 @@ test('says what --take-over replaces', () => {
     [
       'acme.dev',
       '  - replace MX records pointing to aspmx.l.google.com, alt1.aspmx.l.google.com',
-      '  - remove 2 other Email Routing rules',
+      '  - remove routing rule: sales@acme.dev → forward to x@y.z',
+      '  - remove routing rule: all mail → drop',
       '  + enable Email Routing'
     ].join('\n')
   )
@@ -165,14 +173,20 @@ test('says what --take-over replaces', () => {
     renderPlan(
       {
         app: 'unchanged',
-        cloudflare: [{ _tag: 'RemoveRoutingRules', domain, ruleIds: ['a'] }],
+        cloudflare: [
+          {
+            _tag: 'RemoveRoutingRules',
+            domain,
+            rules: [{ description: 'a@acme.dev → drop', id: 'a' }]
+          }
+        ],
         currentPeople: [],
         mail: [],
         resources: []
       },
       config
     )
-  ).toEqual('acme.dev\n  - remove 1 other Email Routing rule')
+  ).toEqual('acme.dev\n  - remove routing rule: a@acme.dev → drop')
 })
 
 test('falls back to the email when the name of a removed person is unknown', () => {

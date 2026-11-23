@@ -248,7 +248,7 @@ export function CloudflareLive(
         )
 
       const api: LiveApi = {
-        account: `/accounts/${settings.accountId}`,
+        account: `/accounts/${encodeURIComponent(settings.accountId)}`,
         accountId: settings.accountId,
         get,
         getAll,

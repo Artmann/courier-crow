@@ -1,5 +1,6 @@
 import {
   chmod,
+  mkdir,
   mkdtemp,
   readdir,
   readFile,
@@ -67,6 +68,31 @@ test('creates .mailbox with mode 700 and the file with mode 600 under any umask'
   expect(
     (await stat(join(directory, '.mailbox', 'credentials.json'))).mode & 0o777
   ).toEqual(0o600)
+})
+
+test('removes temp files that a crashed run left behind', async () => {
+  const folder = join(directory, '.mailbox')
+
+  await mkdir(folder)
+  await writeFile(join(folder, 'credentials.json.abc.tmp'), 'secret')
+  await writeFile(join(folder, 'other.txt'), 'keep')
+  await Effect.runPromise(
+    writeCredentials(directory, { clientId: 'id', clientSecret: 'one' })
+  )
+
+  expect((await readdir(folder)).sort()).toEqual(['credentials.json', 'other.txt'])
+})
+
+test('tightens an existing .mailbox folder to mode 700', async () => {
+  const folder = join(directory, '.mailbox')
+
+  await mkdir(folder, { mode: 0o755 })
+  await chmod(folder, 0o755)
+  await Effect.runPromise(
+    writeCredentials(directory, { clientId: 'id', clientSecret: 'one' })
+  )
+
+  expect((await stat(folder)).mode & 0o777).toEqual(0o700)
 })
 
 test('leaves no temp file behind and keeps the old file when the write fails', async () => {

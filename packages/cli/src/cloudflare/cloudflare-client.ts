@@ -66,6 +66,13 @@ export interface ServiceTokenSummary {
   name: string
 }
 
+// An Email Routing rule that is not the catch-all, with what it matches and
+// does in words, for the plan.
+export interface RoutingRule {
+  description: string
+  id: string
+}
+
 export interface MxRecord {
   host: string
   id: string
@@ -128,7 +135,7 @@ export interface CloudflareShape {
   // Email Routing rules, not counting the catch-all rule.
   routingRules: (
     zone: Zone
-  ) => Effect.Effect<readonly { id: string }[], CloudflareError>
+  ) => Effect.Effect<readonly RoutingRule[], CloudflareError>
   serviceTokens: () => Effect.Effect<
     readonly ServiceTokenSummary[],
     CloudflareError
@@ -532,9 +539,12 @@ export function CloudflareFake(
         }),
 
       routingRules: (zone) =>
-        call('routingRules', zone.domain, () => [
-          ...domainState(zone.domain).routingRules
-        ]),
+        call('routingRules', zone.domain, () =>
+          domainState(zone.domain).routingRules.map((rule) => ({
+            description: `mail for ${rule.id}`,
+            id: rule.id
+          }))
+        ),
 
       serviceTokens: () =>
         call('serviceTokens', '', () => [...tokens.values()], accessFailure),

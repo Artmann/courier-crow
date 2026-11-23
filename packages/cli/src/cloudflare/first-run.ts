@@ -1,5 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdir,
+  readdir,
+  rename,
+  rm,
+  stat,
+  writeFile
+} from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { desiredState } from '@mailbox/core'
@@ -75,6 +83,18 @@ export function writeCredentials(
   return Effect.tryPromise({
     try: async () => {
       await mkdir(folder, { mode: 0o700, recursive: true })
+
+      // A folder that exists may have a looser mode. A stricter one stays.
+      if (((await stat(folder)).mode & 0o077) !== 0) {
+        await chmod(folder, 0o700)
+      }
+
+      // Temp files of runs that crashed hold secrets that nobody uses.
+      for (const name of await readdir(folder)) {
+        if (/^credentials\.json\..+\.tmp$/.test(name)) {
+          await rm(join(folder, name), { force: true })
+        }
+      }
 
       try {
         await writeFile(

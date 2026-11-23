@@ -22,6 +22,7 @@ import {
 import { MailboxApi, MailboxApiError } from './mailbox-api'
 import { buildPlan, missingPermissionMessage } from './plan'
 import type { DeployPlan } from './plan'
+import { accountPermissions } from './permissions'
 import { renderPlan } from './render'
 import { Terminal } from './terminal'
 import { Wrangler, WranglerError } from './wrangler'
@@ -100,8 +101,12 @@ function changedWhileConfirming(domain: DomainName): string {
   return `${domain} changed while you were confirming: new MX records or routing rules appeared. Run deploy --take-over again to see and confirm them.`
 }
 
-function sessionsNotEnded(email: string): string {
-  return `Could not end ${email}'s open sessions. They lose access to mail now, but stay signed in to the app until their session expires.`
+function sessionsNotEnded(email: string, forbidden: boolean): string {
+  const needs = forbidden
+    ? ` (the API token needs ${accountPermissions.accessOrganization})`
+    : ''
+
+  return `Could not end ${email}'s open sessions${needs}. They lose access to mail now, but stay signed in to the app until their session expires.`
 }
 
 function sendingNotSetUp(domain: DomainName, accountId: string): string {
@@ -195,6 +200,14 @@ export function deploy(
       return { applied: false, plan: first, warnings }
     }
 
+    // A warning is printed when it happens, so a later failure cannot lose
+    // it. The result carries them too.
+    const warn = (text: string) =>
+      Effect.gen(function* () {
+        warnings.push(text)
+        yield* terminal.warn(text)
+      })
+
     let plan = first
     let accessPolicyApplied = false
     let appAnswered = false
@@ -222,7 +235,10 @@ export function deploy(
 
     // People who lose access stop reading mail before anything else changes.
     // Their open Access sessions end too, as far as the token allows it.
+    // Used for the first plan and for a plan that was computed again.
     const revokeRemovedPeople = Effect.gen(function* () {
+      revocationsPosted = false
+
       const removed = plan.mail.flatMap((change) =>
         change._tag === 'RemovePerson' ? [change.email] : []
       )
@@ -230,11 +246,9 @@ export function deploy(
 
       for (const email of removed) {
         yield* cloudflare.revokeAccessSessions(email).pipe(
-          Effect.catch(() => {
-            warnings.push(sessionsNotEnded(email))
-
-            return Effect.void
-          })
+          Effect.catch((error) =>
+            warn(sessionsNotEnded(email, error.kind === 'forbidden'))
+          )
         )
       }
 
@@ -323,6 +337,10 @@ export function deploy(
 
           return { applied: false, plan, warnings }
         }
+
+        // The same removal steps as for a first plan, before anything else
+        // of this plan changes.
+        yield* revokeRemovedPeople
       }
     } else {
       // The app is there: access changes first.
@@ -445,9 +463,12 @@ export function deploy(
             case 'RemoveRoutingRules': {
               const zone = yield* zoneOf(change.domain)
 
-              for (const rule of change.ruleIds) {
+              for (const rule of change.rules) {
                 yield* skipGone(
-                  inZone(change.domain, cloudflare.deleteRoutingRule(zone, rule))
+                  inZone(
+                    change.domain,
+                    cloudflare.deleteRoutingRule(zone, rule.id)
+                  )
                 )
               }
 
@@ -492,9 +513,9 @@ export function deploy(
               )
 
               if (outcome === 'needsPaidPlan') {
-                warnings.push(paidPlanMessage)
+                yield* warn(paidPlanMessage)
               } else if (outcome === 'failed') {
-                warnings.push(sendingNotSetUp(change.domain, options.accountId))
+                yield* warn(sendingNotSetUp(change.domain, options.accountId))
               } else if (outcome === 'onboarded') {
                 yield* terminal.print(
                   `Sending for ${change.domain} is set up. DNS changes can take 5 to 15 minutes before sending works.`
@@ -522,6 +543,11 @@ export function deploy(
 
       for (const change of plan.cloudflare) {
         yield* apply(change)
+      }
+
+      // A domain that needed no routing or catch-all change is checked too.
+      for (const domain of tookOver) {
+        yield* ensureNothingNew(domain as DomainName)
       }
     })
 

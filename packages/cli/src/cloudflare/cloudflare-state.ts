@@ -1,7 +1,7 @@
 import type { DomainName, EmailAddress } from '@mailbox/core'
 import { Schema } from 'effect'
 
-import type { MxRecord } from './cloudflare-client'
+import type { MxRecord, RoutingRule } from './cloudflare-client'
 
 export interface DomainSetup {
   catchAllPointsToWorker: boolean
@@ -19,7 +19,7 @@ export type CloudflareChange =
   | { _tag: 'RemoveCatchAll'; domain: DomainName }
   // Only with --take-over: other Email Routing rules and MX records that
   // were there before Mailbox.
-  | { _tag: 'RemoveRoutingRules'; domain: DomainName; ruleIds: readonly string[] }
+  | { _tag: 'RemoveRoutingRules'; domain: DomainName; rules: readonly RoutingRule[] }
   | { _tag: 'ReplaceMxRecords'; domain: DomainName; records: readonly MxRecord[] }
   | { _tag: 'SetCatchAll'; domain: DomainName }
   | {
@@ -67,14 +67,14 @@ export function hasExistingSetup(setup: DomainSetup): boolean {
 // records and rules the person sees in the plan.
 export interface Foreign {
   mxRecords: readonly MxRecord[]
-  ruleIds: readonly string[]
+  rules: readonly RoutingRule[]
 }
 
 // Receiving comes first (routing, then the catch-all), sending last: a
 // sending domain that cannot be onboarded must not stop mail from arriving.
 export function domainChanges(
   setup: DomainSetup,
-  foreign: Foreign = { mxRecords: [], ruleIds: [] }
+  foreign: Foreign = { mxRecords: [], rules: [] }
 ): readonly CloudflareChange[] {
   return [
     ...(foreign.mxRecords.length > 0
@@ -86,12 +86,12 @@ export function domainChanges(
           }
         ]
       : []),
-    ...(foreign.ruleIds.length > 0
+    ...(foreign.rules.length > 0
       ? [
           {
             _tag: 'RemoveRoutingRules' as const,
             domain: setup.domain,
-            ruleIds: foreign.ruleIds
+            rules: foreign.rules
           }
         ]
       : []),

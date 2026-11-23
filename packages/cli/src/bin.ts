@@ -153,7 +153,10 @@ function runDeploy(command: Extract<Command, { _tag: 'Deploy' }>) {
       )
     )
 
-    const outcome: Outcome = { text: undefined, warnings: result.warnings }
+    // Deploy printed its warnings to stderr when they happened.
+    void result
+
+    const outcome: Outcome = { text: undefined, warnings: [] }
 
     return outcome
   })

@@ -12,7 +12,7 @@ import {
 } from './environment'
 
 const tokenInstructions =
-  'Create a token in the Cloudflare dashboard under My Profile > API Tokens with these permissions: Account > D1 > Edit, Account > Workers R2 Storage > Edit, Account > Workers Scripts > Edit, Account > Access: Apps and Policies > Edit, Account > Access: Service Tokens > Edit, Account > Access: Organizations, Identity Providers, and Groups > Read, Zone > Workers Routes > Edit, Zone > DNS > Edit, Zone > Email Routing Rules > Edit, Zone > Email Sending > Edit.'
+  'Create a token in the Cloudflare dashboard under My Profile > API Tokens with these permissions: Account > D1 > Edit, Account > Workers R2 Storage > Edit, Account > Workers Scripts > Edit, Account > Access: Apps and Policies > Edit, Account > Access: Service Tokens > Edit, Account > Access: Organizations, Identity Providers, and Groups > Edit, Zone > Workers Routes > Edit, Zone > DNS > Edit, Zone > Email Routing Rules > Edit, Zone > Email Sending > Edit.'
 
 let directory = ''
 

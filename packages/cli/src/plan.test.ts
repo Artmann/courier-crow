@@ -257,7 +257,10 @@ test('plans an existing setup with --take-over', async () => {
     {
       _tag: 'RemoveRoutingRules',
       domain,
-      ruleIds: ['rule-acme.dev-0', 'rule-acme.dev-1']
+      rules: [
+        { description: 'mail for rule-acme.dev-0', id: 'rule-acme.dev-0' },
+        { description: 'mail for rule-acme.dev-1', id: 'rule-acme.dev-1' }
+      ]
     },
     { _tag: 'EnableRouting', domain },
     { _tag: 'SetCatchAll', domain },

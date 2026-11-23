@@ -22,7 +22,7 @@ import type { World } from './deploy-world'
 import { MailboxApi, MailboxApiError } from './mailbox-api'
 import { buildPlan, missingPermissionMessage } from './plan'
 import { TerminalFake } from './terminal'
-import { WranglerError, WranglerFake } from './wrangler'
+import { WranglerFake } from './wrangler'
 import packageJson from '../package.json'
 
 const config: MailConfig = await Effect.runPromise(
@@ -238,9 +238,7 @@ test('warns when the open sessions of a removed person cannot be ended', async (
   })
   const result = await Effect.runPromise(run(config))
 
-  expect(result.warnings).toEqual([
-    "Could not end old@example.com's open sessions. They lose access to mail now, but stay signed in to the app until their session expires."
-  ])
+  expect(result.warnings).toEqual([sessionsForbidden])
   expect(result.applied).toEqual(true)
 })
 
@@ -399,22 +397,33 @@ test('runs again after createAccessPolicy failed once', async () => {
   ])
   // The token of the failed run was an orphan and is gone.
   expect(inspect.tokens?.size).toEqual(1)
-  expect(await emptyPlan(layer)).toEqual(true)
+  expect(await planWithoutPeople(layer, config)).toEqual(noPlan)
 })
 
-function emptyPlan(layer: Layer.Layer<never, never, never> | unknown) {
-  return Effect.runPromise(
-    buildPlan(config, { takeOver: false }).pipe(
-      Effect.provide(layer as Layer.Layer<never>),
-      Effect.map(
-        (plan) =>
-          plan.app === 'unchanged' &&
-          plan.cloudflare.length === 0 &&
-          plan.mail.length === 0
-      )
-    ) as Effect.Effect<boolean>
-  )
+const noPlan = {
+  app: 'unchanged' as const,
+  cloudflare: [],
+  mail: [],
+  resources: []
 }
+
+// The whole plan, as a third plan after two runs would show it.
+async function planWithoutPeople(
+  layer: ReturnType<typeof world>['layer'],
+  target: MailConfig
+) {
+  const plan = await Effect.runPromise(
+    buildPlan(target, { takeOver: false }).pipe(Effect.provide(layer))
+  )
+
+  return {
+    app: plan.app,
+    cloudflare: plan.cloudflare,
+    mail: plan.mail,
+    resources: plan.resources
+  }
+}
+
 
 test('runs again after mail batch 2 of 3 failed', async () => {
   const many = await Effect.runPromise(
@@ -448,15 +457,15 @@ test('runs again after mail batch 2 of 3 failed', async () => {
   await Effect.runPromise(run(many))
 
   expect(calls.filter((call) => call === 'createDatabase mailbox')).toHaveLength(1)
+  expect(inspect.databases?.size).toEqual(1)
+  expect(inspect.buckets?.size).toEqual(1)
   expect(inspect.applications?.size).toEqual(1)
-  expect(
-    await Effect.runPromise(
-      buildPlan(many, { takeOver: false }).pipe(
-        Effect.map((plan) => plan.mail.length),
-        Effect.provide(layer)
-      )
-    )
-  ).toEqual(0)
+  expect(inspect.policies?.map((policy) => policy.name).sort()).toEqual([
+    'Mailbox deploy',
+    'Mailbox people'
+  ])
+  expect(inspect.tokens?.size).toEqual(1)
+  expect(await planWithoutPeople(layer, many)).toEqual(noPlan)
 })
 
 test('runs again after deleting the second of two MX records failed', async () => {
@@ -480,7 +489,17 @@ test('runs again after deleting the second of two MX records failed', async () =
   await Effect.runPromise(run(config, { takeOver: true }))
 
   expect(calls.filter((call) => call === 'createDatabase mailbox')).toHaveLength(1)
-  expect(await emptyPlan(layer)).toEqual(true)
+  // The first run deleted record a and failed on b. Record a is gone, so the
+  // plan of the second run lists only b, and b is deleted this time. (The
+  // path of a record that is gone at delete time has its own test above.)
+  expect(
+    calls.filter((call) => call.startsWith('deleteDnsRecord'))
+  ).toEqual([
+    'deleteDnsRecord acme.dev mx-acme.dev-0',
+    'deleteDnsRecord acme.dev mx-acme.dev-1',
+    'deleteDnsRecord acme.dev mx-acme.dev-1'
+  ])
+  expect(await planWithoutPeople(layer, config)).toEqual(noPlan)
 })
 
 // --- 9. confirmation --------------------------------------------------------
@@ -700,6 +719,151 @@ test('stops receiving for a removed domain and archives its mailboxes', async ()
   ])
 })
 
+// --- recreated credentials: removals of the recomputed plan ----------------
+
+test('ends sessions and revokes first for people removed in the recomputed plan', async () => {
+  const { apiCalls, calls, run } = world({
+    api: { state: Option.some(withOld), version: Option.none() },
+    cloudflare: {
+      accessApplications: {
+        [hostname]: { audience: 'a', id: 'application-0' }
+      }
+    },
+    stateNeedsDeploy: true
+  })
+
+  await Effect.runPromise(run(config))
+
+  const deployedAt = calls.findIndex((call) => call.startsWith('wrangler deploy'))
+  const revokedAt = calls.indexOf('revokeAccessSessions old@example.com')
+  const postedAt = calls.indexOf('applyChanges 1')
+  const routingAt = calls.indexOf('enableRouting acme.dev')
+
+  expect(deployedAt).toBeGreaterThan(0)
+  expect(revokedAt).toBeGreaterThan(deployedAt)
+  expect(postedAt).toBeGreaterThan(revokedAt)
+  expect(routingAt).toBeGreaterThan(postedAt)
+  expect(apiCalls.appliedChanges).toEqual([
+    [{ _tag: 'RemovePerson', email: old }]
+  ])
+})
+
+// --- warnings are printed when they happen ----------------------------------
+
+const sessionsForbidden =
+  "Could not end old@example.com's open sessions (the API token needs Account > Access: Organizations, Identity Providers, and Groups > Edit). They lose access to mail now, but stay signed in to the app until their session expires."
+
+test('prints a warning at once, so a later failure does not lose it', async () => {
+  const { lines, run } = world({
+    api: {
+      applyFailure: new MailboxApiError({ message: 'The API said no.' }),
+      state: Option.some(withOld),
+      version: Option.some(packageJson.version)
+    },
+    cloudflare: {
+      accessApplications: {
+        [hostname]: { audience: 'a', id: 'application-0' }
+      },
+      accessPolicyEmails: [chris, sam, old],
+      domains: settledDomains,
+      failures: { revokeAccessSessions: forbidden }
+    }
+  })
+
+  expect(await Effect.runPromise(Effect.flip(run(config)))).toBeInstanceOf(
+    MailboxApiError
+  )
+  expect(lines).toContain(sessionsForbidden)
+})
+
+test('names the permission only when the sessions call was forbidden', async () => {
+  const { run } = world({
+    api: { state: Option.some(withOld), version: Option.some(packageJson.version) },
+    cloudflare: {
+      accessApplications: {
+        [hostname]: { audience: 'a', id: 'application-0' }
+      },
+      accessPolicyEmails: [chris, sam, old],
+      domains: settledDomains,
+      failures: {
+        revokeAccessSessions: new CloudflareError({ kind: 'other', message: 'Boom.' })
+      }
+    }
+  })
+
+  expect((await Effect.runPromise(run(config))).warnings).toEqual([
+    "Could not end old@example.com's open sessions. They lose access to mail now, but stay signed in to the app until their session expires."
+  ])
+})
+
+// --- take-over check for every domain --------------------------------------
+
+test('checks for new records even when routing and the catch-all are set', async () => {
+  const { calls, inspect, run } = world({
+    api: { state: Option.some(deployed), version: Option.some(packageJson.version) },
+    cloudflare: {
+      accessPolicyEmails: [chris, sam],
+      domains: {
+        'acme.dev': {
+          catchAllPointsToWorker: true,
+          foreignMxHosts: ['aspmx.l.google.com'],
+          routingEnabled: true,
+          sendingOnboarded: true
+        }
+      }
+    },
+    terminal: {
+      answers: ['yes'],
+      onAsk: () => {
+        inspect.addMxRecord?.('acme.dev', 'late.example.net')
+      }
+    }
+  })
+
+  expect(
+    await Effect.runPromise(Effect.flip(run(config, { takeOver: true, yes: false })))
+  ).toEqual(
+    new DeployBlocked({
+      message:
+        'acme.dev changed while you were confirming: new MX records or routing rules appeared. Run deploy --take-over again to see and confirm them.'
+    })
+  )
+  expect(calls).toContain('deleteDnsRecord acme.dev mx-acme.dev-0')
+})
+
+// --- the plan names the rules it removes -----------------------------------
+
+test('lists each routing rule that will be removed', async () => {
+  const { lines, run } = world({
+    cloudflare: { domains: { 'acme.dev': { foreignRoutingRuleCount: 2 } } }
+  })
+
+  await Effect.runPromise(run(config, { takeOver: true }))
+
+  expect(lines[0]).toContain('  - remove routing rule: mail for rule-acme.dev-0')
+  expect(lines[0]).toContain('  - remove routing rule: mail for rule-acme.dev-1')
+})
+
+// --- a Mailbox app at another hostname --------------------------------------
+
+test('says that a Mailbox app is deployed at another hostname', async () => {
+  const { run } = world({
+    cloudflare: {
+      serviceTokens: [
+        { clientId: 'c', id: 'token-7', name: 'mailbox deploy old.acme.dev' }
+      ],
+      workers: ['mailbox']
+    }
+  })
+
+  expect(
+    (await Effect.runPromise(Effect.flip(run(config)))).message
+  ).toEqual(
+    'A Mailbox app is already deployed at old.acme.dev. Changing app.hostname moves the app; run deploy with --take-over to replace the Worker and set up mail.acme.dev.'
+  )
+  expect((await Effect.runPromise(run(config, { takeOver: true }))).applied).toEqual(true)
+})
+
 test('prints the plan before the first change', async () => {
   const { calls, run } = world({ logTerminal: true })
 
@@ -728,5 +892,4 @@ test('names the zone permissions when deleting a routing rule is forbidden', asy
       message: missingPermissionMessage(domain)
     })
   )
-  expect(new WranglerError({ message: 'x' })).toBeDefined()
 })

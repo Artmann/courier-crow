@@ -11,7 +11,17 @@ function domainOf(address: string): string {
   return address.slice(address.lastIndexOf('@') + 1)
 }
 
-function cloudflareLine(change: CloudflareChange): string | undefined {
+function cloudflareLine(change: CloudflareChange): string[] {
+  if (change._tag === 'RemoveRoutingRules') {
+    return change.rules.map((rule) => `- remove routing rule: ${rule.description}`)
+  }
+
+  const line = singleLine(change)
+
+  return line === undefined ? [] : [line]
+}
+
+function singleLine(change: CloudflareChange): string | undefined {
   switch (change._tag) {
     case 'EnableRouting':
       return '+ enable Email Routing'
@@ -20,7 +30,7 @@ function cloudflareLine(change: CloudflareChange): string | undefined {
     case 'RemoveCatchAll':
       return `- stop receiving mail for ${change.domain}`
     case 'RemoveRoutingRules':
-      return `- remove ${change.ruleIds.length} other Email Routing ${change.ruleIds.length === 1 ? 'rule' : 'rules'}`
+      return undefined
     case 'ReplaceMxRecords':
       return `- replace MX records pointing to ${change.records.map((record) => record.host).join(', ')}`
     case 'SetCatchAll':
@@ -112,10 +122,10 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
   }
 
   for (const change of plan.cloudflare) {
-    const line = cloudflareLine(change)
-
-    if (line !== undefined && change._tag !== 'UpdateAccessPolicy') {
-      addLine(change.domain, line)
+    if (change._tag !== 'UpdateAccessPolicy') {
+      for (const line of cloudflareLine(change)) {
+        addLine(change.domain, line)
+      }
     }
   }
 
