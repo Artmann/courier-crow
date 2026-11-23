@@ -2,6 +2,7 @@ import { Effect, Layer } from 'effect'
 import { HttpRouter, HttpServer, HttpServerResponse } from 'effect/http'
 import { HttpApiBuilder, HttpApiError } from 'effect/http-api'
 
+import { AdministrationHandlers } from './administration/administration-handlers'
 import { Api } from './api'
 import { DirectoryRepository } from './database/directory-repository'
 import { ReadingQueries } from './database/reading-queries'
@@ -56,6 +57,7 @@ export function makeWebHandler<Failure>(
   services: Layer.Layer<ApiServices, Failure>
 ) {
   const routes = HttpApiBuilder.layer(Api).pipe(
+    Layer.provide(AdministrationHandlers),
     Layer.provide(ReadingHandlers),
     Layer.provide(SendingHandlers),
     Layer.provide(services)

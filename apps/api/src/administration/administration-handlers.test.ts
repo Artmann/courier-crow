@@ -1,0 +1,328 @@
+import { expect, test } from 'bun:test'
+import { EmailAddress } from '@mailbox/core'
+import { Effect, Layer, Option, Schema, Scope } from 'effect'
+import { SqlClient } from 'effect/sql/SqlClient'
+
+import packageJson from '../../package.json'
+import { DirectoryRepository } from '../database/directory-repository'
+import { ReadingQueries } from '../database/reading-queries'
+import { SendingQueries } from '../database/sending-queries'
+import { seedExampleDirectory, TestDatabase } from '../database/test-database'
+import { ThreadRepository } from '../database/thread-repository'
+import { NotSignedIn } from '../http-errors'
+import { Identity } from '../identity/identity'
+import type { Caller } from '../identity/identity'
+import { MailSenderRecording } from '../sending/mail-sender'
+import { RawMailStore, RawMailStoreMemory } from '../storage/raw-mail-store'
+import { IdentityFixed } from '../testing/identity-fixed'
+import { seedMail } from '../testing/seed-mail'
+import { makeWebHandler } from '../web-handler'
+import type { ApiServices } from '../web-handler'
+
+const decodeEmail = Schema.decodeUnknownSync(EmailAddress)
+
+const deploy: Caller = { _tag: 'DeployClient' }
+const person: Caller = {
+  _tag: 'Person',
+  email: decodeEmail('chris@example.com')
+}
+
+const notSignedIn = Layer.succeed(
+  Identity,
+  Identity.of({
+    caller: () =>
+      Effect.fail(new NotSignedIn({ message: 'Sign in to continue.' }))
+  })
+)
+
+function isCaller(value: Caller | Layer.Layer<Identity>): value is Caller {
+  return !Layer.isLayer(value)
+}
+
+const baseLayer =Layer.mergeAll(
+  DirectoryRepository.layer,
+  MailSenderRecording,
+  RawMailStoreMemory,
+  ReadingQueries.layer,
+  SendingQueries.layer,
+  ThreadRepository.layer
+).pipe(Layer.provideMerge(TestDatabase))
+
+type Base = Layer.Success<typeof baseLayer>
+
+const exampleChanges = [
+  { _tag: 'AddDomain', domain: 'acme.dev' },
+  { _tag: 'AddPerson', email: 'chris@example.com', name: 'Chris' },
+  { _tag: 'AddPerson', email: 'sam@example.com', name: 'Sam' },
+  { _tag: 'AddMailbox', address: 'billing@acme.dev', domain: 'acme.dev' },
+  { _tag: 'AddMailbox', address: 'hello@acme.dev', domain: 'acme.dev' },
+  {
+    _tag: 'GrantAccess',
+    mailbox: 'billing@acme.dev',
+    person: 'chris@example.com'
+  },
+  {
+    _tag: 'GrantAccess',
+    mailbox: 'hello@acme.dev',
+    person: 'chris@example.com'
+  },
+  {
+    _tag: 'GrantAccess',
+    mailbox: 'hello@acme.dev',
+    person: 'sam@example.com'
+  }
+]
+
+const exampleState = {
+  domains: ['acme.dev'],
+  mailboxes: [
+    {
+      address: 'billing@acme.dev',
+      domain: 'acme.dev',
+      people: ['chris@example.com'],
+      state: 'active'
+    },
+    {
+      address: 'hello@acme.dev',
+      domain: 'acme.dev',
+      people: ['chris@example.com', 'sam@example.com'],
+      state: 'active'
+    }
+  ],
+  people: [
+    { email: 'chris@example.com', name: 'Chris' },
+    { email: 'sam@example.com', name: 'Sam' }
+  ]
+}
+
+const emptyState = { domains: [], mailboxes: [], people: [] }
+
+async function setup(isSeeded = false) {
+  const scope = await Effect.runPromise(Scope.make())
+  const context = await Effect.runPromise(Layer.buildWithScope(baseLayer, scope))
+
+  async function run<Value, Failure>(
+    program: Effect.Effect<Value, Failure, Base>
+  ): Promise<Value> {
+    return Effect.runPromise(
+      program.pipe(Effect.provideContext(context)) as Effect.Effect<
+        Value,
+        Failure,
+        never
+      >
+    )
+  }
+
+  if (isSeeded) {
+    await run(seedExampleDirectory)
+  }
+
+  async function json(
+    who: Caller | Layer.Layer<Identity>,
+    method: string,
+    path: string,
+    body?: unknown
+  ): Promise<{ body: unknown; status: number }> {
+    const identity = isCaller(who) ? IdentityFixed(who) : who
+    const services = Layer.merge(
+      Layer.succeedContext(context),
+      identity
+    ) as Layer.Layer<ApiServices>
+    const response = await makeWebHandler(services).handler(
+      new Request(`https://mail.acme.dev${path}`, {
+        ...(body === undefined
+          ? {}
+          : {
+              body: JSON.stringify(body),
+              headers: { 'content-type': 'application/json' }
+            }),
+        method
+      })
+    )
+    const text = await response.text()
+
+    return { body: text === '' ? null : JSON.parse(text), status: response.status }
+  }
+
+  return { json, run }
+}
+
+test('a person is refused on every administration endpoint', async () => {
+  const { json } = await setup(true)
+  const forbidden = {
+    body: { message: 'Only the deploy command can call this endpoint.' },
+    status: 403
+  }
+
+  expect(await json(person, 'GET', '/api/admin/state')).toEqual(forbidden)
+  expect(await json(person, 'POST', '/api/admin/changes', [])).toEqual(forbidden)
+  expect(
+    await json(person, 'DELETE', '/api/admin/mailboxes/hello@acme.dev')
+  ).toEqual(forbidden)
+  expect(await json(person, 'GET', '/api/admin/version')).toEqual(forbidden)
+})
+
+test('a caller who is not signed in gets a 401', async () => {
+  const { json } = await setup()
+
+  expect(await json(notSignedIn, 'GET', '/api/admin/state')).toEqual({
+    body: { message: 'Sign in to continue.' },
+    status: 401
+  })
+})
+
+test('the deploy command applies changes and reads the state back', async () => {
+  const { json } = await setup()
+
+  expect(
+    await json(deploy, 'POST', '/api/admin/changes', { changes: exampleChanges })
+  ).toEqual({ body: null, status: 204 })
+  expect(await json(deploy, 'GET', '/api/admin/state')).toEqual({
+    body: exampleState,
+    status: 200
+  })
+})
+
+test('a bare list of changes is accepted too', async () => {
+  const { json } = await setup()
+
+  expect(
+    await json(deploy, 'POST', '/api/admin/changes', exampleChanges)
+  ).toEqual({ body: null, status: 204 })
+  expect(await json(deploy, 'GET', '/api/admin/state')).toEqual({
+    body: exampleState,
+    status: 200
+  })
+})
+
+test('changes that are not valid are refused and none is applied', async () => {
+  const { json } = await setup()
+  const message =
+    'The change list is not valid. Update the mailbox CLI and API to the same version.'
+
+  for (const body of [
+    { changes: [...exampleChanges, { _tag: 'Explode' }] },
+    { changes: 'nope' },
+    { other: true },
+    'nope',
+    null
+  ]) {
+    expect(await json(deploy, 'POST', '/api/admin/changes', body)).toEqual({
+      body: { message },
+      status: 422
+    })
+  }
+
+  expect(await json(deploy, 'GET', '/api/admin/state')).toEqual({
+    body: emptyState,
+    status: 200
+  })
+})
+
+test('more than 5000 changes are refused and none is applied', async () => {
+  const { json } = await setup()
+  const changes = Array.from({ length: 5001 }, () => exampleChanges[0])
+
+  expect(await json(deploy, 'POST', '/api/admin/changes', { changes })).toEqual({
+    body: {
+      message:
+        'That change list is too large. Run deploy again; it sends changes in smaller batches.'
+    },
+    status: 422
+  })
+  expect(await json(deploy, 'GET', '/api/admin/state')).toEqual({
+    body: emptyState,
+    status: 200
+  })
+})
+
+test('the version comes from package.json', async () => {
+  const { json } = await setup()
+
+  expect(await json(deploy, 'GET', '/api/admin/version')).toEqual({
+    body: { version: packageJson.version },
+    status: 200
+  })
+})
+
+test('a mailbox that does not exist cannot be purged', async () => {
+  const { json } = await setup(true)
+
+  expect(
+    await json(deploy, 'DELETE', '/api/admin/mailboxes/nobody@acme.dev')
+  ).toEqual({
+    body: { message: 'nobody@acme.dev does not exist. Check the address.' },
+    status: 404
+  })
+  expect(
+    await json(deploy, 'DELETE', '/api/admin/mailboxes/not-an-address')
+  ).toEqual({
+    body: { message: 'not-an-address does not exist. Check the address.' },
+    status: 404
+  })
+})
+
+test('an active mailbox cannot be purged', async () => {
+  const { json } = await setup(true)
+
+  expect(
+    await json(deploy, 'DELETE', '/api/admin/mailboxes/hello@acme.dev')
+  ).toEqual({
+    body: {
+      message:
+        'hello@acme.dev is still active. Remove it from mail.config.ts and deploy before purging.'
+    },
+    status: 409
+  })
+})
+
+test('an archived mailbox is purged with its mail', async () => {
+  const { json, run } = await setup(true)
+
+  await run(
+    Effect.gen(function* () {
+      yield* seedMail('plain', 'hello@acme.dev')
+      yield* seedMail('html-with-attachment', 'hello@acme.dev')
+      yield* seedMail('same-subject', 'billing@acme.dev')
+      yield* (yield* DirectoryRepository).applyChanges([
+        { _tag: 'ArchiveMailbox', address: decodeEmail('hello@acme.dev') }
+      ])
+    })
+  )
+
+  const keys = await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+      const rows = yield* sql<{ key: string }>`
+        SELECT raw_key AS key FROM messages WHERE mailbox_address = 'hello@acme.dev'
+      `
+
+      return rows.map((row) => row.key)
+    })
+  )
+
+  expect(
+    await json(deploy, 'DELETE', '/api/admin/mailboxes/hello@acme.dev')
+  ).toEqual({ body: { deletedMessages: 2 }, status: 200 })
+
+  const after = await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+      const store = yield* RawMailStore
+      const stored: boolean[] = []
+
+      for (const key of keys) {
+        stored.push(Option.isSome(yield* store.get(key)))
+      }
+
+      const rows = yield* sql<{ mailbox_address: string }>`
+        SELECT mailbox_address FROM messages
+      `
+
+      return { messages: rows.map((row) => row.mailbox_address), stored }
+    })
+  )
+
+  expect(keys.length).toEqual(2)
+  expect(after).toEqual({ messages: ['billing@acme.dev'], stored: [false, false] })
+})

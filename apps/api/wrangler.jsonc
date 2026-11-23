@@ -1,0 +1,39 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "mailbox",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-23",
+
+  "assets": {
+    "binding": "ASSETS",
+    "directory": "../web/dist",
+    "not_found_handling": "single-page-application",
+    // Requests to /api/* run the Worker first. Everything else is served from
+    // the directory, and unknown paths get the web app's index.html.
+    "run_worker_first": ["/api/*"]
+  },
+
+  // The ids below are placeholders. The deploy command creates the database
+  // and the bucket and fills in the real values.
+  "d1_databases": [
+    {
+      "binding": "DATABASE",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_name": "mailbox",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [{ "binding": "MAIL_STORE", "bucket_name": "mailbox-mail" }],
+  "send_email": [{ "name": "SEND_EMAIL" }],
+
+  // The deploy command fills these in. The Worker refuses every request while
+  // ACCESS_AUDIENCE, ACCESS_TEAM_DOMAIN or DEPLOY_CLIENT_ID is empty.
+  // AUTHENTICATION_HOST may stay empty: no Authentication-Results header is
+  // stored then.
+  "vars": {
+    "ACCESS_AUDIENCE": "",
+    "ACCESS_TEAM_DOMAIN": "",
+    "AUTHENTICATION_HOST": "",
+    "DEPLOY_CLIENT_ID": ""
+  }
+}
