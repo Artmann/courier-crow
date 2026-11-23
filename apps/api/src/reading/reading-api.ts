@@ -38,6 +38,8 @@ const Message = Schema.Struct({
   isOutcomeUncertain: Schema.Boolean,
   isParsed: Schema.Boolean,
   isTruncated: Schema.Boolean,
+  // What to tell the person about a failed message. Null for the others.
+  notice: Schema.NullOr(Schema.String),
   rfcMessageId: Schema.NullOr(Schema.String),
   sentAt: Schema.NullOr(Schema.String),
   state: Schema.Literals(['draft', 'failed', 'queued', 'received', 'sent']),

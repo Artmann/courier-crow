@@ -1,15 +1,19 @@
 import { expect, spyOn, test } from 'bun:test'
-import { Effect, Layer } from 'effect'
+import { Effect, Layer, Option } from 'effect'
 
 import { DirectoryRepository } from './database/directory-repository'
 import { ReadingQueries } from './database/reading-queries'
 import { SendingQueries } from './database/sending-queries'
-import { TestDatabase } from './database/test-database'
+import { seedExampleDirectory, TestDatabase } from './database/test-database'
 import { ThreadRepository } from './database/thread-repository'
 import { NotSignedIn } from './http-errors'
 import { Identity } from './identity/identity'
 import { MailSenderRecording } from './sending/mail-sender'
-import { RawMailStoreMemory } from './storage/raw-mail-store'
+import {
+  RawMailStore,
+  RawMailStoreMemory,
+  StorageError
+} from './storage/raw-mail-store'
 import { createWorker } from './worker'
 import type { Environment, WorkerLayers } from './worker'
 
@@ -219,6 +223,50 @@ test('a mail runtime that failed to build is built again on the next message', a
       builds: 2,
       rejections: ['No such mailbox: nobody@acme.dev']
     })
+  } finally {
+    log.mockRestore()
+  }
+})
+
+test('an ordinary storage failure while handling a message keeps the mail runtime', async () => {
+  let builds = 0
+  const failingStore = Layer.succeed(
+    RawMailStore,
+    RawMailStore.of({
+      delete: () => Effect.void,
+      deleteByPrefix: () => Effect.void,
+      get: () => Effect.succeed(Option.none()),
+      put: () =>
+        Effect.fail(new StorageError({ message: 'The store is down.' }))
+    })
+  )
+  const base = Layer.mergeAll(
+    DirectoryRepository.layer,
+    failingStore,
+    ThreadRepository.layer
+  ).pipe(Layer.provideMerge(TestDatabase))
+  const seeded = Layer.merge(
+    base,
+    Layer.effectDiscard(seedExampleDirectory).pipe(Layer.provide(base))
+  )
+  const worker = createWorker({
+    ...testLayers,
+    mail: () => {
+      builds += 1
+
+      return seeded
+    }
+  })
+  const log = spyOn(console, 'error').mockImplementation(() => undefined)
+
+  try {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await expect(
+        worker.email(rawMessage('hello@acme.dev').message, environmentWith({}))
+      ).rejects.toThrow()
+    }
+
+    expect(builds).toEqual(1)
   } finally {
     log.mockRestore()
   }

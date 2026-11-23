@@ -4,6 +4,7 @@ import { Context, Effect, Fiber, Layer, Logger, Schema, Scope } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 import { TestClock } from 'effect/testing'
 
+import { DatabaseTimeout } from '../database/database-timeout'
 import { DirectoryRepository } from '../database/directory-repository'
 import { ReadingQueries } from '../database/reading-queries'
 import { SendingQueries } from '../database/sending-queries'
@@ -36,6 +37,7 @@ const baseLayer = Layer.mergeAll(
 
 type Base = Layer.Success<typeof baseLayer>
 type Queries = Parameters<typeof SendingQueries.of>[0]
+type Threads = Parameters<typeof ThreadRepository.of>[0]
 
 const noAccessToBilling =
   'You do not have access to billing@acme.dev. Ask the owner to add you to that mailbox in mail.config.ts.'
@@ -73,14 +75,25 @@ async function setup() {
     wrapQueries = wrap
   }
 
+  let wrapThreads = (real: Threads): Threads => real
+
+  function useThreads(wrap: (real: Threads) => Threads) {
+    wrapThreads = wrap
+  }
+
   function call(caller: Caller, path: string, init?: RequestInit) {
-    const real = Context.get(context as Context.Context<Base>, SendingQueries)
+    const base = context as Context.Context<Base>
     const services = Layer.merge(
       Layer.succeedContext(
-        Context.add(
-          context as Context.Context<Base>,
-          SendingQueries,
-          wrapQueries(real)
+        base.pipe(
+          Context.add(
+            SendingQueries,
+            wrapQueries(Context.get(base, SendingQueries))
+          ),
+          Context.add(
+            ThreadRepository,
+            wrapThreads(Context.get(base, ThreadRepository))
+          )
         )
       ),
       Layer.merge(
@@ -215,6 +228,7 @@ async function setup() {
     run,
     sent,
     useQueries,
+    useThreads,
     writeDraft
   }
 }
@@ -938,6 +952,15 @@ test('nothing is written from an archived mailbox', async () => {
   })
 
   expect({ body: await upload.json(), status: upload.status }).toEqual(refused)
+  expect(
+    await json(chris, 'PUT', `/api/drafts/${draft.id}`, {
+      attachmentIds: [],
+      cc: [],
+      subject: 'Changed',
+      text: 'Changed',
+      to: ['x@y.co']
+    })
+  ).toEqual(refused)
   expect(await json(chris, 'POST', `/api/drafts/${draft.id}/send`)).toEqual(
     refused
   )
@@ -1309,7 +1332,7 @@ test('a draft saved when the claim lands between its text and its attachments is
   ).toEqual({
     body: {
       message:
-        'This message was sent while you were editing it. The text you saved was sent, but your attachment changes may not be part of it. Open the sent message to check what went out.'
+        'A send started while you were editing. The text you saved is part of it, but your attachment changes may not be.'
     },
     status: 409
   })
@@ -1320,4 +1343,146 @@ test('a subject of exactly 1000 characters is accepted', async () => {
   const { writeDraft } = await setup()
 
   await writeDraft(chris, 'hello@acme.dev', { subject: 'a'.repeat(1000) })
+})
+
+// A copy of the sent mail that is already stored, with the id the recording
+// sender will give.
+function copyWithProviderId(references: string) {
+  return new TextEncoder().encode(
+    [
+      'From: Chris <hello@acme.dev>',
+      'To: hello@acme.dev',
+      'Subject: Re: Your receipt',
+      'Message-ID: <recorded-1@recording.test>',
+      `In-Reply-To: ${references}`,
+      `References: ${references}`,
+      'Date: Mon, 23 Nov 2026 11:00:00 +0000',
+      'MIME-Version: 1.0',
+      'Content-Type: text/plain; charset=utf-8',
+      '',
+      'Hi'
+    ].join('\r\n')
+  )
+}
+
+const storedState = (id: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient
+
+    return yield* sql<{
+      provider_message_id: string | null
+      rfc_message_id: string | null
+      state: string
+    }>`
+      SELECT state, rfc_message_id, provider_message_id FROM messages
+      WHERE id = ${id}
+    `
+  })
+
+async function duplicateRetry(isCopyNewer: boolean) {
+  const { failWith, json, run, writeDraft } = await setup()
+  const first = await run(seedMail('plain', 'hello@acme.dev'))
+
+  if (first._tag !== 'Stored') {
+    throw new Error('The test mail was not stored.')
+  }
+
+  const receiveCopy = () =>
+    run(
+      receiveMail({
+        raw: copyWithProviderId('<receipt-1@stripe.com>'),
+        receivedAt: new Date('2026-11-23T11:00:00Z'),
+        recipient: 'hello@acme.dev',
+        sender: 'hello@acme.dev',
+        trustedAuthenticationHost: null
+      })
+    )
+
+  if (!isCopyNewer) {
+    await receiveCopy()
+  }
+
+  const written = await writeDraft(chris, 'hello@acme.dev', {
+    replyToMessageId: first.messageId,
+    subject: '',
+    to: []
+  })
+
+  await failWith('mailbox full')
+  await json(chris, 'POST', `/api/drafts/${written.id}/send`)
+
+  if (isCopyNewer) {
+    await receiveCopy()
+  }
+
+  await failWith(null)
+
+  const retried = await json(chris, 'POST', `/api/messages/${written.id}/retry`)
+  const listed = await json(chris, 'GET', '/api/mailboxes/hello@acme.dev/threads')
+
+  return {
+    isRead: (listed.body.threads as { isRead: boolean }[]).map(
+      (thread) => thread.isRead
+    ),
+    retried,
+    stored: await run(storedState(written.id))
+  }
+}
+
+test('a retry whose provider id is already stored is saved as sent, and marks the thread read when nothing newer arrived', async () => {
+  const result = await duplicateRetry(false)
+
+  expect(result.retried.body.state).toEqual('sent')
+  expect(result.stored).toEqual([
+    {
+      provider_message_id: '<recorded-1@recording.test>',
+      rfc_message_id: null,
+      state: 'sent'
+    }
+  ])
+  expect(result.isRead).toEqual([true])
+})
+
+test('a retry whose provider id is already stored leaves the thread unread when mail arrived after the failure', async () => {
+  const result = await duplicateRetry(true)
+
+  expect(result.retried.body.state).toEqual('sent')
+  expect(result.stored.map((row) => row.state)).toEqual(['sent'])
+  expect(result.isRead).toEqual([false])
+})
+
+test('when the second save of a colliding send fails, the answer is the stored state', async () => {
+  const { json, run, useThreads, writeDraft } = await setup()
+  const written = await writeDraft(chris, 'hello@acme.dev')
+
+  await run(
+    receiveMail({
+      raw: copyWithProviderId('<receipt-0@stripe.com>'),
+      receivedAt: new Date('2026-11-23T11:00:00Z'),
+      recipient: 'hello@acme.dev',
+      sender: 'hello@acme.dev',
+      trustedAuthenticationHost: null
+    })
+  )
+
+  let saves = 0
+
+  useThreads((real) => ({
+    ...real,
+    saveMessage: (message, details) => {
+      saves += 1
+
+      return saves === 2
+        ? Effect.fail(new DatabaseTimeout({ operation: 'saveMessage' }))
+        : real.saveMessage(message, details)
+    }
+  }))
+
+  const result = await json(chris, 'POST', `/api/drafts/${written.id}/send`)
+
+  expect(result.status).toEqual(200)
+  expect(result.body.state).toEqual('queued')
+  expect((await run(storedState(written.id))).map((row) => row.state)).toEqual([
+    'queued'
+  ])
 })

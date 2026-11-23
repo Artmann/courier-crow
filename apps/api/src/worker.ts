@@ -4,7 +4,7 @@ import type {
   SendEmail
 } from '@cloudflare/workers-types'
 import { D1Client } from '@effect/sql-d1'
-import { Layer, ManagedRuntime } from 'effect'
+import { Effect, Layer, ManagedRuntime } from 'effect'
 
 import { DirectoryRepository } from './database/directory-repository'
 import { ReadingQueries } from './database/reading-queries'
@@ -104,19 +104,50 @@ function isApiPath(pathname: string): boolean {
 // the identity layer and has to survive between requests. A build that fails
 // is forgotten, so the next request tries again.
 export function createWorker(layers: WorkerLayers) {
-  let mailRuntime: ManagedRuntime.ManagedRuntime<MailServices, unknown> | undefined
+  type MailRuntime = ManagedRuntime.ManagedRuntime<MailServices, unknown>
+
+  let mailRuntime: Promise<MailRuntime> | undefined
   let webHandler: ReturnType<typeof makeWebHandler> | undefined
+
+  // Builds the runtime and runs a no-op through it, so the layers are built
+  // now and a failure to build shows here, not inside the first message.
+  async function buildMailRuntime(
+    environment: Environment
+  ): Promise<MailRuntime> {
+    const runtime = ManagedRuntime.make(layers.mail(environment))
+
+    try {
+      await runtime.runPromise(Effect.void)
+    } catch (error) {
+      runtime.dispose().catch(() => undefined)
+
+      throw error
+    }
+
+    return runtime
+  }
 
   return {
     async email(
       message: IncomingEmail,
       environment: Environment
     ): Promise<void> {
-      let runtime: ManagedRuntime.ManagedRuntime<MailServices, unknown>
+      let runtime: MailRuntime
 
       try {
-        mailRuntime ??= ManagedRuntime.make(layers.mail(environment))
-        runtime = mailRuntime
+        const building = (mailRuntime ??= buildMailRuntime(environment))
+
+        try {
+          runtime = await building
+        } catch (error) {
+          // Only a failed build is forgotten, so the next message builds
+          // again. A failure while handling a message keeps the runtime.
+          if (mailRuntime === building) {
+            mailRuntime = undefined
+          }
+
+          throw error
+        }
       } catch (error) {
         // handleEmail logs its own failures. This is the one it cannot see.
         console.error('Could not build the mail services', error)
@@ -127,18 +158,7 @@ export function createWorker(layers: WorkerLayers) {
       const host = (environment.AUTHENTICATION_HOST ?? '').trim()
 
       await handleEmail(message, {
-        runtime: {
-          runPromise: (effect) =>
-            runtime.runPromise(effect).catch((error: unknown) => {
-              // Forget the runtime, so a failed build is tried again.
-              if (mailRuntime === runtime) {
-                mailRuntime = undefined
-                runtime.dispose().catch(() => undefined)
-              }
-
-              throw error
-            })
-        },
+        runtime,
         trustedAuthenticationHost: host === '' ? null : host
       })
     },
@@ -165,7 +185,10 @@ export function createWorker(layers: WorkerLayers) {
         const response = await webHandler.handler(request)
 
         // The router answers an unknown path with an empty 404.
-        if (response.status === 404 && response.headers.get('content-type') === null) {
+        if (
+          response.status === 404 &&
+          response.headers.get('content-type') === null
+        ) {
           return Response.json({ message: notFoundMessage }, { status: 404 })
         }
 

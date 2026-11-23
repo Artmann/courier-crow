@@ -1,12 +1,7 @@
 import type { MessageContent } from '@mailbox/core'
 
 import type { OutgoingRow } from '../database/sending-queries'
-import { dailyLimitReason, rateLimitReason } from './mail-sender'
-
-export const dailyLimitMessage =
-  "Cloudflare's daily sending limit for this account is reached. The message is saved under Failed. Retry tomorrow, or ask Cloudflare to raise the limit."
-export const rateLimitMessage =
-  'Cloudflare is limiting how fast this account can send. The message is saved under Failed. Wait a minute and retry.'
+import { failureNotice } from './failure-notice'
 
 export const possibleDuplicateMessage =
   'This message may already have been sent. Check with the recipient, then confirm to send it again.'
@@ -39,39 +34,6 @@ export function replySubject(subject: string): string {
 
 export function textBytes(text: string): number {
   return new TextEncoder().encode(text).byteLength
-}
-
-// "sam@lee.co", or "sam@lee.co and 2 more".
-function recipientLabel(row: OutgoingRow): string {
-  const everyone = [...row.to, ...row.cc]
-  const others = everyone.length - 1
-
-  return others <= 0
-    ? (everyone[0] ?? 'the recipient')
-    : `${everyone[0]} and ${others} more`
-}
-
-// What to tell the person about a message that failed. Null for the others.
-export function failureNotice(row: OutgoingRow): string | null {
-  if (row.state !== 'failed') {
-    return null
-  }
-
-  if (row.isOutcomeUncertain) {
-    return `We could not confirm that the message to ${recipientLabel(row)} was sent. Check with the recipient before sending it again.`
-  }
-
-  const reason = row.failureReason ?? 'the reason is unknown'
-
-  if (reason === dailyLimitReason) {
-    return dailyLimitMessage
-  }
-
-  if (reason === rateLimitReason) {
-    return rateLimitMessage
-  }
-
-  return `The message to ${recipientLabel(row)} was not sent: ${reason}. It is saved under Failed. Open it and choose Retry.`
 }
 
 export function toResponse(row: OutgoingRow) {

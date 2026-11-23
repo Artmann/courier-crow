@@ -163,3 +163,31 @@ test('an unknown message or attachment id finds nothing', async () => {
 
   expect(result).toEqual({ attachment: Option.none(), message: Option.none() })
 })
+
+test('an attachment row whose mailbox differs from its message is not found', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const queries = yield* ReadingQueries
+      const sql = yield* SqlClient
+      const outcome = yield* seedMail('plain', 'billing@acme.dev')
+
+      if (outcome._tag !== 'Stored') {
+        return yield* Effect.die('Expected the message to be stored.')
+      }
+
+      yield* sql`
+        INSERT INTO attachments (
+          id, message_id, mailbox_address, filename, content_type,
+          size_in_bytes, storage_key
+        ) VALUES (
+          'odd', ${outcome.messageId}, 'hello@acme.dev', 'a.txt', 'text/plain',
+          1, 'attachments/hello@acme.dev/odd'
+        )
+      `
+
+      return yield* queries.findAttachment('odd')
+    })
+  )
+
+  expect<unknown>(result).toEqual(Option.none())
+})

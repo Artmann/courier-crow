@@ -73,7 +73,11 @@ export class ReadingQueries extends Context.Service<
               SELECT mailbox_address, filename, content_type, storage_key
               FROM attachments
               WHERE id = ${id}
-                AND EXISTS (SELECT 1 FROM messages WHERE messages.id = attachments.message_id)
+                AND EXISTS (
+                  SELECT 1 FROM messages
+                  WHERE messages.id = attachments.message_id
+                    AND messages.mailbox_address = attachments.mailbox_address
+                )
             `.pipe(
               Effect.map((rows) => {
                 const row = rows[0]

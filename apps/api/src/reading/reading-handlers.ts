@@ -10,6 +10,7 @@ import { answerFailures as answerFailuresOf, NotFound } from '../http-errors'
 import { safeContentType } from '../http/content-type'
 import { Identity } from '../identity/identity'
 import { requireAccess, requirePerson } from '../identity/require-access'
+import { failureNotice } from '../sending/failure-notice'
 import { RawMailStore } from '../storage/raw-mail-store'
 
 const fileGone = 'This file is no longer available.'
@@ -195,7 +196,13 @@ export const ReadingHandlers = HttpApiBuilder.group(
               return yield* Effect.fail(new NotFound({ message: threadGone }))
             }
 
-            return thread.value
+            return {
+              ...thread.value,
+              messages: thread.value.messages.map((message) => ({
+                ...message,
+                notice: failureNotice(message)
+              }))
+            }
           })
         )
     })

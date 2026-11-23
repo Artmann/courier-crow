@@ -443,6 +443,8 @@ export const SendingHandlers = HttpApiBuilder.group(
               return yield* Effect.fail(alreadySent)
             }
 
+            yield* requireActive(row.mailbox)
+
             const content = yield* readContent(payload)
             const attachmentIds = yield* checkUploads(
               row.mailbox,
@@ -485,7 +487,7 @@ export const SendingHandlers = HttpApiBuilder.group(
               return yield* Effect.fail(
                 new Conflict({
                   message:
-                    'This message was sent while you were editing it. The text you saved was sent, but your attachment changes may not be part of it. Open the sent message to check what went out.'
+                    'A send started while you were editing. The text you saved is part of it, but your attachment changes may not be.'
                 })
               )
             }

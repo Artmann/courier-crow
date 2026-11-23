@@ -291,6 +291,7 @@ test('a thread is returned with its messages', async () => {
           isOutcomeUncertain: false,
           isParsed: true,
           isTruncated: false,
+          notice: null,
           rfcMessageId: '<invoice-1@stripe.com>',
           sentAt: null,
           state: 'received',
@@ -303,6 +304,77 @@ test('a thread is returned with its messages', async () => {
     },
     status: 200
   })
+})
+
+test('a failed message in a thread carries the same notice as the send answer', async () => {
+  const { hello, json, run } = await setup()
+  const cases = [
+    {
+      isUncertain: false,
+      notice:
+        'The message to sam@lee.co was not sent: mailbox full. It is saved under Failed. Open it and choose Retry.',
+      reason: 'mailbox full'
+    },
+    {
+      isUncertain: false,
+      notice:
+        "Cloudflare's daily sending limit for this account is reached. The message is saved under Failed. Retry tomorrow, or ask Cloudflare to raise the limit.",
+      reason: 'daily sending limit reached'
+    },
+    {
+      isUncertain: false,
+      notice:
+        'Cloudflare is limiting how fast this account can send. The message is saved under Failed. Wait a minute and retry.',
+      reason: 'sending rate limit reached'
+    },
+    {
+      isUncertain: true,
+      notice:
+        'We could not confirm that the message to sam@lee.co was sent. Check with the recipient before sending it again.',
+      reason: 'no answer'
+    }
+  ]
+
+  for (const [index, { isUncertain, reason }] of cases.entries()) {
+    await run(
+      Effect.gen(function* () {
+        yield* (yield* ThreadRepository).saveMessage(
+          {
+            cc: [],
+            from: { address: decodeEmail('hello@acme.dev'), name: 'Chris' },
+            id: `failed-${index}` as MessageId,
+            mailbox: decodeEmail('hello@acme.dev'),
+            reason,
+            state: 'failed',
+            subject: 'Re: Your receipt',
+            text: 'Hi',
+            threadId: hello.threadId,
+            to: [decodeEmail('sam@lee.co')]
+          },
+          {
+            attachments: [],
+            authentication: null,
+            createdBy: null,
+            inReplyTo: null,
+            isOutcomeUncertain: isUncertain,
+            rawKey: null,
+            references: [],
+            rfcMessageId: null
+          }
+        )
+      })
+    )
+  }
+
+  const result = await json(chris, `/api/threads/${hello.threadId}`)
+  const messages = (
+    result.body as { messages: { id: string; notice: string | null }[] }
+  ).messages.map((message) => ({ id: message.id, notice: message.notice }))
+
+  expect(messages).toEqual([
+    { id: hello.messageId, notice: null },
+    ...cases.map(({ notice }, index) => ({ id: `failed-${index}`, notice }))
+  ])
 })
 
 test('a thread in a mailbox the person cannot open is a 403', async () => {

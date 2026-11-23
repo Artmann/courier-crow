@@ -234,20 +234,41 @@ export function claimAndDeliver(input: {
           'The id the provider gave is already stored. The message is saved as sent without a Message-ID.',
           { id: row.id, providerId }
         )
-        yield* threads.saveMessage(message, { ...details, rfcMessageId: null })
+        // The second save may fail or collide too. The answer below is the
+        // stored row, so it never claims more than what is stored.
+        yield* threads
+          .saveMessage(message, { ...details, rfcMessageId: null })
+          .pipe(
+            Effect.flatMap((second) =>
+              second === 'duplicate'
+                ? Effect.logWarning(
+                    'The message could not be saved without its Message-ID either.',
+                    { id: row.id, providerId }
+                  )
+                : Effect.void
+            ),
+            Effect.catch((error) =>
+              Effect.logWarning(
+                'The message could not be saved without its Message-ID.',
+                { error, id: row.id, providerId }
+              )
+            )
+          )
       }
+
+      const stored = yield* reload(row.id)
 
       // A retry that worked: the failed save had made the thread unread. It
       // stays unread when mail that arrived since is waiting in it.
       if (
-        providerId !== null &&
+        stored.state === 'sent' &&
         input.from === 'failed' &&
         !(yield* queries.hasNewerReceivedMessage(row.id))
       ) {
         yield* threads.setFlags(row.threadId, { isRead: true })
       }
 
-      return yield* reload(row.id)
+      return stored
     })
   )
 }
