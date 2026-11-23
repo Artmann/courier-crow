@@ -22,6 +22,8 @@ export interface StoredMessage {
   from: { address: EmailAddress; name: string | null }
   html: string | null
   id: MessageId
+  // A failed send that may still have reached the recipient.
+  isOutcomeUncertain: boolean
   isParsed: boolean
   // True when the text or the HTML was cut at 500 KB.
   isTruncated: boolean
@@ -39,6 +41,9 @@ export interface StoredMessageDetails {
   // The person who wrote an outgoing message. Null for received mail.
   createdBy: EmailAddress | null
   inReplyTo: string | null
+  // Only for a failed message: the send may have reached the recipient.
+  // Missing means false.
+  isOutcomeUncertain?: boolean
   // R2 key of the raw message. Null for outgoing mail.
   rawKey: string | null
   references: readonly string[]

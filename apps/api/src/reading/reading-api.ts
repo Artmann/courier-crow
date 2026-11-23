@@ -35,6 +35,7 @@ const Message = Schema.Struct({
   }),
   html: Schema.NullOr(Schema.String),
   id: Schema.String,
+  isOutcomeUncertain: Schema.Boolean,
   isParsed: Schema.Boolean,
   isTruncated: Schema.Boolean,
   rfcMessageId: Schema.NullOr(Schema.String),

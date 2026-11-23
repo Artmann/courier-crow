@@ -70,6 +70,9 @@ CREATE TABLE messages (
   authentication_json TEXT,
   provider_message_id TEXT,
   failure_reason TEXT,
+  -- 1 when a send failed in a way that does not show whether the provider
+  -- accepted the mail (a timeout, a network error). Retry asks first.
+  outcome_uncertain INTEGER NOT NULL DEFAULT 0,
   created_by TEXT,
   created_at TEXT NOT NULL,
   sent_at TEXT,

@@ -1,27 +1,19 @@
 import {
   displaySubject,
   EmailAddress,
-  markFailed,
-  markSent,
   queueDraft,
   retryFailed
 } from '@mailbox/core'
-import type {
-  Draft,
-  FailedMessage,
-  MessageContent,
-  MessageId,
-  QueuedMessage,
-  ThreadId
-} from '@mailbox/core'
-import { Clock, Effect, Option, Result, Schema, Stream } from 'effect'
+import type { Draft, MessageId, ThreadId } from '@mailbox/core'
+import { Effect, Option, Result, Schema, Stream } from 'effect'
 import { HttpServerRequest } from 'effect/http'
 import { HttpApiBuilder } from 'effect/http-api'
 
 import { Api } from '../api'
+import { DirectoryRepository } from '../database/directory-repository'
 import { ReadingQueries } from '../database/reading-queries'
 import { SendingQueries } from '../database/sending-queries'
-import type { DraftContent, OutgoingRow } from '../database/sending-queries'
+import type { OutgoingRow } from '../database/sending-queries'
 import { ThreadRepository } from '../database/thread-repository'
 import {
   answerFailures as answerFailuresOf,
@@ -30,107 +22,36 @@ import {
   PayloadTooLarge,
   Unprocessable
 } from '../http-errors'
+import { safeContentType } from '../http/content-type'
 import { Identity } from '../identity/identity'
 import { requireAccess, requirePerson } from '../identity/require-access'
-import { safeContentType } from '../reading/reading-handlers'
 import { RawMailStore } from '../storage/raw-mail-store'
-import { dailyLimitReason, MailSender, SendFailed } from './mail-sender'
-import type { OutgoingMail } from './mail-sender'
+import { claimAndDeliver } from './deliver-mail'
+import { MailSender } from './mail-sender'
+import {
+  cleanLine,
+  contentOf,
+  replySubject,
+  textBytes,
+  toResponse
+} from './outgoing-message'
 
 const mebibyte = 1024 * 1024
 const maxAttachmentBytes = 25 * mebibyte
+const maxAttachments = 32
 const maxFilenameLength = 255
+const maxRecipients = 50
+const maxSubjectLength = 1000
 // The most the store keeps of a message text. A longer one would be cut.
 const maxTextBytes = 500_000
-// The most recipients the store keeps. The limit for sending is lower and is
-// checked by queueDraft when the message is sent.
-const maxStoredRecipients = 200
 
 const attachmentMissing =
   'One of the attachments could not be found. Upload it again.'
-const dailyLimitMessage =
-  "Cloudflare's daily sending limit for this account is reached. The message is saved under Failed. Retry tomorrow, or ask Cloudflare to raise the limit."
 const draftGone = 'This draft no longer exists.'
 const messageGone =
   'This message no longer exists. Go back to the mailbox and refresh.'
 
 const decodeEmailAddress = Schema.decodeUnknownOption(EmailAddress)
-
-// The id with its angle brackets, the way every stored id has them.
-function withBrackets(id: string): string {
-  const trimmed = id.trim()
-
-  return trimmed.startsWith('<') && trimmed.endsWith('>')
-    ? trimmed
-    : `<${trimmed}>`
-}
-
-function replySubject(subject: string): string {
-  return /^\s*re:/i.test(subject) ? subject : `Re: ${subject}`
-}
-
-function textBytes(text: string): number {
-  return new TextEncoder().encode(text).byteLength
-}
-
-// "sam@lee.co", or "sam@lee.co and 2 more".
-function recipientLabel(row: OutgoingRow): string {
-  const everyone = [...row.to, ...row.cc]
-  const others = everyone.length - 1
-
-  return others <= 0
-    ? (everyone[0] ?? 'the recipient')
-    : `${everyone[0]} and ${others} more`
-}
-
-function failureNotice(row: OutgoingRow): string | null {
-  if (row.state !== 'failed') {
-    return null
-  }
-
-  const reason = row.failureReason ?? 'the reason is unknown'
-
-  return reason === dailyLimitReason
-    ? dailyLimitMessage
-    : `The message to ${recipientLabel(row)} was not sent: ${reason}. It is saved under Failed. Open it and choose Retry.`
-}
-
-function toResponse(row: OutgoingRow) {
-  return {
-    attachments: row.attachments.map((attachment) => ({
-      contentType: attachment.contentType,
-      filename: attachment.filename,
-      id: attachment.id,
-      sizeInBytes: attachment.sizeInBytes
-    })),
-    cc: row.cc,
-    createdAt: row.createdAt,
-    failureReason: row.failureReason,
-    from: row.from,
-    id: row.id,
-    message: failureNotice(row),
-    rfcMessageId: row.rfcMessageId,
-    sentAt: row.sentAt,
-    state: row.state,
-    subject: row.subject,
-    text: row.text,
-    threadId: row.threadId,
-    to: row.to
-  }
-}
-
-function contentOf(row: OutgoingRow): MessageContent {
-  return {
-    cc: row.cc,
-    from: row.from,
-    id: row.id,
-    mailbox: row.mailbox,
-    subject: row.subject,
-    text: row.text,
-    threadId: row.threadId,
-    to: row.to
-  }
-}
 
 function unique<Item>(items: readonly Item[]): Item[] {
   return [...new Set(items)]
@@ -158,23 +79,44 @@ function parseRecipients(
   return Effect.succeed(addresses)
 }
 
-// The recipients of a request: valid, without duplicates. An address that is
-// in both lists stays in "to".
-function readRecipients(body: { cc: readonly string[]; to: readonly string[] }) {
-  return Effect.gen(function* () {
-    const to = unique(yield* parseRecipients(body.to))
-    const cc = unique(yield* parseRecipients(body.cc)).filter(
-      (address) => !to.includes(address)
-    )
+function limitsOf(row: OutgoingRow) {
+  return {
+    attachmentCount: row.attachments.length,
+    sizeInBytes:
+      textBytes(row.text) +
+      row.attachments.reduce((total, file) => total + file.sizeInBytes, 0)
+  }
+}
 
-    return { cc, to }
-  })
+// The messages for a retry of something that cannot be retried.
+function notRetryable(row: OutgoingRow): Conflict | null {
+  switch (row.state) {
+    case 'draft':
+      return new Conflict({
+        message: 'This message has not been sent yet. Use Send.'
+      })
+
+    case 'queued':
+      return new Conflict({
+        message: 'This message is being sent. Refresh in a moment.'
+      })
+
+    case 'received':
+      return new Conflict({ message: 'Only messages you sent can be retried.' })
+
+    case 'sent':
+      return new Conflict({ message: 'This message was already sent.' })
+
+    default:
+      return null
+  }
 }
 
 export const SendingHandlers = HttpApiBuilder.group(
   Api,
   'sending',
   Effect.fn(function* (handlers) {
+    const directory = yield* DirectoryRepository
     const identity = yield* Identity
     const mailSender = yield* MailSender
     const queries = yield* SendingQueries
@@ -187,7 +129,11 @@ export const SendingHandlers = HttpApiBuilder.group(
     ) =>
       answerFailuresOf(effect).pipe(
         Effect.provideService(Identity, identity),
-        Effect.provideService(ReadingQueries, reading)
+        Effect.provideService(MailSender, mailSender),
+        Effect.provideService(RawMailStore, store),
+        Effect.provideService(ReadingQueries, reading),
+        Effect.provideService(SendingQueries, queries),
+        Effect.provideService(ThreadRepository, threads)
       )
 
     // The message, checked against the caller. A message in a mailbox the
@@ -206,6 +152,18 @@ export const SendingHandlers = HttpApiBuilder.group(
         return { person, row: found.value }
       })
 
+    // Nothing is written from an archived mailbox.
+    const requireActive = (mailbox: EmailAddress) =>
+      Effect.gen(function* () {
+        if (Option.isNone(yield* directory.findActiveMailbox(mailbox))) {
+          return yield* Effect.fail(
+            new Unprocessable({
+              message: `${mailbox} is archived. Add it back to mail.config.ts and deploy before sending from it.`
+            })
+          )
+        }
+      })
+
     const reload = (id: string) =>
       Effect.gen(function* () {
         const found = yield* queries.findOutgoing(id)
@@ -217,22 +175,43 @@ export const SendingHandlers = HttpApiBuilder.group(
         return toResponse(found.value)
       })
 
-    // The checks that apply to a draft's text and recipients whenever it is
-    // written.
+    // The checks that apply to a draft whenever it is written. The subject
+    // comes back clean, and empty when nothing is left of it.
     const readContent = (body: {
+      attachmentIds: readonly string[]
       cc: readonly string[]
       subject: string
       text: string
       to: readonly string[]
     }) =>
       Effect.gen(function* () {
-        const { cc, to } = yield* readRecipients(body)
+        const to = unique(yield* parseRecipients(body.to))
+        const cc = unique(yield* parseRecipients(body.cc)).filter(
+          (address) => !to.includes(address)
+        )
         const count = to.length + cc.length
+        const attachmentCount = unique(body.attachmentIds).length
 
-        if (count > maxStoredRecipients) {
+        if (count > maxRecipients) {
           return yield* Effect.fail(
             new Unprocessable({
-              message: `This message has ${count} recipients. The limit is 50. Remove some recipients or send it in two parts.`
+              message: `This message has ${count} recipients. The limit is ${maxRecipients}. Remove some recipients or send it in two parts.`
+            })
+          )
+        }
+
+        if (attachmentCount > maxAttachments) {
+          return yield* Effect.fail(
+            new Unprocessable({
+              message: `This message has ${attachmentCount} attachments. The limit is ${maxAttachments}. Remove some attachments or send it in two parts.`
+            })
+          )
+        }
+
+        if (body.subject.length > maxSubjectLength) {
+          return yield* Effect.fail(
+            new Unprocessable({
+              message: `The subject is too long. Keep it under ${maxSubjectLength} characters.`
             })
           )
         }
@@ -246,7 +225,7 @@ export const SendingHandlers = HttpApiBuilder.group(
           )
         }
 
-        return { cc, to }
+        return { cc, subject: cleanLine(body.subject), to }
       })
 
     // The uploads must all be in this mailbox and free (or already on this
@@ -273,90 +252,16 @@ export const SendingHandlers = HttpApiBuilder.group(
         return wanted
       })
 
-    const loadBytes = (key: string) =>
-      Effect.gen(function* () {
-        const body = yield* store.get(key)
-
-        if (Option.isNone(body)) {
-          return yield* Effect.fail(
-            new SendFailed({ reason: 'an attachment file is missing' })
+    // Uploads a draft let go of are deleted from the object store too. A
+    // failing delete only leaves a file behind: purging the mailbox removes it.
+    const deleteFiles = (keys: readonly string[]) =>
+      keys.length === 0
+        ? Effect.void
+        : store.delete(keys).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning('Could not delete dropped uploads', error)
+            )
           )
-        }
-
-        return new Uint8Array(
-          yield* Effect.tryPromise({
-            catch: () =>
-              new SendFailed({ reason: 'an attachment file could not be read' }),
-            try: () => new Response(body.value).arrayBuffer()
-          })
-        )
-      }).pipe(
-        Effect.catchTag('StorageError', () =>
-          Effect.fail(
-            new SendFailed({ reason: 'an attachment file could not be read' })
-          )
-        )
-      )
-
-    // Sends a message that is already queued, and saves what came of it.
-    // A crash between the provider accepting the mail and the save below leaves
-    // the message queued. That cannot be told apart from "not sent", so it is
-    // not sent again by itself. A later task deals with stuck queued messages.
-    const deliver = (row: OutgoingRow, queued: QueuedMessage) =>
-      Effect.gen(function* () {
-        const outcome = yield* Effect.gen(function* () {
-          const attachments = yield* Effect.forEach(row.attachments, (file) =>
-            Effect.map(loadBytes(file.storageKey), (content) => ({
-              content,
-              contentType: file.contentType,
-              filename: file.filename
-            }))
-          )
-          const mail: OutgoingMail = {
-            attachments,
-            cc: row.cc,
-            from: {
-              address: row.from.address,
-              name: row.from.name ?? row.from.address
-            },
-            inReplyTo: row.inReplyTo,
-            references: row.references,
-            subject: row.subject,
-            text: row.text,
-            to: row.to
-          }
-
-          return yield* mailSender.send(mail)
-        }).pipe(
-          Effect.match({
-            onFailure: (failure) => ({ _tag: 'Failed' as const, failure }),
-            onSuccess: (sent) => ({ _tag: 'Sent' as const, sent })
-          })
-        )
-        const now = new Date(yield* Clock.currentTimeMillis)
-        const message =
-          outcome._tag === 'Sent'
-            ? markSent(
-                queued,
-                withBrackets(outcome.sent.providerMessageId),
-                now
-              )
-            : markFailed(queued, outcome.failure.reason)
-        const providerId =
-          message.state === 'sent' ? message.providerMessageId : null
-
-        yield* threads.saveMessage(message, {
-          attachments: row.attachments,
-          authentication: null,
-          createdBy: row.createdBy,
-          inReplyTo: row.inReplyTo,
-          rawKey: null,
-          references: row.references,
-          rfcMessageId: providerId ?? row.rfcMessageId
-        })
-
-        return yield* reload(row.id)
-      })
 
     return handlers.handleAll({
       createDraft: ({ params, payload }) =>
@@ -364,6 +269,9 @@ export const SendingHandlers = HttpApiBuilder.group(
           Effect.gen(function* () {
             const person = yield* requirePerson
             const mailbox = yield* requireAccess(person, params.address)
+
+            yield* requireActive(mailbox)
+
             const content = yield* readContent(payload)
             const id = crypto.randomUUID()
             const attachmentIds = yield* checkUploads(
@@ -401,11 +309,11 @@ export const SendingHandlers = HttpApiBuilder.group(
                   : original.to
             const to = content.to.length === 0 ? defaultTo : content.to
             const subject =
-              payload.subject.trim() === ''
+              content.subject === ''
                 ? original === null
                   ? displaySubject(null)
                   : replySubject(original.subject)
-                : payload.subject
+                : content.subject
             const parentId = original?.rfcMessageId ?? null
 
             const draft: Draft = {
@@ -440,36 +348,50 @@ export const SendingHandlers = HttpApiBuilder.group(
           })
         ),
 
-      retryMessage: ({ params }) =>
+      retryMessage: ({ params, payload }) =>
         answerFailures(
           Effect.gen(function* () {
-            const { row } = yield* openMessage(params.id, messageGone)
+            const { person, row } = yield* openMessage(params.id, messageGone)
+            const refused = notRetryable(row)
 
-            if (row.state !== 'failed') {
+            if (refused !== null) {
+              return yield* Effect.fail(refused)
+            }
+
+            yield* requireActive(row.mailbox)
+
+            if (
+              row.isOutcomeUncertain &&
+              payload?.confirmPossibleDuplicate !== true
+            ) {
               return yield* Effect.fail(
-                new Conflict({ message: 'This message was already sent.' })
+                new Conflict({
+                  message:
+                    'This message may already have been sent. Check with the recipient, then confirm to send it again.'
+                })
               )
             }
 
-            const failed: FailedMessage = {
-              ...contentOf(row),
-              reason: row.failureReason ?? 'the reason is unknown',
-              state: 'failed'
-            }
-
-            // Only one retry gets to send. The others see the current message.
-            if (!(yield* queries.moveToQueued(row.id, 'failed'))) {
-              return yield* reload(row.id)
-            }
-
-            return yield* deliver(row, retryFailed(failed))
+            return yield* claimAndDeliver({
+              from: 'failed',
+              id: row.id,
+              person,
+              prepare: (current) =>
+                Result.succeed(
+                  retryFailed({
+                    ...contentOf(current),
+                    reason: current.failureReason ?? 'the reason is unknown',
+                    state: 'failed'
+                  })
+                )
+            })
           })
         ),
 
       sendDraft: ({ params }) =>
         answerFailures(
           Effect.gen(function* () {
-            const { row } = yield* openMessage(params.id, draftGone)
+            const { person, row } = yield* openMessage(params.id, draftGone)
 
             if (row.state === 'received') {
               return yield* Effect.fail(new NotFound({ message: draftGone }))
@@ -480,32 +402,27 @@ export const SendingHandlers = HttpApiBuilder.group(
               return toResponse(row)
             }
 
-            const queued = queueDraft(
-              { ...contentOf(row), state: 'draft' },
-              {
-                attachmentCount: row.attachments.length,
-                sizeInBytes:
-                  textBytes(row.text) +
-                  row.attachments.reduce(
-                    (total, file) => total + file.sizeInBytes,
-                    0
-                  )
-              }
-            )
+            yield* requireActive(row.mailbox)
 
-            if (Result.isFailure(queued)) {
+            const prepare = (current: OutgoingRow) =>
+              queueDraft(
+                { ...contentOf(current), state: 'draft' },
+                limitsOf(current)
+              )
+            const checked = prepare(row)
+
+            if (Result.isFailure(checked)) {
               return yield* Effect.fail(
-                new Unprocessable({ message: queued.failure.message })
+                new Unprocessable({ message: checked.failure.message })
               )
             }
 
-            // Only one caller moves the draft to queued and sends it. The
-            // loser of the race sees the current message.
-            if (!(yield* queries.moveToQueued(row.id, 'draft'))) {
-              return yield* reload(row.id)
-            }
-
-            return yield* deliver(row, queued.success)
+            return yield* claimAndDeliver({
+              from: 'draft',
+              id: row.id,
+              person,
+              prepare
+            })
           })
         ),
 
@@ -532,24 +449,32 @@ export const SendingHandlers = HttpApiBuilder.group(
               row.id,
               payload.attachmentIds
             )
-            const draft: DraftContent = {
-              ...content,
-              subject:
-                payload.subject.trim() === ''
-                  ? displaySubject(null)
-                  : payload.subject,
-              text: payload.text
-            }
 
-            if (!(yield* queries.updateDraft(row.id, draft))) {
+            // Both writes act only while the message is a draft, so an update
+            // that arrives after Send has claimed it changes nothing.
+            const isUpdated = yield* queries.updateDraft(row.id, {
+              cc: content.cc,
+              subject:
+                content.subject === '' ? displaySubject(null) : content.subject,
+              text: payload.text,
+              to: content.to
+            })
+
+            if (!isUpdated) {
               return yield* Effect.fail(alreadySent)
             }
 
-            yield* queries.replaceDraftAttachments(
+            const attachments = yield* queries.replaceDraftAttachments(
               row.id,
               row.mailbox,
               attachmentIds
             )
+
+            if (!attachments.isApplied) {
+              return yield* Effect.fail(alreadySent)
+            }
+
+            yield* deleteFiles(attachments.deletedKeys)
 
             return yield* reload(row.id)
           })
@@ -560,6 +485,9 @@ export const SendingHandlers = HttpApiBuilder.group(
           Effect.gen(function* () {
             const person = yield* requirePerson
             const mailbox = yield* requireAccess(person, params.address)
+
+            yield* requireActive(mailbox)
+
             const request = yield* HttpServerRequest.HttpServerRequest
 
             const tooLarge = (size: number) =>
@@ -570,29 +498,30 @@ export const SendingHandlers = HttpApiBuilder.group(
               )
 
             const declared = Number(request.headers['content-length'])
+            const isDeclared = Number.isFinite(declared)
 
-            if (Number.isFinite(declared) && declared > maxAttachmentBytes) {
+            if (isDeclared && declared > maxAttachmentBytes) {
               return yield* tooLarge(declared)
             }
 
-            // Keeps at most the limit, but counts every byte so the message can
-            // say how large the file was.
+            // Stops reading, and so cancels the body, as soon as the file is
+            // past the limit. The size in the message is then the bytes read.
             const chunks: Uint8Array[] = []
             let size = 0
 
             yield* Stream.runForEach(request.stream, (chunk) =>
-              Effect.sync(() => {
+              Effect.suspend(() => {
                 size += chunk.byteLength
 
-                if (size <= maxAttachmentBytes) {
-                  chunks.push(chunk)
+                if (size > maxAttachmentBytes) {
+                  return tooLarge(size)
                 }
+
+                chunks.push(chunk)
+
+                return Effect.void
               })
             )
-
-            if (size > maxAttachmentBytes) {
-              return yield* tooLarge(size)
-            }
 
             if (size === 0) {
               return yield* Effect.fail(

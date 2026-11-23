@@ -40,6 +40,8 @@ export const OutgoingMessage = Schema.Struct({
     name: Schema.NullOr(Schema.String)
   }),
   id: Schema.String,
+  // A failed send that may have reached the recipient anyway.
+  isOutcomeUncertain: Schema.Boolean,
   message: Schema.NullOr(Schema.String),
   rfcMessageId: Schema.NullOr(Schema.String),
   sentAt: Schema.NullOr(Schema.String),
@@ -89,9 +91,18 @@ export class SendingApi extends HttpApiGroup.make('sending').add(
     success: OutgoingMessage
   }),
 
+  // The body is optional. Retrying a send that may have gone out needs
+  // confirmPossibleDuplicate: true.
   HttpApiEndpoint.post('retryMessage', '/api/messages/:id/retry', {
     error: errors,
     params: { id: Schema.String },
+    // Null stands for no body at all.
+    payload: [
+      Schema.Null,
+      Schema.Struct({
+        confirmPossibleDuplicate: Schema.optional(Schema.Boolean)
+      })
+    ],
     success: OutgoingMessage
   })
 ) {}

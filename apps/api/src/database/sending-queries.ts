@@ -41,6 +41,7 @@ export interface OutgoingRow {
   from: { address: EmailAddress; name: string | null }
   id: MessageId
   inReplyTo: string | null
+  isOutcomeUncertain: boolean
   mailbox: EmailAddress
   references: readonly string[]
   rfcMessageId: string | null
@@ -76,13 +77,18 @@ interface SendingQueriesShape {
     id: string,
     from: 'draft' | 'failed'
   ) => Effect.Effect<boolean, Failure>
-  // Puts exactly these uploads on the draft, taking the new ones and letting
-  // go of the others.
+  // Puts exactly these uploads on the draft, taking the new ones and deleting
+  // the rows of the others. Both statements act only while the message is
+  // still a draft. Gives isApplied false when it is not, and the storage keys
+  // of the deleted rows, for the caller to remove from the object store.
   replaceDraftAttachments: (
     messageId: string,
     mailbox: EmailAddress,
     ids: readonly string[]
-  ) => Effect.Effect<void, Failure>
+  ) => Effect.Effect<
+    { deletedKeys: readonly string[]; isApplied: boolean },
+    Failure
+  >
   saveUpload: (
     upload: OutgoingAttachment & { mailbox: EmailAddress }
   ) => Effect.Effect<void, Failure>
@@ -147,6 +153,7 @@ export class SendingQueries extends Context.Service<
                 id: string
                 in_reply_to: string | null
                 mailbox_address: string
+                outcome_uncertain: number
                 references_json: string
                 rfc_message_id: string | null
                 sent_at: string | null
@@ -158,8 +165,8 @@ export class SendingQueries extends Context.Service<
               }>`
                 SELECT id, thread_id, mailbox_address, state, rfc_message_id,
                   in_reply_to, references_json, from_address, from_name, to_json,
-                  cc_json, subject, text, failure_reason, created_by, created_at,
-                  sent_at
+                  cc_json, subject, text, failure_reason, outcome_uncertain,
+                  created_by, created_at, sent_at
                 FROM messages WHERE id = ${id}
               `
               const row = rows[0]
@@ -188,6 +195,7 @@ export class SendingQueries extends Context.Service<
                 },
                 id: row.id as MessageId,
                 inReplyTo: row.in_reply_to,
+                isOutcomeUncertain: row.outcome_uncertain === 1,
                 mailbox: decodeEmailAddress(row.mailbox_address),
                 references: decodeStrings(JSON.parse(row.references_json)),
                 rfcMessageId: row.rfc_message_id,
@@ -213,22 +221,43 @@ export class SendingQueries extends Context.Service<
             'replaceDraftAttachments',
             (messageId: string, mailbox: EmailAddress, ids: readonly string[]) =>
               Effect.gen(function* () {
-                if (ids.length === 0) {
-                  yield* sql`DELETE FROM attachments WHERE message_id = ${messageId}`
+                const isDraft = sql`EXISTS (
+                  SELECT 1 FROM messages
+                  WHERE messages.id = ${messageId} AND messages.state = 'draft'
+                )`
+                const isLeftOut =
+                  ids.length === 0
+                    ? sql`1 = 1`
+                    : sql`id NOT IN ${sql.in(ids)}`
 
-                  return
+                const leftOut = yield* sql<{ storage_key: string }>`
+                  SELECT storage_key FROM attachments
+                  WHERE message_id = ${messageId} AND ${isLeftOut} AND ${isDraft}
+                `
+
+                if (ids.length > 0) {
+                  yield* sql`
+                    UPDATE attachments SET message_id = ${messageId}
+                    WHERE mailbox_address = ${mailbox}
+                      AND message_id IN ('', ${messageId})
+                      AND ${sql.in('id', ids)}
+                      AND ${isDraft}
+                  `
                 }
 
                 yield* sql`
-                  UPDATE attachments SET message_id = ${messageId}
-                  WHERE mailbox_address = ${mailbox}
-                    AND message_id IN ('', ${messageId})
-                    AND ${sql.in('id', ids)}
-                `
-                yield* sql`
                   DELETE FROM attachments
-                  WHERE message_id = ${messageId} AND id NOT IN ${sql.in(ids)}
+                  WHERE message_id = ${messageId} AND ${isLeftOut} AND ${isDraft}
                 `
+
+                const drafts = yield* sql<{ id: string }>`
+                  SELECT id FROM messages WHERE id = ${messageId} AND state = 'draft'
+                `
+
+                return {
+                  deletedKeys: leftOut.map((row) => row.storage_key),
+                  isApplied: drafts.length > 0
+                }
               })
           ),
 

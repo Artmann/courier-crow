@@ -111,6 +111,7 @@ test('finds a message in any state with its attachments', async () => {
       from: { address: 'hello@acme.dev', name: 'Chris' },
       id: 'draft-1',
       inReplyTo: '<a@x>',
+      isOutcomeUncertain: false,
       mailbox: 'hello@acme.dev',
       references: ['<a@x>'],
       rfcMessageId: null,
@@ -221,16 +222,24 @@ test('replacing the attachments of a draft lets go of the ones left out', async 
       yield* saveDraft
       yield* queries.saveUpload(upload('file-1', hello))
       yield* queries.saveUpload(upload('file-2', hello))
-      yield* queries.replaceDraftAttachments('draft-1', hello, ['file-1', 'file-2'])
-      yield* queries.replaceDraftAttachments('draft-1', hello, ['file-2'])
+      const both = yield* queries.replaceDraftAttachments('draft-1', hello, [
+        'file-1',
+        'file-2'
+      ])
+      const dropOne = yield* queries.replaceDraftAttachments('draft-1', hello, [
+        'file-2'
+      ])
 
       const one = yield* queries.findOutgoing('draft-1')
 
-      yield* queries.replaceDraftAttachments('draft-1', hello, [])
+      const dropAll = yield* queries.replaceDraftAttachments('draft-1', hello, [])
 
       const none = yield* queries.findOutgoing('draft-1')
 
       return {
+        both,
+        dropAll,
+        dropOne,
         none: Option.map(none, (found) => found.attachments.length),
         one: Option.map(one, (found) => found.attachments.map((file) => file.id))
       }
@@ -238,7 +247,50 @@ test('replacing the attachments of a draft lets go of the ones left out', async 
   )
 
   expect<unknown>(result).toEqual({
+    both: { deletedKeys: [], isApplied: true },
+    dropAll: {
+      deletedKeys: ['attachments/hello@acme.dev/uploads/file-2'],
+      isApplied: true
+    },
+    dropOne: {
+      deletedKeys: ['attachments/hello@acme.dev/uploads/file-1'],
+      isApplied: true
+    },
     none: Option.some(0),
     one: Option.some(['file-2'])
+  })
+})
+
+test('the attachments of a message that is no longer a draft cannot be replaced', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const queries = yield* SendingQueries
+
+      yield* saveDraft
+      yield* queries.saveUpload(upload('file-1', hello))
+      yield* queries.saveUpload(upload('file-2', hello))
+      yield* queries.replaceDraftAttachments('draft-1', hello, ['file-1'])
+      yield* queries.moveToQueued('draft-1', 'draft')
+
+      const replaced = yield* queries.replaceDraftAttachments('draft-1', hello, [
+        'file-2'
+      ])
+      const emptied = yield* queries.replaceDraftAttachments('draft-1', hello, [])
+      const row = yield* queries.findOutgoing('draft-1')
+
+      return {
+        attachments: Option.map(row, (found) =>
+          found.attachments.map((file) => file.id)
+        ),
+        emptied,
+        replaced
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    attachments: Option.some(['file-1']),
+    emptied: { deletedKeys: [], isApplied: false },
+    replaced: { deletedKeys: [], isApplied: false }
   })
 })

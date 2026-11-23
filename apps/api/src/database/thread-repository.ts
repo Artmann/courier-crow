@@ -84,6 +84,7 @@ interface MessageRow {
   id: string
   is_parsed: number
   is_truncated: number
+  outcome_uncertain: number
   rfc_message_id: string | null
   sent_at: string | null
   state: StoredMessage['state']
@@ -128,6 +129,7 @@ function toStoredMessage(
     },
     html: row.html,
     id: row.id as MessageId,
+    isOutcomeUncertain: row.outcome_uncertain === 1,
     isParsed: row.is_parsed === 1,
     isTruncated: row.is_truncated === 1,
     rfcMessageId: row.rfc_message_id,
@@ -341,7 +343,8 @@ export class ThreadRepository extends Context.Service<
               const messages = yield* sql<MessageRow>`
                 SELECT id, thread_id, state, rfc_message_id, from_address, from_name,
                   to_json, cc_json, subject, text, html, is_parsed, is_truncated,
-                  authentication_json, failure_reason, created_at, sent_at
+                  authentication_json, failure_reason, outcome_uncertain, created_at,
+                  sent_at
                 FROM messages
                 WHERE thread_id = ${id} AND mailbox_address = ${thread.mailbox_address}
                 ORDER BY created_at, id
@@ -596,7 +599,8 @@ export class ThreadRepository extends Context.Service<
                     id, thread_id, mailbox_address, state, rfc_message_id, in_reply_to,
                     references_json, from_address, from_name, to_json, cc_json, subject,
                     text, html, raw_key, is_parsed, is_truncated, authentication_json,
-                    provider_message_id, failure_reason, created_by, created_at, sent_at
+                    provider_message_id, failure_reason, outcome_uncertain, created_by,
+                    created_at, sent_at
                   ) VALUES (
                     ${message.id}, ${message.threadId}, ${message.mailbox}, ${message.state},
                     ${extra.rfcMessageId}, ${extra.inReplyTo},
@@ -610,6 +614,7 @@ export class ThreadRepository extends Context.Service<
                     ${extra.authentication === null ? null : JSON.stringify(extra.authentication)},
                     ${message.state === 'sent' ? message.providerMessageId : null},
                     ${message.state === 'failed' ? message.reason : null},
+                    ${message.state === 'failed' && extra.isOutcomeUncertain === true ? 1 : 0},
                     ${extra.createdBy}, ${createdAt}, ${sentAt}
                   )
                   ON CONFLICT (id) DO UPDATE SET
@@ -630,6 +635,7 @@ export class ThreadRepository extends Context.Service<
                     authentication_json = excluded.authentication_json,
                     provider_message_id = excluded.provider_message_id,
                     failure_reason = excluded.failure_reason,
+                    outcome_uncertain = excluded.outcome_uncertain,
                     created_by = excluded.created_by,
                     sent_at = excluded.sent_at,
                     thread_updated = 0

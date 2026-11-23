@@ -9,6 +9,7 @@ import {
   MailSenderCloudflare,
   MailSenderRecording,
   SendFailed,
+  SendUncertain,
   SentMailLog
 } from './mail-sender'
 import type { OutgoingMail } from './mail-sender'
@@ -121,23 +122,37 @@ test('a message with only cc recipients is sent without to', async () => {
   expect(received.map((message) => 'to' in message)).toEqual([false])
 })
 
-test('a daily quota or rate limit error becomes the daily limit reason', async () => {
-  for (const code of ['E_DAILY_LIMIT_EXCEEDED', 'E_RATE_LIMIT_EXCEEDED']) {
-    expect<unknown>(await sendWith(failing(code, 'limit'))).toEqual({
-      failure: new SendFailed({ reason: 'daily sending limit reached' })
-    })
-  }
+test('a daily quota error and a rate limit error are definite failures with their own reasons', async () => {
+  expect<unknown>(
+    await sendWith(failing('E_DAILY_LIMIT_EXCEEDED', 'limit'))
+  ).toEqual({
+    failure: new SendFailed({ reason: 'daily sending limit reached' })
+  })
+  expect<unknown>(
+    await sendWith(failing('E_RATE_LIMIT_EXCEEDED', 'limit'))
+  ).toEqual({
+    failure: new SendFailed({ reason: 'sending rate limit reached' })
+  })
 })
 
-test('another error keeps the reason the service gave', async () => {
+test('an error with a known rejection code is a definite failure with the reason the service gave', async () => {
   expect<unknown>(
     await sendWith(failing('E_DELIVERY_FAILED', 'recipient rejected the message'))
   ).toEqual({
     failure: new SendFailed({ reason: 'recipient rejected the message' })
   })
-  expect<unknown>(await sendWith(failing(null, 'no recipient'))).toEqual({
-    failure: new SendFailed({ reason: 'no recipient' })
+})
+
+test('an error without a known code, or a temporary one, is an uncertain outcome', async () => {
+  expect<unknown>(await sendWith(failing(null, 'connection reset'))).toEqual({
+    failure: new SendUncertain({ reason: 'connection reset' })
   })
+  expect<unknown>(
+    await sendWith(failing('E_INTERNAL_SERVER_ERROR', 'unavailable'))
+  ).toEqual({ failure: new SendUncertain({ reason: 'unavailable' }) })
+  expect<unknown>(
+    await sendWith(failing('E_SOMETHING_NEW', 'what is this'))
+  ).toEqual({ failure: new SendUncertain({ reason: 'what is this' }) })
 })
 
 test('a binding that does not answer fails after 30 seconds', async () => {
@@ -167,7 +182,7 @@ test('a binding that does not answer fails after 30 seconds', async () => {
   expect<unknown>(exit.early).toEqual(undefined)
   expect<unknown>(exit.exit).toEqual(
     Exit.fail(
-      new SendFailed({
+      new SendUncertain({
         reason: 'the mail service did not answer within 30 seconds'
       })
     )

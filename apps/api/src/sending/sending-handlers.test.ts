@@ -1,21 +1,24 @@
 import { expect, test } from 'bun:test'
-import { EmailAddress } from '@mailbox/core'
-import { Context, Effect, Layer, Schema, Scope } from 'effect'
+import { EmailAddress, queueDraft } from '@mailbox/core'
+import { Context, Effect, Fiber, Layer, Logger, Schema, Scope } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
+import { TestClock } from 'effect/testing'
 
 import { DirectoryRepository } from '../database/directory-repository'
 import { ReadingQueries } from '../database/reading-queries'
 import { SendingQueries } from '../database/sending-queries'
 import { seedExampleDirectory, TestDatabase } from '../database/test-database'
 import { ThreadRepository } from '../database/thread-repository'
+import type { Caller } from '../identity/identity'
 import { receiveMail } from '../receiving/receive-mail'
 import { RawMailStore, RawMailStoreMemory } from '../storage/raw-mail-store'
 import { IdentityFixed } from '../testing/identity-fixed'
 import { seedMail } from '../testing/seed-mail'
 import { makeWebHandler } from '../web-handler'
 import type { ApiServices } from '../web-handler'
-import type { Caller } from '../identity/identity'
+import { claimAndDeliver } from './deliver-mail'
 import { MailSenderRecording, SentMailLog } from './mail-sender'
+import { contentOf } from './outgoing-message'
 
 const decodeEmail = Schema.decodeUnknownSync(EmailAddress)
 
@@ -64,7 +67,11 @@ async function setup() {
   function call(caller: Caller, path: string, init?: RequestInit) {
     const services = Layer.merge(
       Layer.succeedContext(context as Context.Context<Base>),
-      IdentityFixed(caller)
+      Layer.merge(
+        IdentityFixed(caller),
+        // Logs are not what these tests look at.
+        Logger.layer([Logger.make(() => undefined)])
+      )
     ) as Layer.Layer<ApiServices>
 
     return makeWebHandler(services).handler(
@@ -95,10 +102,47 @@ async function setup() {
       })
     )
 
-  const failWith = (reason: string | null) =>
+  const failWith = (
+    reason: string | null,
+    kind: 'refused' | 'uncertain' = 'refused'
+  ) =>
     run(
       Effect.gen(function* () {
-        yield* (yield* SentMailLog).failWith(reason)
+        yield* (yield* SentMailLog).failWith(reason, kind)
+      })
+    )
+
+  const duringSend = (effect: Effect.Effect<void> | null) =>
+    run(
+      Effect.gen(function* () {
+        yield* (yield* SentMailLog).duringSend(effect)
+      })
+    )
+
+  const archive = (address: string) =>
+    run(
+      Effect.gen(function* () {
+        yield* (yield* DirectoryRepository).applyChanges([
+          { _tag: 'ArchiveMailbox', address: decodeEmail(address) }
+        ])
+      })
+    )
+
+  // Columns the other helpers leave out.
+  const columns = () =>
+    run(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient
+
+        return yield* sql<{
+          created_by: string | null
+          from_name: string | null
+          outcome_uncertain: number
+          subject: string
+        }>`
+          SELECT created_by, from_name, outcome_uncertain, subject FROM messages
+          ORDER BY sequence
+        `
       })
     )
 
@@ -143,7 +187,19 @@ async function setup() {
     return result.body as { id: string; threadId: string }
   }
 
-  return { call, draft, failWith, json, rows, run, sent, writeDraft }
+  return {
+    archive,
+    call,
+    columns,
+    draft,
+    duringSend,
+    failWith,
+    json,
+    rows,
+    run,
+    sent,
+    writeDraft
+  }
 }
 
 test('Chris sends a new message from hello@acme.dev', async () => {
@@ -159,6 +215,7 @@ test('Chris sends a new message from hello@acme.dev', async () => {
     failureReason: null,
     from: { address: 'hello@acme.dev', name: 'Chris' },
     id: written.id,
+    isOutcomeUncertain: false,
     message: null,
     rfcMessageId: '<recorded-1@recording.test>',
     sentAt: expect.any(String),
@@ -389,12 +446,16 @@ test('a failure with several recipients names the first and counts the others', 
 })
 
 test('62 recipients are refused and the sender is not called', async () => {
-  const { json, sent, writeDraft } = await setup()
+  const { draft, json, sent } = await setup()
   const recipients = Array.from({ length: 62 }, (unused, index) => `p${index}@lee.co`)
-  const written = await writeDraft(chris, 'hello@acme.dev', { to: recipients })
 
   expect(
-    await json(chris, 'POST', `/api/drafts/${written.id}/send`)
+    await json(
+      chris,
+      'POST',
+      '/api/mailboxes/hello@acme.dev/drafts',
+      draft({ cc: recipients.slice(50), to: recipients.slice(0, 50) })
+    )
   ).toEqual({
     body: {
       message:
@@ -662,4 +723,469 @@ test('an upload to a mailbox without access is a 403', async () => {
   })
 
   expect(response.status).toEqual(403)
+})
+
+const uncertainMessage =
+  'We could not confirm that the message to sam@lee.co was sent. Check with the recipient before sending it again.'
+const possibleDuplicate =
+  'This message may already have been sent. Check with the recipient, then confirm to send it again.'
+
+test('a send that ends without an answer is failed and uncertain, and retrying it asks first', async () => {
+  const { columns, failWith, json, sent, writeDraft } = await setup()
+  const written = await writeDraft(chris, 'hello@acme.dev')
+
+  await failWith('the mail service did not answer within 30 seconds', 'uncertain')
+
+  const failed = await json(chris, 'POST', `/api/drafts/${written.id}/send`)
+
+  expect(failed.body).toEqual(
+    expect.objectContaining({
+      failureReason: 'the mail service did not answer within 30 seconds',
+      isOutcomeUncertain: true,
+      message: uncertainMessage,
+      state: 'failed'
+    })
+  )
+  expect((await columns()).map((row) => row.outcome_uncertain)).toEqual([1])
+  expect((await sent()).length).toEqual(1)
+
+  for (const body of [undefined, {}, { confirmPossibleDuplicate: false }]) {
+    expect(
+      await json(chris, 'POST', `/api/messages/${written.id}/retry`, body)
+    ).toEqual({ body: { message: possibleDuplicate }, status: 409 })
+  }
+
+  expect((await sent()).length).toEqual(1)
+
+  await failWith(null)
+
+  const retried = await json(chris, 'POST', `/api/messages/${written.id}/retry`, {
+    confirmPossibleDuplicate: true
+  })
+
+  expect(retried.body).toEqual(
+    expect.objectContaining({
+      failureReason: null,
+      isOutcomeUncertain: false,
+      message: null,
+      state: 'sent'
+    })
+  )
+  expect((await columns()).map((row) => row.outcome_uncertain)).toEqual([0])
+  expect((await sent()).length).toEqual(2)
+})
+
+test('a definite refusal is not uncertain and retries without confirming', async () => {
+  const { columns, failWith, json, writeDraft } = await setup()
+  const written = await writeDraft(chris, 'hello@acme.dev')
+
+  await failWith('recipient rejected the message')
+
+  const failed = await json(chris, 'POST', `/api/drafts/${written.id}/send`)
+
+  expect(failed.body.isOutcomeUncertain).toEqual(false)
+  expect((await columns()).map((row) => row.outcome_uncertain)).toEqual([0])
+
+  await failWith(null)
+
+  const retried = await json(chris, 'POST', `/api/messages/${written.id}/retry`)
+
+  expect(retried.body.state).toEqual('sent')
+})
+
+test('the rate limit is a definite failure with its own message', async () => {
+  const { failWith, json, writeDraft } = await setup()
+  const written = await writeDraft(chris, 'hello@acme.dev')
+
+  await failWith('sending rate limit reached')
+
+  const result = await json(chris, 'POST', `/api/drafts/${written.id}/send`)
+
+  expect(result.body).toEqual(
+    expect.objectContaining({
+      isOutcomeUncertain: false,
+      message:
+        'Cloudflare is limiting how fast this account can send. The message is saved under Failed. Wait a minute and retry.',
+      state: 'failed'
+    })
+  )
+})
+
+test('the person who presses Send is the sender of a draft someone else wrote', async () => {
+  const { columns, json, sent, writeDraft } = await setup()
+  const written = await writeDraft(chris, 'hello@acme.dev')
+  const result = await json(sam, 'POST', `/api/drafts/${written.id}/send`)
+
+  expect(result.body.from).toEqual({ address: 'hello@acme.dev', name: 'Sam' })
+  expect((await sent()).map((mail) => mail.from.name)).toEqual(['Sam'])
+  expect(await columns()).toEqual([
+    {
+      created_by: 'sam@example.com',
+      from_name: 'Sam',
+      outcome_uncertain: 0,
+      subject: 'Hello there'
+    }
+  ])
+})
+
+test('control characters never reach the subject or the name of the outgoing mail', async () => {
+  const { json, run, sent, writeDraft } = await setup()
+  const raw = new TextEncoder().encode(
+    [
+      'From: Eve <eve@evil.example>',
+      'To: hello@acme.dev',
+      'Subject: =?utf-8?Q?Hi=0D=0ABcc:_evil@example.com?=',
+      'Message-ID: <evil-1@evil.example>',
+      'Date: Mon, 23 Nov 2026 11:00:00 +0000',
+      'MIME-Version: 1.0',
+      'Content-Type: text/plain; charset=utf-8',
+      '',
+      'Hello.'
+    ].join('\r\n')
+  )
+  const outcome = await run(
+    receiveMail({
+      raw,
+      receivedAt: new Date('2026-11-23T11:00:00Z'),
+      recipient: 'hello@acme.dev',
+      sender: 'eve@evil.example',
+      trustedAuthenticationHost: null
+    })
+  )
+
+  if (outcome._tag !== 'Stored') {
+    throw new Error('The test mail was not stored.')
+  }
+
+  await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+
+      yield* sql`UPDATE people SET name = ${'Sam\r\nBcc: x@y.co'} WHERE email = 'sam@example.com'`
+    })
+  )
+
+  const reply = await writeDraft(sam, 'hello@acme.dev', {
+    replyToMessageId: outcome.messageId,
+    subject: '',
+    to: []
+  })
+  const typed = await writeDraft(sam, 'hello@acme.dev', {
+    subject: ' Hello\n\nBcc: x@y.co\t there '
+  })
+
+  await json(sam, 'POST', `/api/drafts/${reply.id}/send`)
+  await json(sam, 'POST', `/api/drafts/${typed.id}/send`)
+
+  expect(
+    (await sent()).map((mail) => ({
+      name: mail.from.name,
+      subject: mail.subject
+    }))
+  ).toEqual([
+    { name: 'Sam Bcc: x@y.co', subject: 'Re: Hi Bcc: evil@example.com' },
+    { name: 'Sam Bcc: x@y.co', subject: 'Hello Bcc: x@y.co there' }
+  ])
+})
+
+test('nothing is written from an archived mailbox', async () => {
+  const { archive, failWith, json, call, writeDraft } = await setup()
+  const draft = await writeDraft(chris, 'billing@acme.dev')
+  const failed = await writeDraft(chris, 'billing@acme.dev')
+
+  await failWith('mailbox full')
+  await json(chris, 'POST', `/api/drafts/${failed.id}/send`)
+  await failWith(null)
+  await archive('billing@acme.dev')
+
+  const refused = {
+    body: {
+      message:
+        'billing@acme.dev is archived. Add it back to mail.config.ts and deploy before sending from it.'
+    },
+    status: 422
+  }
+
+  expect(
+    await json(chris, 'POST', '/api/mailboxes/billing@acme.dev/drafts', {
+      attachmentIds: [],
+      cc: [],
+      subject: 'Hi',
+      text: 'Hi',
+      to: ['x@y.co']
+    })
+  ).toEqual(refused)
+  expect(
+    (
+      await call(chris, '/api/mailboxes/billing@acme.dev/attachments', {
+        body: new Uint8Array([1]),
+        method: 'POST'
+      })
+    ).status
+  ).toEqual(422)
+  expect(await json(chris, 'POST', `/api/drafts/${draft.id}/send`)).toEqual(
+    refused
+  )
+  expect(await json(chris, 'POST', `/api/messages/${failed.id}/retry`)).toEqual(
+    refused
+  )
+})
+
+test('an update that lands after Send has claimed the draft changes nothing and is a 409', async () => {
+  const { draft, duringSend, json, sent, writeDraft } = await setup()
+  const written = await writeDraft(chris, 'hello@acme.dev')
+  let late: { body: Record<string, unknown>; status: number } | null = null
+
+  await duringSend(
+    Effect.promise(async () => {
+      late = await json(
+        chris,
+        'PUT',
+        `/api/drafts/${written.id}`,
+        draft({ text: 'Changed too late' })
+      )
+    })
+  )
+
+  const result = await json(chris, 'POST', `/api/drafts/${written.id}/send`)
+
+  expect<unknown>(late).toEqual({
+    body: {
+      message: 'This message was already sent and can no longer be edited.'
+    },
+    status: 409
+  })
+  expect(result.body.text).toEqual('Hi Sam')
+  expect((await sent()).map((mail) => mail.text)).toEqual(['Hi Sam'])
+})
+
+test('a retry of something that is not failed says why', async () => {
+  const { duringSend, json, run, writeDraft } = await setup()
+  const received = await run(seedMail('plain', 'hello@acme.dev'))
+
+  if (received._tag !== 'Stored') {
+    throw new Error('The test mail was not stored.')
+  }
+
+  const written = await writeDraft(chris, 'hello@acme.dev')
+  const retry = (id: string) => json(chris, 'POST', `/api/messages/${id}/retry`)
+  let whileSending: { body: Record<string, unknown>; status: number } | null =
+    null
+
+  expect(await retry(written.id)).toEqual({
+    body: { message: 'This message has not been sent yet. Use Send.' },
+    status: 409
+  })
+  expect(await retry(received.messageId)).toEqual({
+    body: { message: 'Only messages you sent can be retried.' },
+    status: 409
+  })
+
+  await duringSend(
+    Effect.promise(async () => {
+      whileSending = await retry(written.id)
+    })
+  )
+  await json(chris, 'POST', `/api/drafts/${written.id}/send`)
+
+  expect<unknown>(whileSending).toEqual({
+    body: { message: 'This message is being sent. Refresh in a moment.' },
+    status: 409
+  })
+  expect(await retry(written.id)).toEqual({
+    body: { message: 'This message was already sent.' },
+    status: 409
+  })
+})
+
+test('a retry that works marks the thread read again', async () => {
+  const { failWith, json, writeDraft } = await setup()
+  const written = await writeDraft(chris, 'hello@acme.dev')
+  const isRead = async () => {
+    const listed = await json(chris, 'GET', '/api/mailboxes/hello@acme.dev/threads')
+    const threads = listed.body.threads as { isRead: boolean }[]
+
+    return threads.map((thread) => thread.isRead)
+  }
+
+  await failWith('mailbox full')
+  await json(chris, 'POST', `/api/drafts/${written.id}/send`)
+
+  expect(await isRead()).toEqual([false])
+
+  await failWith(null)
+  await json(chris, 'POST', `/api/messages/${written.id}/retry`)
+
+  expect(await isRead()).toEqual([true])
+})
+
+test('a draft with too many attachments, or a subject that is too long, is a 422', async () => {
+  const { draft, json } = await setup()
+  const ids = Array.from({ length: 33 }, (unused, index) => `file-${index}`)
+
+  expect(
+    await json(
+      chris,
+      'POST',
+      '/api/mailboxes/hello@acme.dev/drafts',
+      draft({ attachmentIds: ids })
+    )
+  ).toEqual({
+    body: {
+      message:
+        'This message has 33 attachments. The limit is 32. Remove some attachments or send it in two parts.'
+    },
+    status: 422
+  })
+  expect(
+    await json(
+      chris,
+      'POST',
+      '/api/mailboxes/hello@acme.dev/drafts',
+      draft({ subject: 'a'.repeat(1001) })
+    )
+  ).toEqual({
+    body: {
+      message: 'The subject is too long. Keep it under 1000 characters.'
+    },
+    status: 422
+  })
+})
+
+test('an upload stops reading the body once it is past the limit', async () => {
+  const { call } = await setup()
+  const chunk = new Uint8Array(1024 * 1024)
+  let pulled = 0
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulled += 1
+
+      if (pulled > 100) {
+        controller.close()
+
+        return
+      }
+
+      controller.enqueue(chunk)
+    }
+  })
+  const response = await call(chris, '/api/mailboxes/hello@acme.dev/attachments', {
+    body,
+    duplex: 'half',
+    method: 'POST'
+  } as RequestInit)
+
+  expect(response.status).toEqual(413)
+  expect(pulled < 40).toEqual(true)
+})
+
+test('a send whose provider id is already stored is answered as sent', async () => {
+  const { json, run, writeDraft } = await setup()
+  const written = await writeDraft(chris, 'hello@acme.dev')
+  const raw = new TextEncoder().encode(
+    [
+      'From: Chris <hello@acme.dev>',
+      'To: hello@acme.dev',
+      'Subject: Hello there',
+      'Message-ID: <recorded-1@recording.test>',
+      'Date: Mon, 23 Nov 2026 11:00:00 +0000',
+      'MIME-Version: 1.0',
+      'Content-Type: text/plain; charset=utf-8',
+      '',
+      'Hi'
+    ].join('\r\n')
+  )
+
+  await run(
+    receiveMail({
+      raw,
+      receivedAt: new Date('2026-11-23T11:00:00Z'),
+      recipient: 'hello@acme.dev',
+      sender: 'hello@acme.dev',
+      trustedAuthenticationHost: null
+    })
+  )
+
+  const result = await json(chris, 'POST', `/api/drafts/${written.id}/send`)
+
+  expect(result.body).toEqual(
+    expect.objectContaining({
+      rfcMessageId: '<recorded-1@recording.test>',
+      state: 'sent'
+    })
+  )
+})
+
+test('an upload that a draft drops is deleted from the object store', async () => {
+  const { call, draft, json, run, writeDraft } = await setup()
+  const upload = await call(chris, '/api/mailboxes/hello@acme.dev/attachments', {
+    body: new Uint8Array([1, 2, 3]),
+    method: 'POST'
+  })
+  const { id } = (await upload.json()) as { id: string }
+  const key = `attachments/hello@acme.dev/uploads/${id}`
+  const stored = () =>
+    run(
+      Effect.gen(function* () {
+        return (yield* (yield* RawMailStore).get(key))._tag
+      })
+    )
+  const written = await writeDraft(chris, 'hello@acme.dev', {
+    attachmentIds: [id]
+  })
+
+  expect(await stored()).toEqual('Some')
+
+  await json(chris, 'PUT', `/api/drafts/${written.id}`, draft())
+
+  expect(await stored()).toEqual('None')
+})
+
+test('an attachment that is not read within 30 seconds fails the send for sure', async () => {
+  const { call, run, writeDraft } = await setup()
+  const upload = await call(chris, '/api/mailboxes/hello@acme.dev/attachments', {
+    body: new Uint8Array([1, 2, 3]),
+    method: 'POST'
+  })
+  const { id } = (await upload.json()) as { id: string }
+  const written = await writeDraft(chris, 'hello@acme.dev', {
+    attachmentIds: [id]
+  })
+
+  const result = await run(
+    Effect.gen(function* () {
+      const store = yield* RawMailStore
+      const fiber = yield* Effect.forkChild(
+        claimAndDeliver({
+          from: 'draft',
+          id: written.id,
+          person: { email: decodeEmail('chris@example.com'), name: 'Chris' },
+          prepare: (row) =>
+            queueDraft(
+              { ...contentOf(row), state: 'draft' },
+              { attachmentCount: 1, sizeInBytes: 10 }
+            )
+        }).pipe(
+          Effect.provideService(RawMailStore, { ...store, get: () => Effect.never })
+        )
+      )
+
+      yield* TestClock.adjust('29 seconds')
+
+      const early = fiber.pollUnsafe()
+
+      yield* TestClock.adjust('2 seconds')
+
+      return { early, response: yield* Fiber.join(fiber) }
+    }).pipe(Effect.provide(TestClock.layer()))
+  )
+
+  expect<unknown>(result.early).toEqual(undefined)
+  expect(result.response).toEqual(
+    expect.objectContaining({
+      failureReason: 'an attachment file could not be read',
+      isOutcomeUncertain: false,
+      state: 'failed'
+    })
+  )
 })

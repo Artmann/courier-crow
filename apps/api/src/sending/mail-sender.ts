@@ -21,16 +21,30 @@ export class SendFailed extends Schema.TaggedError<SendFailed>()('SendFailed', {
   reason: Schema.String
 }) {}
 
-// The reason a provider's quota or rate limit error is turned into. The
-// handler recognises it and answers with the spec's message.
+// The send ended in a way that does not show whether the provider accepted
+// the mail: a timeout, a network error, an error without a known code. The
+// message is saved as failed, but retrying it may send it twice.
+export class SendUncertain extends Schema.TaggedError<SendUncertain>()(
+  'SendUncertain',
+  { reason: Schema.String }
+) {}
+
+// The reasons a provider's quota and rate limit errors are turned into. The
+// handler recognises them and answers with their messages.
 export const dailyLimitReason = 'daily sending limit reached'
+export const rateLimitReason = 'sending rate limit reached'
 
 interface MailSenderShape {
-  // The provider's message id, as the provider wrote it. The caller adds the
-  // angle brackets when they are missing.
+  // Fails with SendFailed when the provider definitely refused the mail, and
+  // with SendUncertain when it is not known. The id is the provider's, as the
+  // provider wrote it. The caller adds the angle brackets when they are
+  // missing.
   send: (
     mail: OutgoingMail
-  ) => Effect.Effect<{ providerMessageId: string }, SendFailed>
+  ) => Effect.Effect<
+    { providerMessageId: string },
+    SendFailed | SendUncertain
+  >
 }
 
 export class MailSender extends Context.Service<MailSender, MailSenderShape>()(
@@ -38,8 +52,17 @@ export class MailSender extends Context.Service<MailSender, MailSenderShape>()(
 ) {}
 
 interface SentMailLogShape {
-  // Makes the next sends fail with this reason. Null makes them work again.
-  failWith: (reason: string | null) => Effect.Effect<void>
+  // Runs at the start of every send, before it is answered. For tests that
+  // need something to happen while a message is being sent.
+  duringSend: (effect: Effect.Effect<void> | null) => Effect.Effect<void>
+  // Makes the next sends fail with this reason. "refused" is a definite
+  // refusal. "uncertain" keeps the mail, as a provider that accepted it and
+  // then did not answer would. Null makes them work again.
+  failWith: (
+    reason: string | null,
+    kind?: 'refused' | 'uncertain'
+  ) => Effect.Effect<void>
+  // The mails that were accepted, or may have been.
   mails: Effect.Effect<readonly OutgoingMail[]>
 }
 
@@ -54,7 +77,11 @@ export class SentMailLog extends Context.Service<
 export const MailSenderRecording: Layer.Layer<MailSender | SentMailLog> =
   Layer.effectContext(
     Effect.gen(function* () {
-      const failure = yield* Ref.make<string | null>(null)
+      const failure = yield* Ref.make<{
+        kind: 'refused' | 'uncertain'
+        reason: string
+      } | null>(null)
+      const hook = yield* Ref.make<Effect.Effect<void> | null>(null)
       const mails = yield* Ref.make<readonly OutgoingMail[]>([])
 
       return Context.make(
@@ -62,16 +89,30 @@ export const MailSenderRecording: Layer.Layer<MailSender | SentMailLog> =
         MailSender.of({
           send: (mail) =>
             Effect.gen(function* () {
-              const reason = yield* Ref.get(failure)
+              const beforeSend = yield* Ref.get(hook)
 
-              if (reason !== null) {
-                return yield* Effect.fail(new SendFailed({ reason }))
+              if (beforeSend !== null) {
+                yield* beforeSend
+              }
+
+              const failing = yield* Ref.get(failure)
+
+              if (failing?.kind === 'refused') {
+                return yield* Effect.fail(
+                  new SendFailed({ reason: failing.reason })
+                )
               }
 
               const sent = yield* Ref.updateAndGet(mails, (list) => [
                 ...list,
                 mail
               ])
+
+              if (failing !== null) {
+                return yield* Effect.fail(
+                  new SendUncertain({ reason: failing.reason })
+                )
+              }
 
               // No angle brackets, like some providers answer.
               return { providerMessageId: `recorded-${sent.length}@recording.test` }
@@ -81,7 +122,9 @@ export const MailSenderRecording: Layer.Layer<MailSender | SentMailLog> =
         Context.add(
           SentMailLog,
           SentMailLog.of({
-            failWith: (reason) => Ref.set(failure, reason),
+            duringSend: (effect) => Ref.set(hook, effect),
+            failWith: (reason, kind = 'refused') =>
+              Ref.set(failure, reason === null ? null : { kind, reason }),
             mails: Ref.get(mails)
           })
         )
@@ -91,8 +134,48 @@ export const MailSenderRecording: Layer.Layer<MailSender | SentMailLog> =
 
 const sendTimeout = '30 seconds'
 
-// Email Service error codes for the sending quota and the sending rate.
-const limitCodes = new Set(['E_DAILY_LIMIT_EXCEEDED', 'E_RATE_LIMIT_EXCEEDED'])
+// Email Service codes that say the service looked at the message and refused
+// it, so it was not sent. Any other code, no code, and E_INTERNAL_SERVER_ERROR
+// (temporarily unavailable) do not show whether the mail went out.
+const refusalCodes = new Set([
+  'E_ACCOUNT_SUSPENDED',
+  'E_CONTENT_TOO_LARGE',
+  'E_DELIVERY_FAILED',
+  'E_EMAIL_SENDING_NOT_READY',
+  'E_FIELD_MISSING',
+  'E_HEADER_NAME_INVALID',
+  'E_HEADER_NOT_ALLOWED',
+  'E_HEADER_USE_API_FIELD',
+  'E_HEADER_VALUE_INVALID',
+  'E_HEADER_VALUE_TOO_LONG',
+  'E_HEADERS_TOO_LARGE',
+  'E_HEADERS_TOO_MANY',
+  'E_RECIPIENT_NOT_ALLOWED',
+  'E_RECIPIENT_PLAN_RESTRICTED',
+  'E_RECIPIENT_SUPPRESSED',
+  'E_SENDER_DOMAIN_NOT_AVAILABLE',
+  'E_SENDER_DOMAIN_NOT_CONFIGURED',
+  'E_SENDER_NOT_VERIFIED',
+  'E_TOO_MANY_ATTACHMENTS',
+  'E_TOO_MANY_RECIPIENTS',
+  'E_VALIDATION_ERROR'
+])
+
+function classify(error: unknown): SendFailed | SendUncertain {
+  const code = errorCode(error)
+
+  if (code === 'E_DAILY_LIMIT_EXCEEDED') {
+    return new SendFailed({ reason: dailyLimitReason })
+  }
+
+  if (code === 'E_RATE_LIMIT_EXCEEDED') {
+    return new SendFailed({ reason: rateLimitReason })
+  }
+
+  return code !== null && refusalCodes.has(code)
+    ? new SendFailed({ reason: errorMessage(error) })
+    : new SendUncertain({ reason: errorMessage(error) })
+}
 
 function errorCode(error: unknown): string | null {
   return typeof error === 'object' &&
@@ -141,19 +224,14 @@ export const MailSenderCloudflare = (
               subject: mail.subject,
               text: mail.text
             }),
-          catch: (error) =>
-            new SendFailed({
-              reason: limitCodes.has(errorCode(error) ?? '')
-                ? dailyLimitReason
-                : errorMessage(error)
-            })
+          catch: classify
         }).pipe(
           Effect.map((result) => ({ providerMessageId: result.messageId })),
           Effect.timeoutOrElse({
             duration: sendTimeout,
             orElse: () =>
               Effect.fail(
-                new SendFailed({
+                new SendUncertain({
                   reason: 'the mail service did not answer within 30 seconds'
                 })
               )

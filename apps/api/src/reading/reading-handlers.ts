@@ -7,6 +7,7 @@ import { Api } from '../api'
 import { ReadingQueries } from '../database/reading-queries'
 import { ThreadRepository } from '../database/thread-repository'
 import { answerFailures as answerFailuresOf, NotFound } from '../http-errors'
+import { safeContentType } from '../http/content-type'
 import { Identity } from '../identity/identity'
 import { requireAccess, requirePerson } from '../identity/require-access'
 import { RawMailStore } from '../storage/raw-mail-store'
@@ -23,16 +24,6 @@ const safeHeaders = {
   'cache-control': 'private, no-store',
   'content-security-policy': 'sandbox',
   'x-content-type-options': 'nosniff'
-}
-
-// "type/subtype" only. Anything else, parameters included, is dropped so a
-// stored value can never break the header.
-export function safeContentType(contentType: string): string {
-  const match = /^\s*([a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*)\s*(;|$)/i.exec(
-    contentType
-  )
-
-  return match?.[1]?.toLowerCase() ?? 'application/octet-stream'
 }
 
 // A plain ASCII name for old clients plus the UTF-8 name (RFC 6266 and 5987).

@@ -288,6 +288,7 @@ test('a thread is returned with its messages', async () => {
           from: { address: 'support@stripe.com', name: 'Stripe' },
           html: '<p>Your <b>invoice</b> is attached.</p>',
           id: billing.messageId,
+          isOutcomeUncertain: false,
           isParsed: true,
           isTruncated: false,
           rfcMessageId: '<invoice-1@stripe.com>',
