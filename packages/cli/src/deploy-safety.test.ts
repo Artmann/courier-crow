@@ -17,13 +17,12 @@ import { DeployBlocked } from './cloudflare/cloudflare-state'
 import { DeployFailed } from './cloudflare/first-run'
 import { paidPlanMessage } from './cloudflare/cloudflare-live'
 import { deploy } from './deploy'
-import { hostname, prepareDirectory, setup } from './deploy-world'
+import { appVersion, hostname, prepareDirectory, setup } from './deploy-world'
 import type { World } from './deploy-world'
 import { MailboxApi, MailboxApiError } from './mailbox-api'
 import { buildPlan, missingPermissionMessage } from './plan'
 import { TerminalFake } from './terminal'
 import { WranglerFake } from './wrangler'
-import packageJson from '../package.json'
 
 const config: MailConfig = await Effect.runPromise(
   validateMailConfig(exampleConfig)
@@ -226,7 +225,7 @@ test('revokes removed people before anything else changes', async () => {
 
 test('warns when the open sessions of a removed person cannot be ended', async () => {
   const { run } = world({
-    api: { state: Option.some(withOld), version: Option.some(packageJson.version) },
+    api: { state: Option.some(withOld), version: Option.some(appVersion) },
     cloudflare: {
       accessApplications: {
         [hostname]: { audience: 'a', id: 'application-0' }
@@ -413,7 +412,9 @@ async function planWithoutPeople(
   target: MailConfig
 ) {
   const plan = await Effect.runPromise(
-    buildPlan(target, { takeOver: false }).pipe(Effect.provide(layer))
+    buildPlan(target, { appVersion, takeOver: false }).pipe(
+      Effect.provide(layer)
+    )
   )
 
   return {
@@ -528,7 +529,7 @@ test('stops without a change when the input ends', async () => {
 
 test('--yes with an empty plan changes nothing', async () => {
   const { calls, run } = world({
-    api: { state: Option.some(deployed), version: Option.some(packageJson.version) },
+    api: { state: Option.some(deployed), version: Option.some(appVersion) },
     cloudflare: { accessPolicyEmails: [chris, sam], domains: settledDomains }
   })
   const result = await Effect.runPromise(run(config, { yes: true }))
@@ -694,7 +695,7 @@ test('stops receiving for a removed domain and archives its mailboxes', async ()
         ],
         people: deployed.people
       }),
-      version: Option.some(packageJson.version)
+      version: Option.some(appVersion)
     },
     cloudflare: {
       accessPolicyEmails: [chris, sam],
@@ -758,7 +759,7 @@ test('prints a warning at once, so a later failure does not lose it', async () =
     api: {
       applyFailure: new MailboxApiError({ message: 'The API said no.' }),
       state: Option.some(withOld),
-      version: Option.some(packageJson.version)
+      version: Option.some(appVersion)
     },
     cloudflare: {
       accessApplications: {
@@ -778,7 +779,7 @@ test('prints a warning at once, so a later failure does not lose it', async () =
 
 test('names the permission only when the sessions call was forbidden', async () => {
   const { run } = world({
-    api: { state: Option.some(withOld), version: Option.some(packageJson.version) },
+    api: { state: Option.some(withOld), version: Option.some(appVersion) },
     cloudflare: {
       accessApplications: {
         [hostname]: { audience: 'a', id: 'application-0' }
@@ -801,7 +802,7 @@ test('names the permission only when the sessions call was forbidden', async () 
 
 test('sends warnings to stderr and plan lines to stdout', async () => {
   const { entries, run } = world({
-    api: { state: Option.some(withOld), version: Option.some(packageJson.version) },
+    api: { state: Option.some(withOld), version: Option.some(appVersion) },
     cloudflare: {
       accessApplications: {
         [hostname]: { audience: 'a', id: 'application-0' }
@@ -862,7 +863,7 @@ test('prints no control characters from the hostname in a token name', async () 
 
 test('checks for new records even when routing and the catch-all are set', async () => {
   const { calls, inspect, run } = world({
-    api: { state: Option.some(deployed), version: Option.some(packageJson.version) },
+    api: { state: Option.some(deployed), version: Option.some(appVersion) },
     cloudflare: {
       accessPolicyEmails: [chris, sam],
       domains: {

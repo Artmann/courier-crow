@@ -9,6 +9,7 @@ import { DeployFailed, resourceName } from './cloudflare/first-run'
 export interface ConfigValues {
   accessAudience: string
   accessTeamDomain: string
+  appVersion: string
   databaseId: string
   deployClientId: string
   hostname: string
@@ -20,8 +21,30 @@ export function bundlePaths(bundle: string) {
     assets: join(bundle, 'web'),
     config: join(bundle, 'wrangler.jsonc'),
     main: join(bundle, 'worker', 'worker.js'),
-    migrations: join(bundle, 'migrations')
+    migrations: join(bundle, 'migrations'),
+    version: join(bundle, 'version.json')
   }
+}
+
+export const notBuiltMessage =
+  'The mailbox app has not been built yet. Run bun run build in the mailbox repository, then run deploy again.'
+
+// In the repository the bundle sits at packages/cli/bundle, next to the API
+// sources. An installed package has no API sources.
+async function isSourceCheckout(bundle: string): Promise<boolean> {
+  return Bun.file(
+    join(bundle, '..', '..', '..', 'apps', 'api', 'wrangler.jsonc')
+  ).exists()
+}
+
+function missingPart(bundle: string, path: string): Effect.Effect<DeployFailed> {
+  return Effect.promise(async () =>
+    (await isSourceCheckout(bundle))
+      ? new DeployFailed({ message: notBuiltMessage })
+      : new DeployFailed({
+          message: `The mailbox package is incomplete (missing ${path}). Reinstall it and run deploy again.`
+        })
+  )
 }
 
 // Fails before anything is written when a part of the bundle is missing.
@@ -33,17 +56,39 @@ export function checkBundle(bundle: string): Effect.Effect<void, DeployFailed> {
       paths.config,
       paths.main,
       join(paths.assets, 'index.html'),
-      paths.migrations
+      paths.migrations,
+      paths.version
     ],
     (path) =>
-      Effect.tryPromise({
-        try: () => stat(path),
-        catch: () =>
-          new DeployFailed({
-            message: `The mailbox package is incomplete (missing ${path}). Reinstall it and run deploy again.`
-          })
-      }),
+      Effect.tryPromise(() => stat(path)).pipe(
+        Effect.catch(() => Effect.flatMap(missingPart(bundle, path), Effect.fail))
+      ),
     { discard: true }
+  )
+}
+
+// The build id of the bundle, which the deployed app answers with.
+export function readAppVersion(
+  bundle: string
+): Effect.Effect<string, DeployFailed> {
+  const path = bundlePaths(bundle).version
+
+  return Effect.tryPromise(async () => {
+    const body: unknown = await Bun.file(path).json()
+
+    if (
+      typeof body === 'object' &&
+      body !== null &&
+      'version' in body &&
+      typeof body.version === 'string' &&
+      body.version !== ''
+    ) {
+      return body.version
+    }
+
+    throw new Error('version.json has no version')
+  }).pipe(
+    Effect.catch(() => Effect.flatMap(missingPart(bundle, path), Effect.fail))
   )
 }
 
@@ -94,7 +139,7 @@ export function fillConfig(
       ...asRecord(config['vars']),
       ACCESS_AUDIENCE: values.accessAudience,
       ACCESS_TEAM_DOMAIN: values.accessTeamDomain,
-      AUTHENTICATION_HOST: '',
+      APP_VERSION: values.appVersion,
       DEPLOY_CLIENT_ID: values.deployClientId
     }
   }

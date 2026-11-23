@@ -6,6 +6,7 @@ import type {
 import { D1Client } from '@effect/sql-d1'
 import { Effect, Layer, ManagedRuntime } from 'effect'
 
+import { appVersionLayer } from './app-version'
 import { DirectoryRepository } from './database/directory-repository'
 import { ReadingQueries } from './database/reading-queries'
 import { SendingQueries } from './database/sending-queries'
@@ -23,6 +24,8 @@ import type { ApiServices } from './web-handler'
 export interface Environment {
   ACCESS_AUDIENCE: string
   ACCESS_TEAM_DOMAIN: string
+  // The build id from the bundle's version.json. Empty or absent: "dev".
+  APP_VERSION?: string
   // The static files of the web app. Cloudflare's Fetcher.
   ASSETS: { fetch: (request: Request) => Promise<Response> }
   // The authserv-id of Cloudflare's receiving servers. May be empty or absent.
@@ -180,7 +183,12 @@ export function createWorker(layers: WorkerLayers) {
       }
 
       try {
-        webHandler ??= makeWebHandler(layers.web(environment))
+        webHandler ??= makeWebHandler(
+          Layer.merge(
+            layers.web(environment),
+            appVersionLayer(environment.APP_VERSION)
+          )
+        )
 
         const response = await webHandler.handler(request)
 

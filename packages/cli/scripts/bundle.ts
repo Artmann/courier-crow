@@ -1,5 +1,6 @@
 // Builds packages/cli/bundle: everything `mailbox deploy` needs to put the app
-// on Cloudflare.
+// on Cloudflare. `bun run build` at the repository root runs this script; it
+// is the one build of the app.
 //
 //   bundle/web/          the built web app (Vite output of apps/web)
 //   bundle/worker/       the API Worker as one file, worker.js, with everything
@@ -7,11 +8,18 @@
 //   bundle/migrations/   the D1 migrations of apps/api
 //   bundle/wrangler.jsonc  the Worker config with placeholders, which deploy
 //                        fills into .mailbox/build/wrangler.json
+//   bundle/version.json  the build id: the CLI version plus a hash of the
+//                        Worker, the web app and the migrations. Deploy puts
+//                        it in the Worker's APP_VERSION variable and compares
+//                        it with what the running app answers.
 //
 // The Worker is bundled here, not at deploy time, so an installed CLI does not
 // need the API sources or the workspace packages.
 import { cp, mkdir, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+
+import packageJson from '../package.json'
+import { computeBuildId } from '../src/build-id'
 
 const root = resolve(import.meta.dir, '..', '..', '..')
 const api = join(root, 'apps', 'api')
@@ -50,3 +58,12 @@ await cp(join(api, 'migrations'), join(bundle, 'migrations'), {
   recursive: true
 })
 await cp(join(api, 'wrangler.jsonc'), join(bundle, 'wrangler.jsonc'))
+
+const version = await computeBuildId(bundle, packageJson.version)
+
+await Bun.write(
+  join(bundle, 'version.json'),
+  `${JSON.stringify({ version }, null, 2)}\n`
+)
+
+console.log(`Built the mailbox app ${version} in ${bundle}`)

@@ -2,8 +2,8 @@ import { Change, EmailAddress } from '@mailbox/core'
 import { Effect, Option, Schema } from 'effect'
 import { HttpApiBuilder } from 'effect/http-api'
 
-import packageJson from '../../package.json'
 import { Api } from '../api'
+import { AppVersion } from '../app-version'
 import { DirectoryRepository } from '../database/directory-repository'
 import {
   answerFailures as answerFailuresOf,
@@ -43,6 +43,7 @@ export const AdministrationHandlers = HttpApiBuilder.group(
     const directory = yield* DirectoryRepository
     const identity = yield* Identity
     const store = yield* RawMailStore
+    const version = yield* AppVersion
 
     // The services are taken once, when the routes are built.
     const answerFailures = <Value, Failure, Requirements>(
@@ -122,7 +123,7 @@ export const AdministrationHandlers = HttpApiBuilder.group(
           Effect.gen(function* () {
             yield* requireDeployClient
 
-            return { version: packageJson.version }
+            return { version }
           })
         )
     })

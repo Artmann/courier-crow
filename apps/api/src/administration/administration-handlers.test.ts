@@ -3,7 +3,6 @@ import { EmailAddress } from '@mailbox/core'
 import { Effect, Layer, Option, Schema, Scope } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 
-import packageJson from '../../package.json'
 import { DirectoryRepository } from '../database/directory-repository'
 import { ReadingQueries } from '../database/reading-queries'
 import { SendingQueries } from '../database/sending-queries'
@@ -307,11 +306,11 @@ test('more than 5000 changes are refused and none is applied', async () => {
   })
 })
 
-test('the version comes from package.json', async () => {
+test('the version is dev when the Worker runs unbundled', async () => {
   const { json } = await setup()
 
   expect(await json(deploy, 'GET', '/api/admin/version')).toEqual({
-    body: { version: packageJson.version },
+    body: { version: 'dev' },
     status: 200
   })
 })

@@ -2,7 +2,7 @@ import { desiredState } from '@mailbox/core'
 import type { Change, DomainName, MailConfig } from '@mailbox/core'
 import { Effect, Option } from 'effect'
 
-import { checkBundle, writeBuildConfig } from './build-config'
+import { checkBundle, readAppVersion, writeBuildConfig } from './build-config'
 import { Cloudflare, CloudflareError } from './cloudflare/cloudflare-client'
 import type { Zone } from './cloudflare/cloudflare-client'
 import { paidPlanMessage } from './cloudflare/cloudflare-live'
@@ -27,7 +27,6 @@ import { printable } from './printable'
 import { renderPlan } from './render'
 import { Terminal } from './terminal'
 import { Wrangler, WranglerError } from './wrangler'
-import packageJson from '../package.json'
 
 // The API takes at most this many changes in one post.
 export const mailBatchSize = 500
@@ -117,10 +116,11 @@ function sendingNotSetUp(domain: DomainName, accountId: string): string {
   return `Sending is not set up for ${domain} yet. Receiving works. Finish the step at https://dash.cloudflare.com/${accountId}/${domain}/email/sending, then run deploy again.`
 }
 
-// Waits until the deployed app answers with this version of the CLI, at most
-// until the deadline, however long single answers take.
+// Waits until the deployed app answers with the build id of the bundle, at
+// most until the deadline, however long single answers take.
 function waitForApp(
   hostname: string,
+  appVersion: string,
   wait: { everyMilliseconds: number; upToMilliseconds: number }
 ) {
   return Effect.gen(function* () {
@@ -134,7 +134,7 @@ function waitForApp(
           .version()
           .pipe(Effect.catch(() => Effect.succeed(Option.none<string>())))
 
-        if (Option.isSome(version) && version.value === packageJson.version) {
+        if (Option.isSome(version) && version.value === appVersion) {
           return
         }
 
@@ -190,7 +190,9 @@ export function deploy(
       return answer.trim().toLowerCase() === 'yes'
     })
 
-    const first = yield* buildPlan(config, { takeOver: options.takeOver })
+    const appVersion = yield* readAppVersion(options.bundleDirectory)
+    const planOptions = { appVersion, takeOver: options.takeOver }
+    const first = yield* buildPlan(config, planOptions)
 
     yield* terminal.print(renderPlan(first, config))
 
@@ -317,6 +319,7 @@ export function deploy(
         {
           accessAudience: setup.accessAudience,
           accessTeamDomain: setup.accessTeamDomain,
+          appVersion,
           databaseId: setup.databaseId,
           deployClientId: setup.deployClientId,
           hostname
@@ -331,10 +334,10 @@ export function deploy(
       // The plan was computed against an app that did not accept the old
       // credentials, so it saw an empty state. Look again with the new ones.
       if (setup.credentialsReplaced !== undefined) {
-        yield* waitForApp(hostname, appWait)
+        yield* waitForApp(hostname, appVersion, appWait)
 
         appAnswered = true
-        plan = yield* buildPlan(config, { takeOver: options.takeOver })
+        plan = yield* buildPlan(config, planOptions)
 
         yield* terminal.print(credentialsRecreatedMessage)
         yield* terminal.print(renderPlan(plan, config))
@@ -573,7 +576,7 @@ export function deploy(
 
     if (remaining.length > 0) {
       if (first.app === 'deploy' && !appAnswered) {
-        yield* waitForApp(hostname, appWait)
+        yield* waitForApp(hostname, appVersion, appWait)
       }
 
       yield* postMail(remaining)

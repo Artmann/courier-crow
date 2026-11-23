@@ -23,9 +23,11 @@ import { TerminalFake } from './terminal'
 import type { TerminalEntry, TerminalFakeOptions } from './terminal'
 import { WranglerFake } from './wrangler'
 import type { WranglerError } from './wrangler'
-import packageJson from '../package.json'
 
 export const hostname = 'mail.acme.dev'
+
+// The build id in the test bundle's version.json.
+export const appVersion = '0.0.0-0123456789ab'
 
 const templatePath = resolve(
   import.meta.dir,
@@ -50,6 +52,10 @@ export async function prepareDirectory(): Promise<{
   await writeFile(join(bundleDirectory, 'worker', 'worker.js'), '')
   await writeFile(join(bundleDirectory, 'web', 'index.html'), '')
   await writeFile(join(bundleDirectory, 'migrations', '0001.sql'), '')
+  await writeFile(
+    join(bundleDirectory, 'version.json'),
+    JSON.stringify({ version: appVersion })
+  )
 
   return { bundleDirectory, directory }
 }
@@ -102,7 +108,7 @@ export function setup(world: Partial<World> & { directory: string }) {
           : {}),
         version: () =>
           deployed && world.appAnswers !== false
-            ? Option.some(packageJson.version)
+            ? Option.some(appVersion)
             : initialVersion()
       },
       apiCalls

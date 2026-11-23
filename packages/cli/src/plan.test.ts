@@ -15,8 +15,10 @@ import type { CloudflareFakeOptions } from './cloudflare/cloudflare-client'
 import { DeployBlocked } from './cloudflare/cloudflare-state'
 import { MailboxApiFake } from './mailbox-api'
 import type { MailboxApiFakeOptions } from './mailbox-api'
-import packageJson from '../package.json'
 import { buildPlan } from './plan'
+
+// The build id of the bundle that plan compares with the running app.
+const appVersion = '0.0.0-0123456789ab'
 
 const config: MailConfig = await Effect.runPromise(
   validateMailConfig(exampleConfig)
@@ -48,7 +50,7 @@ function plan(
   takeOver = false
 ) {
   return Effect.runPromise(
-    buildPlan(config, { takeOver }).pipe(
+    buildPlan(config, { appVersion, takeOver }).pipe(
       Effect.provide(layers(cloudflare, api))
     )
   )
@@ -60,7 +62,7 @@ function failure(
   takeOver = false
 ) {
   return Effect.runPromise(
-    buildPlan(config, { takeOver }).pipe(
+    buildPlan(config, { appVersion, takeOver }).pipe(
       Effect.flip,
       Effect.provide(layers(cloudflare, api))
     )
@@ -80,7 +82,7 @@ const settledCloudflare: CloudflareFakeOptions = {
 
 const settledApi: MailboxApiFakeOptions = {
   state: Option.some(deployed),
-  version: Option.some(packageJson.version)
+  version: Option.some(appVersion)
 }
 
 test('plans everything when nothing is deployed', async () => {

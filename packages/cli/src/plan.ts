@@ -26,7 +26,6 @@ import {
 } from './cloudflare/cloudflare-state'
 import type { CloudflareChange } from './cloudflare/cloudflare-state'
 import { MailboxApi, MailboxApiError } from './mailbox-api'
-import packageJson from '../package.json'
 
 // What deploying the app creates or reuses in the account.
 export interface AppResource {
@@ -56,9 +55,11 @@ export const foreignWorkerMessage = `A Worker named ${workerName} already exists
 
 const accessPermissionMessage = `The Cloudflare API token cannot manage Access applications in this account. Add the permission ${accountPermissions.accessApplications} to the token and run deploy again.`
 
+// appVersion: the build id of the bundle (bundle/version.json). The app is
+// deployed when the running app answers with anything else.
 export function buildPlan(
   config: MailConfig,
-  options: { takeOver: boolean }
+  options: { appVersion: string; takeOver: boolean }
 ): Effect.Effect<
   DeployPlan,
   CloudflareError | DeployBlocked | MailboxApiError,
@@ -157,7 +158,7 @@ export function buildPlan(
     )
 
     const deploysApp =
-      Option.isNone(version) || version.value !== packageJson.version
+      Option.isNone(version) || version.value !== options.appVersion
 
     // What deploying the app would create, reuse or replace.
     const resources: AppResource[] = []

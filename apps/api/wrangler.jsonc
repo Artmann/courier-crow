@@ -37,11 +37,13 @@
 
   // The deploy command fills these in. The Worker refuses every request while
   // ACCESS_AUDIENCE, ACCESS_TEAM_DOMAIN or DEPLOY_CLIENT_ID is empty.
-  // AUTHENTICATION_HOST may stay empty: no Authentication-Results header is
-  // stored then.
+  // APP_VERSION is the build id from the bundle's version.json; empty means
+  // "dev". AUTHENTICATION_HOST may stay empty: no Authentication-Results
+  // header is stored then. Deploy passes the value written here through.
   "vars": {
     "ACCESS_AUDIENCE": "",
     "ACCESS_TEAM_DOMAIN": "",
+    "APP_VERSION": "",
     "AUTHENTICATION_HOST": "",
     "DEPLOY_CLIENT_ID": ""
   }

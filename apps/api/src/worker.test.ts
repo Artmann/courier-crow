@@ -14,6 +14,7 @@ import {
   RawMailStoreMemory,
   StorageError
 } from './storage/raw-mail-store'
+import { IdentityFixed } from './testing/identity-fixed'
 import { createWorker } from './worker'
 import type { Environment, WorkerLayers } from './worker'
 
@@ -113,6 +114,32 @@ test('an API path checks the sign-in', async () => {
     body: signIn,
     status: 401
   })
+})
+
+test('the version is the build id the deploy command filled in', async () => {
+  const asDeployClient = {
+    ...testLayers,
+    web: () =>
+      Layer.merge(webLayer, IdentityFixed({ _tag: 'DeployClient' }))
+  }
+  const answer = async (environment: Environment) => {
+    const response = await createWorker(asDeployClient).fetch(
+      new Request('https://mail.acme.dev/api/admin/version'),
+      environment
+    )
+
+    return { body: await response.json(), status: response.status }
+  }
+
+  expect([
+    await answer(environmentWith({ APP_VERSION: '0.0.0-0123456789ab' })),
+    await answer(environmentWith({ APP_VERSION: '' })),
+    await answer(environmentWith({}))
+  ]).toEqual([
+    { body: { version: '0.0.0-0123456789ab' }, status: 200 },
+    { body: { version: 'dev' }, status: 200 },
+    { body: { version: 'dev' }, status: 200 }
+  ])
 })
 
 test('a missing or empty variable fails every API request and is logged', async () => {

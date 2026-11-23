@@ -1,6 +1,17 @@
-import { expect, test } from 'bun:test'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
-import { bundlePaths, fillConfig } from './build-config'
+import { expect, test } from 'bun:test'
+import { Effect } from 'effect'
+
+import {
+  bundlePaths,
+  checkBundle,
+  fillConfig,
+  readAppVersion
+} from './build-config'
+import { DeployFailed } from './cloudflare/first-run'
 
 const template = {
   $schema: 'node_modules/wrangler/config-schema.json',
@@ -30,6 +41,7 @@ test('fills the placeholders and points the paths into the bundle', () => {
       {
         accessAudience: 'aud',
         accessTeamDomain: 'team.cloudflareaccess.com',
+        appVersion: '0.0.0-0123456789ab',
         databaseId: 'db-1',
         deployClientId: 'client',
         hostname: 'mail.acme.dev'
@@ -59,8 +71,61 @@ test('fills the placeholders and points the paths into the bundle', () => {
     vars: {
       ACCESS_AUDIENCE: 'aud',
       ACCESS_TEAM_DOMAIN: 'team.cloudflareaccess.com',
-      AUTHENTICATION_HOST: '',
+      APP_VERSION: '0.0.0-0123456789ab',
+      // The template's value is kept, so it can be set without a code change.
+      AUTHENTICATION_HOST: 'x',
       DEPLOY_CLIENT_ID: 'client'
     }
   })
+})
+
+// A folder laid out like the repository, with an empty bundle folder.
+async function sourceCheckout(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), 'mailbox-source-'))
+
+  await mkdir(join(root, 'apps', 'api'), { recursive: true })
+  await writeFile(join(root, 'apps', 'api', 'wrangler.jsonc'), '{}')
+  await mkdir(join(root, 'packages', 'cli', 'bundle'), { recursive: true })
+
+  return join(root, 'packages', 'cli', 'bundle')
+}
+
+test('a missing bundle in a source checkout asks for a build', async () => {
+  const bundle = await sourceCheckout()
+
+  expect(await Effect.runPromise(Effect.flip(checkBundle(bundle)))).toEqual(
+    new DeployFailed({
+      message:
+        'The mailbox app has not been built yet. Run bun run build in the mailbox repository, then run deploy again.'
+    })
+  )
+  expect(await Effect.runPromise(Effect.flip(readAppVersion(bundle)))).toEqual(
+    new DeployFailed({
+      message:
+        'The mailbox app has not been built yet. Run bun run build in the mailbox repository, then run deploy again.'
+    })
+  )
+})
+
+test('a missing bundle in an installed package asks for a reinstall', async () => {
+  const bundle = join(await mkdtemp(join(tmpdir(), 'mailbox-installed-')), 'bundle')
+
+  expect(await Effect.runPromise(Effect.flip(readAppVersion(bundle)))).toEqual(
+    new DeployFailed({
+      message: `The mailbox package is incomplete (missing ${join(bundle, 'version.json')}). Reinstall it and run deploy again.`
+    })
+  )
+})
+
+test('reads the app version from the bundle', async () => {
+  const bundle = await sourceCheckout()
+
+  await writeFile(
+    join(bundle, 'version.json'),
+    JSON.stringify({ version: '0.0.0-0123456789ab' })
+  )
+
+  expect(await Effect.runPromise(readAppVersion(bundle))).toEqual(
+    '0.0.0-0123456789ab'
+  )
 })

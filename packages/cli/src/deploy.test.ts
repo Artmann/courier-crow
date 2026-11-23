@@ -22,12 +22,16 @@ import {
 } from './cloudflare/first-run'
 import { mailBatchSize, needsYesMessage } from './deploy'
 import type { DeployOptions } from './deploy'
-import { hostname, prepareDirectory, setup as worldSetup } from './deploy-world'
+import {
+  appVersion,
+  hostname,
+  prepareDirectory,
+  setup as worldSetup
+} from './deploy-world'
 import type { World } from './deploy-world'
 import { MailboxApiError } from './mailbox-api'
 import { buildPlan, missingPermissionMessage } from './plan'
 import { WranglerError } from './wrangler'
-import packageJson from '../package.json'
 
 const config: MailConfig = await Effect.runPromise(
   validateMailConfig(exampleConfig)
@@ -101,7 +105,7 @@ test('applies a first deploy in order and leaves nothing to plan', async () => {
   ])
 
   const again = await Effect.runPromise(
-    buildPlan(config, { takeOver: false }).pipe(Effect.provide(layer))
+    buildPlan(config, { appVersion, takeOver: false }).pipe(Effect.provide(layer))
   )
 
   expect(again).toEqual({
@@ -195,6 +199,7 @@ test('fills the Worker config in .mailbox/build', async () => {
     vars: {
       ACCESS_AUDIENCE: 'audience-mail.acme.dev',
       ACCESS_TEAM_DOMAIN: 'acme.cloudflareaccess.com',
+      APP_VERSION: appVersion,
       AUTHENTICATION_HOST: '',
       DEPLOY_CLIENT_ID: 'client-token-2'
     }
@@ -240,6 +245,7 @@ test('reuses what exists: database, bucket, application and credentials', async 
   expect(filled.vars).toEqual({
     ACCESS_AUDIENCE: 'old-audience',
     ACCESS_TEAM_DOMAIN: 'acme.cloudflareaccess.com',
+    APP_VERSION: appVersion,
     AUTHENTICATION_HOST: '',
     DEPLOY_CLIENT_ID: 'stored-id'
   })
@@ -312,7 +318,7 @@ test('applies Cloudflare and mail changes without the app when it is current', a
         })),
         people: desired.people
       }),
-      version: Option.some(packageJson.version)
+      version: Option.some(appVersion)
     },
     cloudflare: {
       accessApplications: {
@@ -338,7 +344,7 @@ test('applies Cloudflare and mail changes without the app when it is current', a
   ])
   expect(
     await Effect.runPromise(
-      buildPlan(config, { takeOver: false }).pipe(Effect.provide(layer))
+      buildPlan(config, { appVersion, takeOver: false }).pipe(Effect.provide(layer))
     )
   ).toEqual({
     app: 'unchanged',
@@ -516,7 +522,7 @@ test('says what --take-over replaces, then replaces it', async () => {
   expect(
     (
       await Effect.runPromise(
-        buildPlan(config, { takeOver: false }).pipe(Effect.provide(layer))
+        buildPlan(config, { appVersion, takeOver: false }).pipe(Effect.provide(layer))
       )
     ).cloudflare
   ).toEqual([])
@@ -594,7 +600,7 @@ test('prints the no-changes line and does not ask when the plan is empty', async
         })),
         people: desired.people
       }),
-      version: Option.some(packageJson.version)
+      version: Option.some(appVersion)
     },
     cloudflare: {
       accessPolicyEmails: [chris, sam],

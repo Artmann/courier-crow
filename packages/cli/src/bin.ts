@@ -5,6 +5,7 @@ import { EmailAddress } from '@mailbox/core'
 import { Effect, Layer, Schema } from 'effect'
 import { FetchHttpClient } from 'effect/http'
 
+import { readAppVersion } from './build-config'
 import { CloudflareLive } from './cloudflare/cloudflare-live'
 import { deploy } from './deploy'
 import {
@@ -40,6 +41,10 @@ export type Command =
   | { _tag: 'Usage'; message: string }
 
 const decodeEmailAddress = Schema.decodeUnknownOption(EmailAddress)
+
+// The app's files: built by bun run build in the repository, shipped inside
+// an installed package.
+const bundleDirectory = resolve(import.meta.dir, '..', 'bundle')
 
 export function parseArguments(argv: readonly string[]): Command {
   const [command, ...rest] = argv
@@ -109,7 +114,12 @@ function runPlan(command: Extract<Command, { _tag: 'Plan' }>) {
       dirname(resolve(command.configPath))
     )
 
-    const plan = yield* buildPlan(config, { takeOver: command.takeOver }).pipe(
+    const appVersion = yield* readAppVersion(bundleDirectory)
+
+    const plan = yield* buildPlan(config, {
+      appVersion,
+      takeOver: command.takeOver
+    }).pipe(
       Effect.provide(
         Layer.mergeAll(
           CloudflareLive({ ...settings, hostname: config.app.hostname }),
@@ -132,7 +142,7 @@ function runDeploy(command: Extract<Command, { _tag: 'Deploy' }>) {
 
     const result = yield* deploy(config, {
       accountId: settings.accountId,
-      bundleDirectory: resolve(import.meta.dir, '..', 'bundle'),
+      bundleDirectory,
       directory,
       takeOver: command.takeOver,
       yes: command.yes
