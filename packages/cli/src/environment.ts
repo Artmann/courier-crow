@@ -2,7 +2,6 @@ import { join } from 'node:path'
 
 import { Effect, Option, Schema } from 'effect'
 
-import type { CloudflareSettings } from './cloudflare/cloudflare-client'
 import { MailboxApiError } from './mailbox-api'
 import type { AccessCredentials } from './mailbox-api'
 
@@ -13,7 +12,7 @@ export class MissingEnvironment extends Schema.TaggedError<MissingEnvironment>()
 
 export function readCloudflareSettings(
   environment: Readonly<Record<string, string | undefined>>
-): Effect.Effect<CloudflareSettings, MissingEnvironment> {
+): Effect.Effect<{ accountId: string; token: string }, MissingEnvironment> {
   const accountId = environment['CLOUDFLARE_ACCOUNT_ID'] ?? ''
   const token = environment['CLOUDFLARE_API_TOKEN'] ?? ''
   const missing = [

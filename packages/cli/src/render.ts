@@ -46,7 +46,10 @@ function mailDomain(change: Change): string | undefined {
   }
 }
 
-function mailLine(change: Change): string {
+function mailLine(
+  change: Change,
+  currentPeople: DeployPlan['currentPeople']
+): string {
   switch (change._tag) {
     case 'AddDomain':
       return '+ add domain'
@@ -60,8 +63,15 @@ function mailLine(change: Change): string {
       return `+ give ${change.person} access to ${change.mailbox}`
     case 'RemoveDomain':
       return '- remove domain'
-    case 'RemovePerson':
-      return `- remove ${change.email}`
+    case 'RemovePerson': {
+      const name = currentPeople.find(
+        (person) => person.email === change.email
+      )?.name
+
+      return name === undefined
+        ? `- remove ${change.email}`
+        : `- remove ${name} <${change.email}>`
+    }
     case 'RenamePerson':
       return `~ rename ${change.email} to ${change.name}`
     case 'RestoreMailbox':
@@ -98,9 +108,9 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
     const domain = mailDomain(change)
 
     if (domain === undefined) {
-      peopleLines.push(mailLine(change))
+      peopleLines.push(mailLine(change, plan.currentPeople))
     } else {
-      addLine(domain, mailLine(change))
+      addLine(domain, mailLine(change, plan.currentPeople))
     }
   }
 

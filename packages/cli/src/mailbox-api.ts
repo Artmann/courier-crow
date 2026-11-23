@@ -2,10 +2,12 @@ import { CurrentState } from '@mailbox/core'
 import type { Change, EmailAddress } from '@mailbox/core'
 import { Context, Effect, Layer, Option, Schema } from 'effect'
 import {
+  FetchHttpClient,
   HttpClient,
   HttpClientRequest,
   HttpClientResponse
 } from 'effect/http'
+import type { HttpClientError } from 'effect/http'
 
 export class MailboxApiError extends Schema.TaggedError<MailboxApiError>()(
   'MailboxApiError',
@@ -87,62 +89,30 @@ export interface MailboxApiSettings {
   hostname: string
 }
 
-type Reply<Value> =
-  | { _tag: 'NotDeployed' }
-  | { _tag: 'Reply'; value: Value }
-
 const decodeErrorBody = Schema.decodeUnknownOption(errorBody)
 
-// Reads one response from the admin API. A response that is not JSON, such as
-// a Cloudflare error page, is not from our API, so the app is not deployed.
+function isJson(response: HttpClientResponse.HttpClientResponse): boolean {
+  return (response.headers['content-type'] ?? '').includes('application/json')
+}
+
+function notAnswering(hostname: string, status: number): MailboxApiError {
+  return new MailboxApiError({
+    message: `The mailbox app at ${hostname} is not answering correctly (status ${status}). Try again in a minute.`
+  })
+}
+
+// Reads one response from the admin API. Our own JSON { message } errors pass
+// through. A redirect, 401 or 403 that is not our JSON is the Access login:
+// the credentials are wrong or expired. Any other answer that is not our JSON
+// means the app is failing. None of these mean "not deployed".
 export function readMailboxApiResponse<Value extends Schema.Constraint>(
-  schema: Value
+  schema: Value,
+  hostname: string
 ): (
   response: HttpClientResponse.HttpClientResponse
-) => Effect.Effect<
-  Reply<Value['Type']>,
-  MailboxApiError,
-  Value['DecodingServices']
-> {
-  return Effect.fn('readMailboxApiResponse')(function* (response) {
-    const contentType = response.headers['content-type'] ?? ''
-
-    if (!contentType.includes('application/json')) {
-      if (response.status >= 200 && response.status < 300) {
-        // An empty success, such as 204 on applyChanges.
-        const text = yield* response.text.pipe(
-          Effect.catch(() => Effect.succeed('not empty'))
-        )
-
-        if (text === '') {
-          return { _tag: 'Reply' as const, value: undefined }
-        }
-      }
-
-      return { _tag: 'NotDeployed' as const }
-    }
-
-    const body: unknown = yield* response.json.pipe(
-      Effect.mapError(
-        () =>
-          new MailboxApiError({
-            message:
-              'The mailbox app answered with a body that is not valid JSON. Run deploy again.'
-          })
-      )
-    )
-
-    if (response.status < 200 || response.status >= 300) {
-      const detail = decodeErrorBody(body)
-
-      return yield* new MailboxApiError({
-        message: Option.isSome(detail)
-          ? detail.value.message
-          : `The mailbox app answered with HTTP ${response.status}. Try again.`
-      })
-    }
-
-    const value = yield* Schema.decodeUnknownEffect(schema)(body).pipe(
+) => Effect.Effect<Value['Type'], MailboxApiError, Value['DecodingServices']> {
+  const success = (body: unknown) =>
+    Schema.decodeUnknownEffect(schema)(body).pipe(
       Effect.mapError(
         () =>
           new MailboxApiError({
@@ -152,20 +122,86 @@ export function readMailboxApiResponse<Value extends Schema.Constraint>(
       )
     )
 
-    return { _tag: 'Reply' as const, value }
+  return Effect.fn('readMailboxApiResponse')(function* (response) {
+    const ok = response.status >= 200 && response.status < 300
+
+    if (!isJson(response)) {
+      if (
+        (response.status >= 300 && response.status < 400) ||
+        response.status === 401 ||
+        response.status === 403
+      ) {
+        return yield* new MailboxApiError({
+          message: `The mailbox app at ${hostname} rejected the deploy credentials. Delete .mailbox/credentials.json and run deploy again to create new ones.`
+        })
+      }
+
+      if (ok) {
+        const text = yield* response.text.pipe(
+          Effect.catch(() => Effect.succeed('unreadable'))
+        )
+
+        if (text === '') {
+          return yield* success(undefined)
+        }
+      }
+
+      return yield* notAnswering(hostname, response.status)
+    }
+
+    const body: unknown = yield* response.json.pipe(
+      Effect.mapError(() => notAnswering(hostname, response.status))
+    )
+
+    if (!ok) {
+      const detail = decodeErrorBody(body)
+
+      return yield* Option.isSome(detail) && response.status < 500
+        ? new MailboxApiError({ message: detail.value.message })
+        : notAnswering(hostname, response.status)
+    }
+
+    return yield* success(body)
   })
 }
+
+// The app counts as not deployed only when the hostname does not resolve or
+// the connection is refused. Bun's fetch reports these as the cause code
+// ENOTFOUND (Node style) and ConnectionRefused (Bun) on the transport error.
+const notDeployedCodes = new Set(['ConnectionRefused', 'ECONNREFUSED', 'ENOTFOUND'])
+
+export function isNotDeployed(error: HttpClientError.HttpClientError): boolean {
+  const cause: unknown = error.reason._tag === 'TransportError' ? error.reason.cause : undefined
+  const code =
+    typeof cause === 'object' && cause !== null && 'code' in cause
+      ? cause.code
+      : undefined
+
+  return typeof code === 'string' && notDeployedCodes.has(code)
+}
+
+function shortReason(error: HttpClientError.HttpClientError): string {
+  const cause: unknown = error.reason._tag === 'TransportError' ? error.reason.cause : undefined
+
+  return cause instanceof Error && cause.message !== ''
+    ? cause.message
+    : error.message
+}
+
+type Reply<Value> = { _tag: 'NotDeployed' } | { _tag: 'Reply'; value: Value }
 
 export function MailboxApiLive(
   settings: MailboxApiSettings
 ): Layer.Layer<MailboxApi, never, HttpClient.HttpClient> {
+  const { hostname } = settings
+
   return Layer.effect(
     MailboxApi,
     Effect.gen(function* () {
       const client = (yield* HttpClient.HttpClient).pipe(
         HttpClient.mapRequest((request) =>
           request.pipe(
-            HttpClientRequest.prependUrl(`https://${settings.hostname}`),
+            HttpClientRequest.prependUrl(`https://${hostname}`),
             HttpClientRequest.acceptJson,
             (withUrl) =>
               Option.isSome(settings.credentials)
@@ -179,8 +215,8 @@ export function MailboxApiLive(
         )
       )
 
-      // Runs a request. A hostname that does not resolve, a refused
-      // connection or a timeout while connecting means nothing is deployed.
+      // Runs a request without following redirects: a redirect is the Access
+      // login page, which must not be mistaken for an answer.
       const send = <Value extends Schema.Constraint>(
         request: HttpClientRequest.HttpClientRequest,
         schema: Value
@@ -190,23 +226,32 @@ export function MailboxApiLive(
         Value['DecodingServices']
       > =>
         client.execute(request).pipe(
+          Effect.provideService(FetchHttpClient.RequestInit, {
+            redirect: 'manual'
+          }),
           Effect.matchEffect({
             onFailure: (error) =>
-              error.reason._tag === 'TransportError'
+              isNotDeployed(error)
                 ? Effect.succeed({ _tag: 'NotDeployed' as const })
                 : Effect.fail(
                     new MailboxApiError({
-                      message: `The request to ${settings.hostname} failed: ${error.message}. Try again.`
+                      message: `Could not reach the mailbox app at ${hostname}: ${shortReason(error)}. Check your connection and try again.`
                     })
                   ),
-            onSuccess: readMailboxApiResponse(schema)
+            onSuccess: (response) =>
+              readMailboxApiResponse(
+                schema,
+                hostname
+              )(response).pipe(
+                Effect.map((value) => ({ _tag: 'Reply' as const, value }))
+              )
           }),
           Effect.timeoutOrElse({
             duration: timeout,
             orElse: () =>
               Effect.fail(
                 new MailboxApiError({
-                  message: `${settings.hostname} did not answer within 30 seconds. Try again in a moment.`
+                  message: `Could not reach the mailbox app at ${hostname}: no answer within 30 seconds. Check your connection and try again.`
                 })
               )
           })
@@ -229,7 +274,7 @@ export function MailboxApiLive(
 
           if (reply._tag === 'NotDeployed') {
             return yield* new MailboxApiError({
-              message: `The mailbox app is not reachable at ${settings.hostname}. Run deploy first.`
+              message: `The mailbox app is not reachable at ${hostname}. Run deploy first.`
             })
           }
 

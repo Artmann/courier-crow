@@ -1,5 +1,11 @@
 import { desiredState, planChanges } from '@mailbox/core'
-import type { Change, CurrentState, DomainName, MailConfig } from '@mailbox/core'
+import type {
+  Change,
+  CurrentState,
+  DomainName,
+  EmailAddress,
+  MailConfig
+} from '@mailbox/core'
 import { Effect, Option } from 'effect'
 
 import { Cloudflare, CloudflareError } from './cloudflare/cloudflare-client'
@@ -18,14 +24,19 @@ import packageJson from '../package.json'
 export interface DeployPlan {
   app: 'deploy' | 'unchanged'
   cloudflare: readonly CloudflareChange[]
+  // People the app has now, so a removal can show the name.
+  currentPeople: readonly { email: EmailAddress; name: string }[]
   mail: readonly Change[]
 }
 
 const emptyState: CurrentState = { domains: [], mailboxes: [], people: [] }
 
-function tokenMessage(domain: DomainName): string {
-  return `The Cloudflare API token cannot edit Email Routing for ${domain}. Create a token with Zone > Email Routing Rules > Edit and Email Sending > Edit, and set CLOUDFLARE_API_TOKEN.`
+function missingPermissionMessage(domain: DomainName): string {
+  return `The Cloudflare API token is missing a permission for ${domain}. Create a token with Zone > DNS > Read, Zone > Email Routing Rules > Edit, Email Sending > Edit and Access: Apps and Policies > Edit, and set CLOUDFLARE_API_TOKEN.`
 }
+
+const accessPermissionMessage =
+  'The Cloudflare API token cannot read Access applications. Create a token with Access: Apps and Policies > Edit, and set CLOUDFLARE_API_TOKEN.'
 
 export function buildPlan(
   config: MailConfig,
@@ -50,7 +61,7 @@ export function buildPlan(
           error.kind === 'forbidden'
             ? new CloudflareError({
                 kind: 'forbidden',
-                message: tokenMessage(domain)
+                message: missingPermissionMessage(domain)
               })
             : error
         )
@@ -92,7 +103,16 @@ export function buildPlan(
     changes.push(
       ...accessPolicyChange(
         desired.people.map((person) => person.email),
-        yield* cloudflare.accessPolicyEmails()
+        yield* cloudflare.accessPolicyEmails().pipe(
+          Effect.mapError((error) =>
+            error.kind === 'forbidden'
+              ? new CloudflareError({
+                  kind: 'forbidden',
+                  message: accessPermissionMessage
+                })
+              : error
+          )
+        )
       )
     )
 
@@ -102,6 +122,7 @@ export function buildPlan(
           ? 'deploy'
           : 'unchanged',
       cloudflare: changes,
+      currentPeople: current.people,
       mail: planChanges(desired, current)
     }
   })

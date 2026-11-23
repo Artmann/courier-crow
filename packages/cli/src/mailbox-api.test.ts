@@ -1,17 +1,24 @@
-import { Effect, Layer, Option } from 'effect'
+import { Effect, Fiber, Layer, Option } from 'effect'
 import { HttpClient, HttpClientError, HttpClientResponse } from 'effect/http'
 import type { HttpClientRequest } from 'effect/http'
+import { TestClock } from 'effect/testing'
 import { expect, test } from 'bun:test'
 
 import { MailboxApi, MailboxApiError, MailboxApiLive } from './mailbox-api'
 
-type Answer = (request: HttpClientRequest.HttpClientRequest) => Response | 'unreachable'
+type Answer = Response | { cause: unknown } | 'never'
+
+const credentials = Option.some({ clientId: 'id', clientSecret: 'secret' })
 
 function api(
-  answer: Answer,
-  credentials = Option.some({ clientId: 'id', clientSecret: 'secret' })
+  answer: (request: HttpClientRequest.HttpClientRequest) => Answer,
+  settings = credentials
 ) {
-  const requests: { headers: Record<string, string>; method: string; url: string }[] = []
+  const requests: {
+    headers: Record<string, string>
+    method: string
+    url: string
+  }[] = []
 
   const client = Layer.succeed(
     HttpClient.HttpClient,
@@ -27,20 +34,27 @@ function api(
         url: url.toString()
       })
 
-      const response = answer(request)
+      const result = answer(request)
 
-      return response === 'unreachable'
-        ? Effect.fail(
+      if (result === 'never') {
+        return Effect.never
+      }
+
+      return result instanceof Response
+        ? Effect.succeed(HttpClientResponse.fromWeb(request, result))
+        : Effect.fail(
             new HttpClientError.HttpClientError({
-              reason: new HttpClientError.TransportError({ request })
+              reason: new HttpClientError.TransportError({
+                cause: result.cause,
+                request
+              })
             })
           )
-        : Effect.succeed(HttpClientResponse.fromWeb(request, response))
     })
   )
 
   return {
-    layer: MailboxApiLive({ credentials, hostname: 'mail.acme.dev' }).pipe(
+    layer: MailboxApiLive({ credentials: settings, hostname: 'mail.acme.dev' }).pipe(
       Layer.provide(client)
     ),
     requests
@@ -54,21 +68,48 @@ function json(status: number, body: unknown): Response {
   })
 }
 
-function run<Value>(
+function html(status: number, headers: Record<string, string> = {}): Response {
+  return new Response('<html>page</html>', {
+    headers: { 'content-type': 'text/html', ...headers },
+    status
+  })
+}
+
+function codeError(code: string, message: string) {
+  return { cause: Object.assign(new Error(message), { code }) }
+}
+
+function succeeds<Value>(
   layer: Layer.Layer<MailboxApi>,
-  use: (api: MailboxApi['Service']) => Effect.Effect<Value, MailboxApiError>
+  use: (service: MailboxApi['Service']) => Effect.Effect<Value, MailboxApiError>
+) {
+  return Effect.runPromise(MailboxApi.use(use).pipe(Effect.provide(layer)))
+}
+
+function fails<Value>(
+  layer: Layer.Layer<MailboxApi>,
+  use: (service: MailboxApi['Service']) => Effect.Effect<Value, MailboxApiError>
 ) {
   return Effect.runPromise(
-    Effect.gen(function* () {
-      return yield* use(yield* MailboxApi)
-    }).pipe(Effect.provide(layer))
+    MailboxApi.use(use).pipe(Effect.flip, Effect.provide(layer))
   )
+}
+
+const rejected = new MailboxApiError({
+  message:
+    'The mailbox app at mail.acme.dev rejected the deploy credentials. Delete .mailbox/credentials.json and run deploy again to create new ones.'
+})
+
+function notAnswering(status: number) {
+  return new MailboxApiError({
+    message: `The mailbox app at mail.acme.dev is not answering correctly (status ${status}). Try again in a minute.`
+  })
 }
 
 test('reads the version with the service token headers', async () => {
   const { layer, requests } = api(() => json(200, { version: '1.2.3' }))
 
-  expect(await run(layer, (service) => service.version())).toEqual(
+  expect(await succeeds(layer, (service) => service.version())).toEqual(
     Option.some('1.2.3')
   )
   expect(requests).toEqual([
@@ -84,63 +125,137 @@ test('reads the version with the service token headers', async () => {
   ])
 })
 
-test('treats an unreachable host as not deployed', async () => {
-  const { layer } = api(() => 'unreachable')
+test('treats a hostname that does not resolve as not deployed', async () => {
+  const { layer } = api(() =>
+    codeError('ENOTFOUND', 'getaddrinfo ENOTFOUND mail.acme.dev')
+  )
 
-  expect(await run(layer, (service) => service.version())).toEqual(
+  expect(await succeeds(layer, (service) => service.version())).toEqual(
     Option.none()
   )
-  expect(await run(layer, (service) => service.currentState())).toEqual(
+  expect(await succeeds(layer, (service) => service.currentState())).toEqual(
     Option.none()
   )
 })
 
-test('treats a response that is not JSON as not deployed', async () => {
-  const { layer } = api(
-    () =>
-      new Response('<html>error code: 1016</html>', {
-        headers: { 'content-type': 'text/html' },
-        status: 530
-      })
+test('treats a refused connection as not deployed', async () => {
+  const { layer } = api(() =>
+    codeError('ConnectionRefused', 'Unable to connect.')
   )
 
-  expect(await run(layer, (service) => service.version())).toEqual(
+  expect(await succeeds(layer, (service) => service.version())).toEqual(
     Option.none()
   )
 })
 
 test('treats missing credentials as not deployed without a request', async () => {
-  const { layer, requests } = api(() => json(200, { version: '1' }), Option.none())
+  const { layer, requests } = api(
+    () => json(200, { version: '1' }),
+    Option.none()
+  )
 
-  expect(await run(layer, (service) => service.version())).toEqual(
+  expect(await succeeds(layer, (service) => service.version())).toEqual(
     Option.none()
   )
   expect(requests).toEqual([])
 })
 
-test('maps an error body to a MailboxApiError', async () => {
-  const { layer } = api(() => json(403, { message: 'Not allowed.' }))
+test('reports a redirect to the Access login as rejected credentials', async () => {
+  const { layer } = api(() =>
+    html(302, { location: 'https://acme.cloudflareaccess.com/login' })
+  )
 
+  expect(await fails(layer, (service) => service.version())).toEqual(rejected)
+})
+
+test('reports a 401 or 403 that is not our JSON as rejected credentials', async () => {
   expect(
-    await Effect.runPromise(
-      MailboxApi.use((service) => service.version()).pipe(
-        Effect.flip,
-        Effect.provide(layer)
+    await fails(api(() => html(403)).layer, (service) => service.currentState())
+  ).toEqual(rejected)
+  expect(
+    await fails(api(() => html(401)).layer, (service) => service.version())
+  ).toEqual(rejected)
+})
+
+test('reports a 5xx page as the app not answering correctly', async () => {
+  expect(
+    await fails(api(() => html(502)).layer, (service) => service.version())
+  ).toEqual(notAnswering(502))
+  expect(
+    await fails(
+      api(() => new Response('oops', { status: 500 })).layer,
+      (service) => service.currentState()
+    )
+  ).toEqual(notAnswering(500))
+})
+
+test('reports a non-JSON body with another status as not answering correctly', async () => {
+  expect(
+    await fails(api(() => html(404)).layer, (service) => service.version())
+  ).toEqual(notAnswering(404))
+  expect(
+    await fails(api(() => html(200)).layer, (service) => service.version())
+  ).toEqual(notAnswering(200))
+})
+
+test('reports a JSON 5xx without a message as not answering correctly', async () => {
+  expect(
+    await fails(api(() => json(500, {})).layer, (service) => service.version())
+  ).toEqual(notAnswering(500))
+})
+
+test('reports another transport error with its reason', async () => {
+  expect(
+    await fails(
+      api(() => codeError('ECONNRESET', 'socket hang up')).layer,
+      (service) => service.version()
+    )
+  ).toEqual(
+    new MailboxApiError({
+      message:
+        'Could not reach the mailbox app at mail.acme.dev: socket hang up. Check your connection and try again.'
+    })
+  )
+})
+
+test('reports a timeout as unreachable, not as not deployed', async () => {
+  const { layer } = api(() => 'never')
+
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(
+        MailboxApi.use((service) => service.version()).pipe(Effect.flip)
       )
+
+      yield* TestClock.adjust('31 seconds')
+
+      return yield* Fiber.join(fiber)
+    }).pipe(Effect.provide(layer), Effect.provide(TestClock.layer()))
+  )
+
+  expect(result).toEqual(
+    new MailboxApiError({
+      message:
+        'Could not reach the mailbox app at mail.acme.dev: no answer within 30 seconds. Check your connection and try again.'
+    })
+  )
+})
+
+test('passes our own JSON error message through', async () => {
+  expect(
+    await fails(
+      api(() => json(403, { message: 'Not allowed.' })).layer,
+      (service) => service.version()
     )
   ).toEqual(new MailboxApiError({ message: 'Not allowed.' }))
 })
 
 test('maps a state of the wrong shape to a MailboxApiError', async () => {
-  const { layer } = api(() => json(200, { domains: 'x' }))
-
   expect(
     (
-      await Effect.runPromise(
-        MailboxApi.use((service) => service.currentState()).pipe(
-          Effect.flip,
-          Effect.provide(layer)
-        )
+      await fails(
+        api(() => json(200, { domains: 'x' })).layer,
+        (service) => service.currentState()
       )
     )._tag
   ).toEqual('MailboxApiError')
@@ -149,28 +264,19 @@ test('maps a state of the wrong shape to a MailboxApiError', async () => {
 test('posts changes and accepts an empty answer', async () => {
   const { layer, requests } = api(() => new Response(null, { status: 204 }))
 
-  await run(layer, (service) =>
-    service.applyChanges([
-      { _tag: 'AddDomain', domain: 'acme.dev' as never }
-    ])
+  await succeeds(layer, (service) =>
+    service.applyChanges([{ _tag: 'AddDomain', domain: 'acme.dev' as never }])
   )
 
-  expect(requests.map((request) => `${request.method} ${request.url}`)).toEqual([
-    'POST https://mail.acme.dev/api/admin/changes'
-  ])
+  expect(
+    requests.map((request) => `${request.method} ${request.url}`)
+  ).toEqual(['POST https://mail.acme.dev/api/admin/changes'])
 })
 
 test('fails a write when the app is not reachable', async () => {
-  const { layer } = api(() => 'unreachable')
+  const { layer } = api(() => codeError('ENOTFOUND', 'not found'))
 
-  expect(
-    await Effect.runPromise(
-      MailboxApi.use((service) => service.applyChanges([])).pipe(
-        Effect.flip,
-        Effect.provide(layer)
-      )
-    )
-  ).toEqual(
+  expect(await fails(layer, (service) => service.applyChanges([]))).toEqual(
     new MailboxApiError({
       message:
         'The mailbox app is not reachable at mail.acme.dev. Run deploy first.'
@@ -182,9 +288,11 @@ test('purges a mailbox', async () => {
   const { layer, requests } = api(() => json(200, { deletedMessages: 4 }))
 
   expect(
-    await run(layer, (service) => service.purgeMailbox('hello@acme.dev' as never))
+    await succeeds(layer, (service) =>
+      service.purgeMailbox('hello@acme.dev' as never)
+    )
   ).toEqual({ deletedMessages: 4 })
-  expect(requests.map((request) => `${request.method} ${request.url}`)).toEqual([
-    'DELETE https://mail.acme.dev/api/admin/mailboxes/hello%40acme.dev'
-  ])
+  expect(
+    requests.map((request) => `${request.method} ${request.url}`)
+  ).toEqual(['DELETE https://mail.acme.dev/api/admin/mailboxes/hello%40acme.dev'])
 })

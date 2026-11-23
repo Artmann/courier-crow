@@ -21,6 +21,7 @@ const hello = email('hello@acme.dev')
 test('renders a first deploy', () => {
   const plan: DeployPlan = {
     app: 'deploy',
+    currentPeople: [],
     cloudflare: [
       { _tag: 'EnableRouting', domain },
       { _tag: 'OnboardSending', domain },
@@ -69,6 +70,7 @@ test('renders a first deploy', () => {
 test('renders removals, restores and renames', () => {
   const plan: DeployPlan = {
     app: 'unchanged',
+    currentPeople: [{ email: sam, name: 'Sam' }],
     cloudflare: [
       { _tag: 'RemoveCatchAll', domain },
       { _tag: 'UpdateAccessPolicy', add: [], remove: [sam] }
@@ -94,7 +96,7 @@ test('renders removals, restores and renames', () => {
       '',
       'People',
       '  ~ rename chris@example.com to Christoffer',
-      '  - remove sam@example.com',
+      '  - remove Sam <sam@example.com>',
       '',
       'Access to the app',
       '  - stop allowing sam@example.com'
@@ -104,6 +106,23 @@ test('renders removals, restores and renames', () => {
 
 test('renders an empty plan', () => {
   expect(
-    renderPlan({ app: 'unchanged', cloudflare: [], mail: [] }, config)
+    renderPlan(
+      { app: 'unchanged', cloudflare: [], currentPeople: [], mail: [] },
+      config
+    )
   ).toEqual('No changes. Everything matches mail.config.ts.')
+})
+
+test('falls back to the email when the name of a removed person is unknown', () => {
+  expect(
+    renderPlan(
+      {
+        app: 'unchanged',
+        cloudflare: [],
+        currentPeople: [],
+        mail: [{ _tag: 'RemovePerson', email: sam }]
+      },
+      config
+    )
+  ).toEqual('People\n  - remove sam@example.com')
 })

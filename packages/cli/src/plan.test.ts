@@ -92,6 +92,7 @@ test('plans everything when nothing is deployed', async () => {
       { _tag: 'SetCatchAll', domain },
       { _tag: 'UpdateAccessPolicy', add: [chris, sam], remove: [] }
     ],
+    currentPeople: [],
     mail: planChanges(desired, { domains: [], mailboxes: [], people: [] })
   })
 })
@@ -104,6 +105,7 @@ test('plans nothing when everything is in place', async () => {
   expect(await plan(settledCloudflare, settledApi)).toEqual({
     app: 'unchanged',
     cloudflare: [],
+    currentPeople: desired.people,
     mail: []
   })
 })
@@ -221,9 +223,62 @@ test('explains a permission error', async () => {
     new CloudflareError({
       kind: 'forbidden',
       message:
-        'The Cloudflare API token cannot edit Email Routing for acme.dev. Create a token with Zone > Email Routing Rules > Edit and Email Sending > Edit, and set CLOUDFLARE_API_TOKEN.'
+        'The Cloudflare API token is missing a permission for acme.dev. Create a token with Zone > DNS > Read, Zone > Email Routing Rules > Edit, Email Sending > Edit and Access: Apps and Policies > Edit, and set CLOUDFLARE_API_TOKEN.'
     })
   )
+})
+
+test('explains a permission error on the Access reads', async () => {
+  expect(
+    await failure(
+      {
+        accessFailure: new CloudflareError({
+          kind: 'forbidden',
+          message: 'HTTP 403'
+        }),
+        domains: settledCloudflare.domains ?? {}
+      },
+      settledApi
+    )
+  ).toEqual(
+    new CloudflareError({
+      kind: 'forbidden',
+      message:
+        'The Cloudflare API token cannot read Access applications. Create a token with Access: Apps and Policies > Edit, and set CLOUDFLARE_API_TOKEN.'
+    })
+  )
+})
+
+test('passes an unauthorized token error on unchanged', async () => {
+  const error = new CloudflareError({
+    kind: 'unauthorized',
+    message:
+      'Cloudflare rejected the API token. Check CLOUDFLARE_API_TOKEN, or create a new token under My Profile > API Tokens.'
+  })
+
+  expect(await failure({ failure: error }, {})).toEqual(error)
+})
+
+test('carries the current people so a removal can show the name', async () => {
+  const result = await plan(
+    settledCloudflare,
+    {
+      ...settledApi,
+      state: Option.some({
+        ...deployed,
+        people: [
+          ...deployed.people,
+          { email: Schema.decodeUnknownSync(EmailAddress)('old@example.com'), name: 'Old' }
+        ]
+      })
+    }
+  )
+
+  expect(result.currentPeople.map((person) => person.name)).toEqual([
+    'Chris',
+    'Sam',
+    'Old'
+  ])
 })
 
 test('passes other Cloudflare errors on', async () => {
