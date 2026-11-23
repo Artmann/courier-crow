@@ -30,7 +30,13 @@ export function desiredState(config: MailConfig): DesiredState {
         address: mailboxAddress(name, domain),
         domain,
         people: mailbox.people
-          .flatMap((person) => config.people[person]?.email ?? [])
+          .flatMap((person) => {
+            const found = Object.hasOwn(config.people, person)
+              ? config.people[person]
+              : undefined
+
+            return found === undefined ? [] : [found.email]
+          })
           .sort(compare)
       })
     )

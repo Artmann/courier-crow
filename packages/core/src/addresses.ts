@@ -1,4 +1,4 @@
-import { Schema, SchemaGetter } from 'effect'
+import { Option, Schema, SchemaGetter } from 'effect'
 
 const domainPattern =
   /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/
@@ -37,11 +37,14 @@ export function mailboxAddress(
   return decodeEmailAddress(`${localPart}@${domain}`)
 }
 
-export function normalizeRecipient(address: string): EmailAddress {
+const decodeEmailAddressOption = Schema.decodeUnknownOption(EmailAddress)
+
+// Total: returns none for anything that is not a valid address. Never throws.
+export function normalizeRecipient(address: string): Option.Option<EmailAddress> {
   const separator = address.lastIndexOf('@')
 
   if (separator === -1) {
-    return decodeEmailAddress(address)
+    return Option.none()
   }
 
   const localPart = address.slice(0, separator)
@@ -49,5 +52,5 @@ export function normalizeRecipient(address: string): EmailAddress {
   const tagStart = localPart.indexOf('+')
   const untagged = tagStart === -1 ? localPart : localPart.slice(0, tagStart)
 
-  return decodeEmailAddress(`${untagged}@${domain}`)
+  return decodeEmailAddressOption(`${untagged}@${domain}`)
 }

@@ -1,7 +1,7 @@
-import { Result } from 'effect'
+import { Result, Schema } from 'effect'
 import { describe, expect, test } from 'bun:test'
 
-import { normalizeRecipient } from './addresses'
+import { EmailAddress } from './addresses'
 import {
   markFailed,
   markSent,
@@ -15,17 +15,18 @@ import {
 
 const smallLimits = { attachmentCount: 0, sizeInBytes: 1024 }
 const mebibyte = 1024 * 1024
+const emailAddress = Schema.decodeUnknownSync(EmailAddress)
 
 function draftWithRecipients(count: number): Draft {
   const to = Array.from({ length: count }, (_, index) =>
-    normalizeRecipient(`person${index}@example.com`)
+    emailAddress(`person${index}@example.com`)
   )
 
   return {
     cc: [],
-    from: { address: normalizeRecipient('hello@acme.dev'), name: 'Acme' },
+    from: { address: emailAddress('hello@acme.dev'), name: 'Acme' },
     id: 'message-1' as MessageId,
-    mailbox: normalizeRecipient('hello@acme.dev'),
+    mailbox: emailAddress('hello@acme.dev'),
     state: 'draft',
     subject: 'Hello',
     text: 'Hi there',
@@ -52,7 +53,7 @@ describe('queueDraft', () => {
     const withCopies = {
       ...draft,
       cc: Array.from({ length: 10 }, (_, index) =>
-        normalizeRecipient(`copy${index}@example.com`)
+        emailAddress(`copy${index}@example.com`)
       )
     }
 
@@ -72,7 +73,7 @@ describe('queueDraft', () => {
     const withCopies = {
       ...draft,
       cc: Array.from({ length: 21 }, (_, index) =>
-        normalizeRecipient(`copy${index}@example.com`)
+        emailAddress(`copy${index}@example.com`)
       )
     }
 

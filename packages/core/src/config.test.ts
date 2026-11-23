@@ -57,6 +57,35 @@ describe('validateMailConfig', () => {
     )
   })
 
+  test.each(['constructor', 'toString'])(
+    'rejects a mailbox that lists the inherited property %p',
+    async (name) => {
+      const message = await failureMessage({
+        ...exampleConfig,
+        domains: {
+          'acme.dev': { mailboxes: { hello: { people: [name] } } }
+        }
+      })
+
+      expect(message).toEqual(
+        `Mailbox hello@acme.dev lists "${name}", but there is no person named "${name}" under people. Add them or remove the name.`
+      )
+    }
+  )
+
+  test('rejects a person listed twice in one mailbox', async () => {
+    const message = await failureMessage({
+      ...exampleConfig,
+      domains: {
+        'acme.dev': { mailboxes: { hello: { people: ['chris', 'chris'] } } }
+      }
+    })
+
+    expect(message).toEqual(
+      'Mailbox hello@acme.dev lists "chris" twice. Remove the duplicate.'
+    )
+  })
+
   test('rejects two people with the same email', async () => {
     const message = await failureMessage({
       ...exampleConfig,

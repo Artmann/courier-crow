@@ -1,4 +1,4 @@
-import { Effect, Schema } from 'effect'
+import { Effect, Option, Schema } from 'effect'
 import { describe, expect, test } from 'bun:test'
 
 import {
@@ -47,14 +47,33 @@ describe('mailboxAddress', () => {
 
 describe('normalizeRecipient', () => {
   test('lower-cases and drops the tag', () => {
-    expect<string>(normalizeRecipient('Hello+News@Acme.Dev')).toEqual(
-      'hello@acme.dev'
+    expect<unknown>(normalizeRecipient('Hello+News@Acme.Dev')).toEqual(
+      Option.some('hello@acme.dev')
     )
   })
 
   test('leaves an address without a tag as it is', () => {
-    expect<string>(normalizeRecipient('billing@acme.dev')).toEqual(
-      'billing@acme.dev'
+    expect<unknown>(normalizeRecipient('billing@acme.dev')).toEqual(
+      Option.some('billing@acme.dev')
     )
   })
+
+  test('lower-cases an upper-case domain', () => {
+    expect<unknown>(normalizeRecipient('hello@ACME.DEV')).toEqual(
+      Option.some('hello@acme.dev')
+    )
+  })
+
+  test('drops an empty tag', () => {
+    expect<unknown>(normalizeRecipient('hello+@acme.dev')).toEqual(
+      Option.some('hello@acme.dev')
+    )
+  })
+
+  test.each(['+x@acme.dev', 'nobody', 'a@localhost', ''])(
+    'returns none for %p without throwing',
+    (address) => {
+      expect<unknown>(normalizeRecipient(address)).toEqual(Option.none())
+    }
+  )
 })

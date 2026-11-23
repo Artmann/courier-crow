@@ -67,10 +67,18 @@ function findProblem(config: MailConfig): string | undefined {
         return `Mailbox name "${name}" on ${domain} is not valid. Use lower-case letters, digits, dots, dashes or underscores.`
       }
 
+      const seen = new Set<string>()
+
       for (const person of mailbox.people) {
-        if (config.people[person] === undefined) {
+        if (!Object.hasOwn(config.people, person)) {
           return `Mailbox ${name}@${domain} lists "${person}", but there is no person named "${person}" under people. Add them or remove the name.`
         }
+
+        if (seen.has(person)) {
+          return `Mailbox ${name}@${domain} lists "${person}" twice. Remove the duplicate.`
+        }
+
+        seen.add(person)
       }
     }
   }
