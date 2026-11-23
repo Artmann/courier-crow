@@ -1,0 +1,133 @@
+import type { Change, MailConfig } from '@mailbox/core'
+
+import type { CloudflareChange } from './cloudflare/cloudflare-state'
+import type { DeployPlan } from './plan'
+
+function compare(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+function domainOf(address: string): string {
+  return address.slice(address.lastIndexOf('@') + 1)
+}
+
+function cloudflareLine(change: CloudflareChange): string | undefined {
+  switch (change._tag) {
+    case 'EnableRouting':
+      return '+ enable Email Routing'
+    case 'OnboardSending':
+      return '+ set up sending'
+    case 'RemoveCatchAll':
+      return `- stop receiving mail for ${change.domain}`
+    case 'SetCatchAll':
+      return '+ route all mail to the mailbox app'
+    case 'UpdateAccessPolicy':
+      return undefined
+  }
+}
+
+// The domain a mail change belongs to, or undefined for the People section.
+function mailDomain(change: Change): string | undefined {
+  switch (change._tag) {
+    case 'AddDomain':
+    case 'AddMailbox':
+    case 'RemoveDomain':
+      return change.domain
+    case 'ArchiveMailbox':
+    case 'RestoreMailbox':
+      return domainOf(change.address)
+    case 'GrantAccess':
+    case 'RevokeAccess':
+      return domainOf(change.mailbox)
+    case 'AddPerson':
+    case 'RemovePerson':
+    case 'RenamePerson':
+      return undefined
+  }
+}
+
+function mailLine(change: Change): string {
+  switch (change._tag) {
+    case 'AddDomain':
+      return '+ add domain'
+    case 'AddMailbox':
+      return `+ add mailbox ${change.address}`
+    case 'AddPerson':
+      return `+ add ${change.name} <${change.email}>`
+    case 'ArchiveMailbox':
+      return `- archive mailbox ${change.address} (mail is kept)`
+    case 'GrantAccess':
+      return `+ give ${change.person} access to ${change.mailbox}`
+    case 'RemoveDomain':
+      return '- remove domain'
+    case 'RemovePerson':
+      return `- remove ${change.email}`
+    case 'RenamePerson':
+      return `~ rename ${change.email} to ${change.name}`
+    case 'RestoreMailbox':
+      return `~ restore mailbox ${change.address}`
+    case 'RevokeAccess':
+      return `- remove ${change.person}'s access to ${change.mailbox}`
+  }
+}
+
+function section(title: string, lines: readonly string[]): string[] {
+  return lines.length === 0
+    ? []
+    : [[title, ...lines.map((line) => `  ${line}`)].join('\n')]
+}
+
+export function renderPlan(plan: DeployPlan, config: MailConfig): string {
+  const domainLines = new Map<string, string[]>()
+
+  const addLine = (domain: string, line: string): void => {
+    domainLines.set(domain, [...(domainLines.get(domain) ?? []), line])
+  }
+
+  for (const change of plan.cloudflare) {
+    const line = cloudflareLine(change)
+
+    if (line !== undefined && change._tag !== 'UpdateAccessPolicy') {
+      addLine(change.domain, line)
+    }
+  }
+
+  const peopleLines: string[] = []
+
+  for (const change of plan.mail) {
+    const domain = mailDomain(change)
+
+    if (domain === undefined) {
+      peopleLines.push(mailLine(change))
+    } else {
+      addLine(domain, mailLine(change))
+    }
+  }
+
+  const accessLines = plan.cloudflare.flatMap((change) =>
+    change._tag === 'UpdateAccessPolicy'
+      ? [
+          ...change.add.map((email) => `+ allow ${email}`),
+          ...change.remove.map((email) => `- stop allowing ${email}`)
+        ]
+      : []
+  )
+
+  const sections = [
+    ...section(
+      'App',
+      plan.app === 'deploy'
+        ? [`+ deploy mailbox app to ${config.app.hostname}`]
+        : []
+    ),
+    ...[...domainLines.keys()]
+      .sort(compare)
+      .flatMap((domain) => section(domain, domainLines.get(domain) ?? [])),
+    ...section('People', peopleLines),
+    ...section('Access to the app', accessLines)
+  ]
+
+  return sections.length === 0
+    ? 'No changes. Everything matches mail.config.ts.'
+    : sections.join('\n\n')
+}

@@ -1,0 +1,90 @@
+import type { DomainName, EmailAddress } from '@mailbox/core'
+import { Schema } from 'effect'
+
+export interface DomainSetup {
+  catchAllPointsToWorker: boolean
+  domain: DomainName
+  foreignMxHosts: readonly string[]
+  foreignRoutingRuleCount: number
+  routingEnabled: boolean
+  sendingOnboarded: boolean
+  zoneId: string | null
+}
+
+export type CloudflareChange =
+  | { _tag: 'EnableRouting'; domain: DomainName }
+  | { _tag: 'OnboardSending'; domain: DomainName }
+  | { _tag: 'RemoveCatchAll'; domain: DomainName }
+  | { _tag: 'SetCatchAll'; domain: DomainName }
+  | {
+      _tag: 'UpdateAccessPolicy'
+      add: readonly EmailAddress[]
+      remove: readonly EmailAddress[]
+    }
+
+export class DeployBlocked extends Schema.TaggedError<DeployBlocked>()(
+  'DeployBlocked',
+  { message: Schema.String }
+) {}
+
+export function notAZoneMessage(domain: DomainName): string {
+  return `${domain} is not a zone in this Cloudflare account. Add the domain to Cloudflare and point its nameservers there, then run deploy again.`
+}
+
+export function existingSetupMessage(setup: DomainSetup): string {
+  const parts: string[] = []
+  const consequences: string[] = []
+
+  if (setup.foreignMxHosts.length > 0) {
+    parts.push(`MX records pointing to ${setup.foreignMxHosts.join(', ')}`)
+    consequences.push('move incoming mail to Mailbox')
+  }
+
+  if (setup.foreignRoutingRuleCount > 0) {
+    const noun = setup.foreignRoutingRuleCount === 1 ? 'rule' : 'rules'
+
+    parts.push(`${setup.foreignRoutingRuleCount} Email Routing ${noun}`)
+    consequences.push(
+      `replace ${setup.foreignRoutingRuleCount === 1 ? 'that rule' : 'those rules'}`
+    )
+  }
+
+  return `${setup.domain} already has ${parts.join(' and ')}. Deploying would ${consequences.join(' and ')}. Run deploy with --take-over to continue.`
+}
+
+export function hasExistingSetup(setup: DomainSetup): boolean {
+  return setup.foreignMxHosts.length > 0 || setup.foreignRoutingRuleCount > 0
+}
+
+// What has to change for a domain that the config lists.
+export function domainChanges(setup: DomainSetup): readonly CloudflareChange[] {
+  return [
+    ...(setup.routingEnabled
+      ? []
+      : [{ _tag: 'EnableRouting' as const, domain: setup.domain }]),
+    ...(setup.sendingOnboarded
+      ? []
+      : [{ _tag: 'OnboardSending' as const, domain: setup.domain }]),
+    ...(setup.catchAllPointsToWorker
+      ? []
+      : [{ _tag: 'SetCatchAll' as const, domain: setup.domain }])
+  ]
+}
+
+function compare(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+export function accessPolicyChange(
+  wanted: readonly EmailAddress[],
+  current: readonly EmailAddress[]
+): readonly CloudflareChange[] {
+  const wantedSet = new Set<string>(wanted)
+  const currentSet = new Set<string>(current)
+  const add = wanted.filter((email) => !currentSet.has(email)).sort(compare)
+  const remove = current.filter((email) => !wantedSet.has(email)).sort(compare)
+
+  return add.length === 0 && remove.length === 0
+    ? []
+    : [{ _tag: 'UpdateAccessPolicy', add, remove }]
+}

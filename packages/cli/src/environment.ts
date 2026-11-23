@@ -1,0 +1,71 @@
+import { join } from 'node:path'
+
+import { Effect, Option, Schema } from 'effect'
+
+import type { CloudflareSettings } from './cloudflare/cloudflare-client'
+import { MailboxApiError } from './mailbox-api'
+import type { AccessCredentials } from './mailbox-api'
+
+export class MissingEnvironment extends Schema.TaggedError<MissingEnvironment>()(
+  'MissingEnvironment',
+  { message: Schema.String }
+) {}
+
+export function readCloudflareSettings(
+  environment: Readonly<Record<string, string | undefined>>
+): Effect.Effect<CloudflareSettings, MissingEnvironment> {
+  const accountId = environment['CLOUDFLARE_ACCOUNT_ID'] ?? ''
+  const token = environment['CLOUDFLARE_API_TOKEN'] ?? ''
+  const missing = [
+    ...(token === '' ? ['CLOUDFLARE_API_TOKEN'] : []),
+    ...(accountId === '' ? ['CLOUDFLARE_ACCOUNT_ID'] : [])
+  ]
+
+  return missing.length === 0
+    ? Effect.succeed({ accountId, token })
+    : Effect.fail(
+        new MissingEnvironment({
+          message: `Set ${missing.join(' and ')} before running mailbox. Create a token in the Cloudflare dashboard under My Profile > API Tokens.`
+        })
+      )
+}
+
+const credentialsFile = Schema.Struct({
+  clientId: Schema.String,
+  clientSecret: Schema.String
+})
+
+// The Access service token that deploy saved. Without the file the app is
+// treated as not deployed.
+export function readCredentials(
+  directory: string
+): Effect.Effect<Option.Option<AccessCredentials>, MailboxApiError> {
+  return Effect.gen(function* () {
+    const file = Bun.file(join(directory, '.mailbox', 'credentials.json'))
+    const exists = yield* Effect.promise(() => file.exists())
+
+    if (!exists) {
+      return Option.none()
+    }
+
+    const content: unknown = yield* Effect.tryPromise({
+      try: () => file.json(),
+      catch: () =>
+        new MailboxApiError({
+          message:
+            'Could not read .mailbox/credentials.json. Delete the file and run deploy again.'
+        })
+    })
+
+    return yield* Schema.decodeUnknownEffect(credentialsFile)(content).pipe(
+      Effect.map(Option.some),
+      Effect.mapError(
+        () =>
+          new MailboxApiError({
+            message:
+              '.mailbox/credentials.json must contain clientId and clientSecret. Delete the file and run deploy again.'
+          })
+      )
+    )
+  })
+}

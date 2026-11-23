@@ -33,6 +33,13 @@
     "packages/cli": {
       "name": "@mailbox/cli",
       "version": "0.0.0",
+      "bin": {
+        "mailbox": "./src/bin.ts",
+      },
+      "dependencies": {
+        "@mailbox/core": "workspace:*",
+        "effect": "^4.1.5",
+      },
     },
     "packages/core": {
       "name": "@mailbox/core",
