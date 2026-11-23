@@ -21,6 +21,11 @@ export function formatParticipants(participants: string[]): string {
 export function formatThreadTime(value: string, options: TimeOptions): string {
   const date = new Date(value)
   const { locale, now, timeZone } = options
+
+  if (Number.isNaN(date.getTime())) {
+    return ''
+  }
+
   const daysAgo = dayNumber(now, timeZone, locale) - dayNumber(date, timeZone, locale)
 
   if (daysAgo <= 0) {

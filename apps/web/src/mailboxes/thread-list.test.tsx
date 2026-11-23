@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { Route, Routes, useLocation } from 'react-router'
+import { Link, Route, Routes, useLocation } from 'react-router'
 
 import type { ThreadPage, ThreadSummary } from '../api/types'
 import { jsonResponse, mockFetch, renderWithProviders } from '../test-utils'
@@ -52,6 +52,8 @@ function renderList(route = '/hello@acme.dev') {
 
 describe('ThreadList', () => {
   it('shows sender, subject and time and marks unread threads', async () => {
+    const now = new Date()
+
     mockFetch(() =>
       jsonResponse(
         page([
@@ -61,7 +63,11 @@ describe('ThreadList', () => {
             participants: ['Sam Lee', 'Ana'],
             subject: 'Re: Pricing'
           }),
-          thread('t2', { participants: ['Stripe'], subject: 'Your payout' })
+          thread('t2', {
+            lastMessageAt: now.toISOString(),
+            participants: ['Stripe'],
+            subject: 'Your payout'
+          })
         ])
       )
     )
@@ -72,7 +78,17 @@ describe('ThreadList', () => {
     const second = screen.getByRole('link', { name: /Your payout/ })
 
     expect(first.textContent).toContain('Sam Lee, Ana')
-    expect(first.getAttribute('href')).toEqual('/hello@acme.dev/t1')
+    expect(first.querySelector('time')?.textContent).toEqual(
+      new Date('2020-03-01T10:42:00Z').toLocaleDateString(undefined, {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric'
+      })
+    )
+    expect(second.querySelector('time')?.textContent).toEqual(
+      now.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+    )
+    expect(first.getAttribute('href')).toEqual('/hello%40acme.dev/t1')
     expect(first.querySelector('time')?.getAttribute('datetime')).toEqual(
       '2020-03-01T10:42:00Z'
     )
@@ -158,6 +174,10 @@ describe('ThreadList', () => {
 
     expect(requests.length).toEqual(1)
 
+    await new Promise((resolve) => setTimeout(resolve, 200))
+
+    expect(requests.length).toEqual(1)
+
     await waitFor(() => {
       expect(requests.at(-1)?.searchParams.get('search')).toEqual('payout')
     })
@@ -166,6 +186,73 @@ describe('ThreadList', () => {
     expect(screen.getByTestId('location').textContent).toEqual(
       '/hello@acme.dev?q=payout'
     )
+  })
+
+  it('does not search for a lone space', async () => {
+    const requests = mockFetch(() => jsonResponse(page([thread('t1')])))
+
+    renderList()
+
+    await screen.findByText('Subject t1')
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search mail' }), ' ')
+    await new Promise((resolve) => setTimeout(resolve, 400))
+
+    expect(requests.length).toEqual(1)
+    expect(screen.getByTestId('location').textContent).toEqual('/hello@acme.dev')
+  })
+
+  it('clears the search box when the URL loses its search text', async () => {
+    mockFetch(() => jsonResponse(page([thread('t1')])))
+
+    renderWithProviders(
+      <>
+        <Link to="/hello@acme.dev">Open again</Link>
+        <Routes>
+          <Route
+            element={<ThreadList address="hello@acme.dev" />}
+            path="/:address"
+          />
+        </Routes>
+      </>,
+      '/hello@acme.dev?q=payout'
+    )
+
+    await screen.findByText('Subject t1')
+    await userEvent.click(screen.getByRole('link', { name: 'Open again' }))
+
+    await waitFor(() => {
+      expect(
+        (screen.getByRole('searchbox', { name: 'Search mail' }) as HTMLInputElement).value
+      ).toEqual('')
+    })
+
+    await new Promise((resolve) => setTimeout(resolve, 400))
+
+    expect(
+      (screen.getByRole('searchbox', { name: 'Search mail' }) as HTMLInputElement).value
+    ).toEqual('')
+  })
+
+  it('keeps the old rows on screen while a new filter loads', async () => {
+    mockFetch(async (url) => {
+      if (url.searchParams.get('filter') === 'archived') {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+
+        return jsonResponse(page([thread('t9')]))
+      }
+
+      return jsonResponse(page([thread('t1')]))
+    })
+
+    renderList()
+
+    await screen.findByText('Subject t1')
+    await userEvent.click(screen.getByRole('button', { name: 'Archived' }))
+
+    expect(screen.getByText('Subject t1')).not.toBeNull()
+    expect(screen.queryByLabelText('Loading mail')).toBeNull()
+
+    await screen.findByText('Subject t9')
   })
 
   it('reads the filter and search text from the URL', async () => {

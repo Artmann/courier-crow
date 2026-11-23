@@ -7,6 +7,7 @@ const originalFetch = globalThis.fetch
 const originalReload = window.location.reload
 
 afterEach(() => {
+  window.sessionStorage.clear()
   Reflect.set(globalThis, 'fetch', originalFetch)
   Reflect.set(window.location, 'reload', originalReload)
 })
@@ -83,6 +84,50 @@ describe('apiFetch', () => {
 
     expect(await settlesWithin(pending)).toEqual(false)
     expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('reloads again once the last reload is older than 30 seconds', async () => {
+    const reload = stubReload()
+
+    window.sessionStorage.setItem(
+      'mailbox:last-reload',
+      String(Date.now() - 31_000)
+    )
+
+    stubFetch(() => Promise.resolve(jsonResponse({}, 401)))
+
+    expect(await settlesWithin(apiFetch('/api/me'))).toEqual(false)
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('throws instead of reloading again within 30 seconds', async () => {
+    const reload = stubReload()
+
+    stubFetch(() => Promise.resolve(jsonResponse({}, 401)))
+
+    expect(await settlesWithin(apiFetch('/api/me'))).toEqual(false)
+
+    const error = await apiFetch('/api/me').catch((caught: unknown) => caught)
+
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error).toMatchObject({
+      message:
+        'Your session could not be refreshed. Reload the page or sign in again.',
+      status: 401
+    })
+  })
+
+  it('maps a 200 that is not JSON to an ApiError', async () => {
+    stubFetch(() => Promise.resolve(new Response('<html>Login</html>')))
+
+    const error = await apiFetch('/api/me').catch((caught: unknown) => caught)
+
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error).toMatchObject({
+      message: 'Something went wrong. Try again.',
+      status: 0
+    })
   })
 
   it('throws an ApiError with the message of the response body', async () => {

@@ -2,6 +2,7 @@ import { cn } from '@mailbox/ui'
 import { Link } from 'react-router'
 
 import type { ThreadSummary } from '../api/types'
+import { threadPath } from '../paths'
 import { formatParticipants, formatThreadTime } from './format-thread'
 
 type ThreadListItemProps = {
@@ -16,7 +17,7 @@ export function ThreadListItem({ address, now, thread }: ThreadListItemProps) {
   return (
     <Link
       className="flex min-h-16 gap-3 border-b border-border px-4 py-2.5 outline-none hover:bg-muted focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset"
-      to={`/${address}/${thread.id}`}
+      to={threadPath(address, thread.id)}
     >
       <span className="flex w-2 shrink-0 justify-center pt-2">
         {isUnread ? (

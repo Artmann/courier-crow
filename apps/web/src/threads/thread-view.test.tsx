@@ -52,7 +52,7 @@ describe('ThreadView', () => {
     expect(screen.getByText('Hi, thanks for the quote.')).not.toBeNull()
     expect(
       screen.getByRole('link', { name: 'Back to hello@acme.dev' }).getAttribute('href')
-    ).toEqual('/hello@acme.dev')
+    ).toEqual('/hello%40acme.dev')
   })
 
   it('marks an unread thread read once, not on every refetch', async () => {
@@ -101,7 +101,7 @@ describe('ThreadView', () => {
     await user.click(await screen.findByRole('button', { name: 'Archive' }))
 
     await waitFor(() => {
-      expect(screen.getByTestId('location').textContent).toEqual('/hello@acme.dev')
+      expect(screen.getByTestId('location').textContent).toEqual('/hello%40acme.dev')
     })
     expect(calls.filter((call) => call.method === 'POST')).toEqual([
       { body: { isArchived: true }, method: 'POST', path: '/api/threads/t1/flags' }
@@ -134,7 +134,7 @@ describe('ThreadView', () => {
     await user.click(await screen.findByRole('button', { name: 'Mark unread' }))
 
     await waitFor(() => {
-      expect(screen.getByTestId('location').textContent).toEqual('/hello@acme.dev')
+      expect(screen.getByTestId('location').textContent).toEqual('/hello%40acme.dev')
     })
     expect(calls.find((call) => call.method === 'POST')?.body).toEqual({
       isRead: false

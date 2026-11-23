@@ -1,6 +1,6 @@
 import { Button, cn, Input, Skeleton } from '@mailbox/ui'
 import { Search } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
 import { useThreads } from '../api/queries'
@@ -25,22 +25,42 @@ export function ThreadList({ address }: ThreadListProps) {
   const search = searchParameters.get('q') ?? ''
   const [text, setText] = useState(search)
 
+  const writtenSearch = useRef(search)
+
   const threads = useThreads(address, filter, search)
+  const { fetchNextPage } = threads
+  const loadMore = useCallback(() => {
+    void fetchNextPage()
+  }, [fetchNextPage])
+
+  // The URL can change from outside, for example when the reader opens the
+  // current mailbox again. Our own writes are skipped so typing is not undone.
+  useEffect(() => {
+    if (search !== writtenSearch.current) {
+      setText(search)
+    }
+
+    writtenSearch.current = search
+  }, [search])
 
   useEffect(() => {
-    if (text === search) {
+    const value = text.trim()
+
+    if (value === search) {
       return
     }
 
     const timer = setTimeout(() => {
+      writtenSearch.current = value
+
       setSearchParameters(
         (current) => {
           const next = new URLSearchParams(current)
 
-          if (text === '') {
+          if (value === '') {
             next.delete('q')
           } else {
-            next.set('q', text)
+            next.set('q', value)
           }
 
           return next
@@ -159,9 +179,7 @@ export function ThreadList({ address }: ThreadListProps) {
         {threads.hasNextPage ? (
           <LoadMore
             isLoading={threads.isFetchingNextPage}
-            onLoad={() => {
-              void threads.fetchNextPage()
-            }}
+            onLoad={loadMore}
           />
         ) : null}
       </div>

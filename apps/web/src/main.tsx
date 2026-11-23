@@ -5,6 +5,7 @@ import { BrowserRouter } from 'react-router'
 import invariant from 'tiny-invariant'
 
 import { AppRoutes } from './app'
+import { ErrorBoundary } from './error-boundary'
 import './styles.css'
 
 const container = document.getElementById('root')
@@ -19,7 +20,9 @@ createRoot(container).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <AppRoutes />
+        <ErrorBoundary>
+          <AppRoutes />
+        </ErrorBoundary>
       </BrowserRouter>
     </QueryClientProvider>
   </StrictMode>

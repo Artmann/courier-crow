@@ -5,6 +5,7 @@ import invariant from 'tiny-invariant'
 
 import { useMe } from '../api/queries'
 import type { OutgoingMessage } from '../api/types'
+import { mailboxPath, threadPath } from '../paths'
 import { ComposeForm } from './compose-form'
 import { BackLink, type ThreadLocationState } from './thread-view'
 
@@ -20,6 +21,7 @@ export function ComposePage() {
   invariant(address, 'The route always has an address.')
   invariant(me.data, 'The shell only renders routes once /api/me has loaded.')
 
+  const currentAddress = address
   const active = me.data.mailboxes
     .filter((mailbox) => mailbox.state === 'active')
     .map((mailbox) => mailbox.address)
@@ -33,7 +35,7 @@ export function ComposePage() {
         : { notice: 'Sent.' }
 
     void queryClient.invalidateQueries({ queryKey: ['threads'] })
-    void navigate(`/${address}/${result.threadId}`, { state })
+    void navigate(threadPath(currentAddress,result.threadId), { state })
   }
 
   return (
@@ -63,7 +65,7 @@ export function ComposePage() {
               mailboxes={active}
               onClose={() => {
                 void queryClient.invalidateQueries({ queryKey: ['threads'] })
-                void navigate(`/${address}`)
+                void navigate(mailboxPath(address))
               }}
               onConflict={setConflict}
               onSent={handleSent}

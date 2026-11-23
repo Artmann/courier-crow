@@ -8,6 +8,7 @@ import invariant from 'tiny-invariant'
 import { setThreadFlags } from '../api/actions'
 import { useMe, useThread } from '../api/queries'
 import type { Message, OutgoingMessage, Thread } from '../api/types'
+import { mailboxPath } from '../paths'
 import { ComposeForm } from './compose-form'
 import { replySubject, replyTarget } from './compose-helpers'
 import { MessageCard } from './message-card'
@@ -39,7 +40,7 @@ export function BackLink({ address }: { address: string }) {
   return (
     <Link
       className="inline-flex min-h-12 items-center gap-1 px-3 text-sm font-medium text-accent outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset md:hidden"
-      to={`/${address}`}
+      to={mailboxPath(address)}
     >
       <ChevronLeft aria-hidden="true" className="size-4" />
       Back to {address}
@@ -127,7 +128,7 @@ function ThreadContent({
       await refresh()
 
       if (change.isArchived === true || change.isRead === false) {
-        void navigate(`/${address}`)
+        void navigate(mailboxPath(address))
       }
     }
   })

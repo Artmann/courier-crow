@@ -1,4 +1,8 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useQuery
+} from '@tanstack/react-query'
 
 import { apiFetch } from './client'
 import type { Me, Thread, ThreadFilter, ThreadPage } from './types'
@@ -7,11 +11,14 @@ import type { Me, Thread, ThreadFilter, ThreadPage } from './types'
 // refetch on an interval in the background unless asked to.
 const pollingIntervalInMilliseconds = 60_000
 
-export function useMe() {
+// Every observer of a query sets up its own interval, so only the app shell
+// asks for polling (`useMe({ poll: true })`). Other components read the same
+// cached data without starting another timer.
+export function useMe(options: { poll?: boolean } = {}) {
   return useQuery({
     queryFn: ({ signal }) => apiFetch<Me>('/api/me', { signal }),
     queryKey: ['me'],
-    refetchInterval: pollingIntervalInMilliseconds,
+    refetchInterval: options.poll === true ? pollingIntervalInMilliseconds : false,
     refetchIntervalInBackground: false
   })
 }
@@ -32,6 +39,7 @@ export function useThreads(
   return useInfiniteQuery({
     getNextPageParam: (page: ThreadPage) => page.nextCursor ?? undefined,
     initialPageParam: null as string | null,
+    placeholderData: keepPreviousData,
     queryFn: ({ pageParam, signal }) => {
       const parameters = new URLSearchParams({ filter })
 

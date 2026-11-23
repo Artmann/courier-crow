@@ -81,7 +81,7 @@ describe('MailboxSwitcher', () => {
     await userEvent.click(screen.getByRole('link', { name: /support@other.io/ }))
 
     expect(screen.getByTestId('location').textContent).toEqual(
-      '/support@other.io'
+      '/support%40other.io'
     )
   })
 })

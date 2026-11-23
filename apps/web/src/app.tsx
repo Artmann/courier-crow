@@ -1,6 +1,6 @@
 import { Button, cn, Skeleton } from '@mailbox/ui'
 import { ChevronDown, PenSquare } from 'lucide-react'
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import {
   Link,
   Navigate,
@@ -17,6 +17,7 @@ import type { Me } from './api/types'
 import { MailboxSwitcher } from './mailboxes/mailbox-switcher'
 import { ThreadList } from './mailboxes/thread-list'
 import { useUnreadTitle } from './mailboxes/use-unread-title'
+import { composePath, mailboxPath } from './paths'
 import { ComposePage } from './threads/compose-page'
 import { ThreadView } from './threads/thread-view'
 
@@ -46,7 +47,7 @@ function FirstMailbox() {
 
   invariant(first, 'The shell shows a message when there are no mailboxes.')
 
-  return <Navigate replace to={`/${first.address}`} />
+  return <Navigate replace to={mailboxPath(first.address)} />
 }
 
 function MailboxRoute() {
@@ -59,8 +60,8 @@ function MailboxRoute() {
 
   if (!me.data.mailboxes.some((mailbox) => mailbox.address === address)) {
     return (
-      <div className="flex flex-1 flex-col items-start gap-3 p-6" role="alert">
-        <p className="text-sm">
+      <main className="flex flex-1 flex-col items-start gap-3 p-6">
+        <p className="text-sm" role="alert">
           You do not have access to {address}. Ask the owner to add you to that
           mailbox in mail.config.ts.
         </p>
@@ -71,7 +72,7 @@ function MailboxRoute() {
         >
           Back to your mailboxes
         </Link>
-      </div>
+      </main>
     )
   }
 
@@ -89,7 +90,7 @@ function MailboxRoute() {
         <div className="border-t border-border p-3">
           <Link
             className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-md bg-accent px-4 text-sm font-medium text-accent-foreground outline-none hover:bg-accent/90 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface md:min-h-9"
-            to={`/${address}/compose`}
+            to={composePath(address)}
           >
             <PenSquare aria-hidden="true" className="size-4" />
             Compose
@@ -114,47 +115,60 @@ function MailboxRoute() {
 }
 
 function Shell() {
-  const me = useMe()
+  const me = useMe({ poll: true })
   const { address } = useParams()
   const [isSwitcherOpen, setIsSwitcherOpen] = useState(false)
 
   useUnreadTitle(totalUnread(me.data))
 
-  if (me.isPending) {
+  // A failed refresh keeps the data it already has, so only a first load that
+  // failed replaces the app with an error.
+  if (me.data === undefined) {
+    if (me.isError) {
+      return (
+        <StatePage>
+          <p className="text-sm" role="alert">
+            {me.error.message}
+          </p>
+
+          <Button
+            onClick={() => {
+              void me.refetch()
+            }}
+            variant="outline"
+          >
+            Try again
+          </Button>
+        </StatePage>
+      )
+    }
+
     return <ShellSkeleton />
-  }
-
-  if (me.isError) {
-    return (
-      <div className="flex flex-col items-start gap-3 p-6" role="alert">
-        <p className="text-sm">{me.error.message}</p>
-
-        <Button
-          onClick={() => {
-            void me.refetch()
-          }}
-          variant="outline"
-        >
-          Try again
-        </Button>
-      </div>
-    )
   }
 
   if (me.data.mailboxes.length === 0) {
     return (
-      <p className="p-6 text-sm" role="alert">
-        You do not have access to any mailbox yet. Ask the owner to add you in
-        mail.config.ts.
-      </p>
+      <StatePage>
+        <p className="text-sm" role="alert">
+          You do not have access to any mailbox yet. Ask the owner to add you
+          in mail.config.ts.
+        </p>
+      </StatePage>
     )
   }
 
   return (
     <div className="flex h-dvh flex-col md:flex-row">
+      <h1 className="sr-only">Mailbox</h1>
+
       <header className="border-b border-border bg-surface md:hidden">
         <button
           aria-controls="mailbox-switcher"
+          aria-label={
+            address === undefined
+              ? 'Mailboxes'
+              : `Mailboxes, current: ${address}`
+          }
           aria-expanded={isSwitcherOpen}
           className="flex min-h-12 w-full items-center justify-between gap-2 px-4 text-left text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset"
           onClick={() => {
@@ -172,6 +186,7 @@ function Shell() {
       </header>
 
       <aside
+        aria-label="Mailbox sidebar"
         className={cn(
           'max-h-[60dvh] overflow-y-auto border-b border-border bg-surface md:block md:max-h-none md:w-60 md:shrink-0 md:border-r md:border-b-0',
           isSwitcherOpen ? 'block' : 'hidden'
@@ -198,11 +213,30 @@ function Shell() {
 
 function ShellSkeleton() {
   return (
-    <div aria-busy="true" aria-label="Loading" className="flex flex-col gap-3 p-4" role="status">
-      <Skeleton className="h-6 w-1/2" />
-      <Skeleton className="h-6 w-2/3" />
-      <Skeleton className="h-6 w-1/3" />
-    </div>
+    <main className="p-4">
+      <h1 className="sr-only">Mailbox</h1>
+
+      <div
+        aria-busy="true"
+        aria-label="Loading"
+        className="flex flex-col gap-3"
+        role="status"
+      >
+        <Skeleton className="h-6 w-1/2" />
+        <Skeleton className="h-6 w-2/3" />
+        <Skeleton className="h-6 w-1/3" />
+      </div>
+    </main>
+  )
+}
+
+function StatePage({ children }: { children: ReactNode }) {
+  return (
+    <main className="flex flex-col items-start gap-3 p-6">
+      <h1 className="sr-only">Mailbox</h1>
+
+      {children}
+    </main>
   )
 }
 

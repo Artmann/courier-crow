@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { screen } from '@testing-library/react'
+import { act, screen } from '@testing-library/react'
 import { useLocation } from 'react-router'
 
 import { AppRoutes } from './app'
@@ -52,7 +52,9 @@ describe('AppRoutes', () => {
     renderApp('/')
 
     expect(await screen.findByText('No mail in hello@acme.dev yet.')).not.toBeNull()
-    expect(screen.getByTestId('location').textContent).toEqual('/hello@acme.dev')
+    expect(screen.getByTestId('location').textContent).toEqual(
+      '/hello%40acme.dev'
+    )
     expect(document.title).toEqual('(3) Mailbox')
   })
 
@@ -99,7 +101,41 @@ describe('AppRoutes', () => {
     expect(await screen.findByRole('form', { name: 'New message' })).not.toBeNull()
     expect(
       screen.getByRole('link', { name: 'Back to hello@acme.dev' }).getAttribute('href')
-    ).toEqual('/hello@acme.dev')
+    ).toEqual('/hello%40acme.dev')
+  })
+
+  it('keeps the app on screen when a later refresh of /api/me fails', async () => {
+    let calls = 0
+
+    mockFetch((url) => {
+      if (url.pathname !== '/api/me') {
+        return jsonResponse({ nextCursor: null, threads: [] })
+      }
+
+      calls += 1
+
+      if (calls === 1) {
+        return jsonResponse(
+          me([{ address: 'hello@acme.dev', state: 'active', unreadCount: 0 }])
+        )
+      }
+
+      return jsonResponse({ message: 'Something went wrong. Try again.' }, 500)
+    })
+
+    renderApp('/hello@acme.dev')
+
+    expect(await screen.findByText('No mail in hello@acme.dev yet.')).not.toBeNull()
+
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'))
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+
+    expect(calls).toBeGreaterThan(1)
+    expect(screen.getByRole('navigation', { name: 'Mailboxes' })).not.toBeNull()
+    expect(screen.getByText('No mail in hello@acme.dev yet.')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
   })
 
   it('shows the message of a failed /api/me request', async () => {

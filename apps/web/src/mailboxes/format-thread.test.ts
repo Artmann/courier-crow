@@ -34,6 +34,13 @@ describe('formatThreadTime', () => {
   })
 })
 
+describe('formatThreadTime with a bad value', () => {
+  it('returns an empty string for an invalid date', () => {
+    expect(format('not a date')).toEqual('')
+    expect(format('')).toEqual('')
+  })
+})
+
 describe('formatParticipants', () => {
   it('joins up to three participants', () => {
     expect(formatParticipants(['Sam Lee'])).toEqual('Sam Lee')

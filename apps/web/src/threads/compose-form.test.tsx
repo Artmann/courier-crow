@@ -202,7 +202,7 @@ describe('Compose page', () => {
     await user.click(screen.getByRole('button', { name: 'Send' }))
 
     expect(await screen.findByRole('heading', { name: 'Hello there' })).not.toBeNull()
-    expect(screen.getByTestId('location').textContent).toEqual('/hello@acme.dev/t9')
+    expect(screen.getByTestId('location').textContent).toEqual('/hello%40acme.dev/t9')
     expect(screen.getByText('Sent.')).not.toBeNull()
     expect(writes(calls)).toEqual([
       'POST /api/mailboxes/hello@acme.dev/drafts',
@@ -333,7 +333,7 @@ describe('Compose page', () => {
     await user.click(await screen.findByRole('button', { name: 'Close' }))
 
     await waitFor(() => {
-      expect(screen.getByTestId('location').textContent).toEqual('/hello@acme.dev')
+      expect(screen.getByTestId('location').textContent).toEqual('/hello%40acme.dev')
     })
   })
 })

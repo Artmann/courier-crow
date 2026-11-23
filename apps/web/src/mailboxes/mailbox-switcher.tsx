@@ -2,6 +2,7 @@ import { cn } from '@mailbox/ui'
 import { Link } from 'react-router'
 
 import type { MailboxSummary } from '../api/types'
+import { mailboxPath } from '../paths'
 
 type MailboxGroup = {
   domain: string
@@ -104,7 +105,7 @@ function MailboxLink({
         mailbox.state === 'archived' && !isCurrent && 'text-muted-foreground'
       )}
       onClick={onNavigate}
-      to={`/${mailbox.address}`}
+      to={mailboxPath(mailbox.address)}
     >
       <span className="min-w-0 flex-1 truncate">{localPart}</span>
 
