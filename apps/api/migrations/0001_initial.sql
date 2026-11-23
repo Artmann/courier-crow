@@ -76,6 +76,7 @@ CREATE INDEX messages_by_thread ON messages (thread_id, created_at, id);
 CREATE TABLE attachments (
   id TEXT PRIMARY KEY,
   message_id TEXT NOT NULL,
+  mailbox_address TEXT NOT NULL,
   filename TEXT NOT NULL,
   content_type TEXT NOT NULL,
   size_in_bytes INTEGER NOT NULL,
@@ -84,6 +85,9 @@ CREATE TABLE attachments (
 -- statement-breakpoint
 
 CREATE INDEX attachments_by_message ON attachments (message_id);
+-- statement-breakpoint
+
+CREATE INDEX attachments_by_mailbox ON attachments (mailbox_address);
 -- statement-breakpoint
 
 CREATE VIRTUAL TABLE messages_search USING fts5 (

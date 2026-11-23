@@ -11,6 +11,11 @@ import type {
   ThreadWithMessages
 } from './types'
 
+// D1 has no transactions. saveMessage writes the thread, then the attachments,
+// and the message row last. The message row is the commit marker: the
+// duplicate check and every read look at message rows only, so a save that
+// fails midway shows nothing and saving the message again completes it.
+
 export type {
   StoredMessage,
   StoredMessageDetails,
@@ -25,6 +30,7 @@ export interface ThreadQuery {
   search: string | null
 }
 
+const maxRfcIds = 50
 const pageSize = 50
 
 const Authentication = Schema.NullOr(
@@ -162,8 +168,8 @@ interface ThreadRepositoryShape {
     { nextCursor: string | null; threads: readonly ThreadSummary[] },
     SqlError
   >
-  // Writes in an order that is safe to repeat: a failed save is repaired by
-  // saving the same message again. D1 has no interactive transactions.
+  // The message row is written last. A failed save shows nothing, and saving
+  // the same message again completes it.
   saveMessage: (
     message: Message,
     extra: StoredMessageDetails
@@ -210,6 +216,10 @@ export class ThreadRepository extends Context.Service<
                 FROM messages WHERE thread_id = ${id}
                 ORDER BY created_at, id
               `
+              if (messages.length === 0) {
+                return Option.none()
+              }
+
               const attachments = yield* sql<AttachmentRow>`
                 SELECT attachments.id AS id, attachments.message_id AS message_id,
                   attachments.filename AS filename,
@@ -235,7 +245,11 @@ export class ThreadRepository extends Context.Service<
 
           findThreadByRfcIds: (mailbox, rfcIds) =>
             Effect.gen(function* () {
-              if (rfcIds.length === 0) {
+              // D1 allows 100 bound parameters per statement. A reply points
+              // at its parents first, so the first candidates are enough.
+              const candidates = rfcIds.slice(0, maxRfcIds)
+
+              if (candidates.length === 0) {
                 return Option.none()
               }
 
@@ -245,10 +259,10 @@ export class ThreadRepository extends Context.Service<
               }>`
                 SELECT rfc_message_id, thread_id FROM messages
                 WHERE mailbox_address = ${mailbox}
-                  AND ${sql.in('rfc_message_id', rfcIds)}
+                  AND ${sql.in('rfc_message_id', candidates)}
               `
 
-              for (const rfcId of rfcIds) {
+              for (const rfcId of candidates) {
                 const match = rows.find((row) => row.rfc_message_id === rfcId)
 
                 if (match !== undefined) {
@@ -261,7 +275,10 @@ export class ThreadRepository extends Context.Service<
 
           listThreads: (query) =>
             Effect.gen(function* () {
-              const conditions = [sql`threads.mailbox_address = ${query.mailbox}`]
+              const conditions = [
+                sql`threads.mailbox_address = ${query.mailbox}`,
+                sql`EXISTS (SELECT 1 FROM messages WHERE messages.thread_id = threads.id)`
+              ]
 
               if (query.filter === 'archived') {
                 conditions.push(sql`threads.is_archived = 1`)
@@ -371,6 +388,42 @@ export class ThreadRepository extends Context.Service<
               const isReceived = message.state === 'received'
 
               yield* sql`
+                INSERT INTO threads (
+                  id, mailbox_address, subject, last_message_at, is_read, is_archived
+                ) VALUES (
+                  ${message.threadId}, ${message.mailbox}, ${message.subject},
+                  ${sentAt ?? createdAt}, ${isReceived ? 0 : 1}, 0
+                )
+                ON CONFLICT (id) DO UPDATE SET
+                  last_message_at = max(threads.last_message_at, excluded.last_message_at),
+                  is_read = CASE WHEN ${isReceived ? 1 : 0} = 1 THEN 0 ELSE threads.is_read END,
+                  is_archived = CASE WHEN ${isReceived ? 1 : 0} = 1 THEN 0 ELSE threads.is_archived END
+              `
+
+              yield* sql`DELETE FROM attachments WHERE message_id = ${message.id}`
+
+              for (const attachment of extra.attachments) {
+                yield* sql`
+                  INSERT INTO attachments (
+                    id, message_id, mailbox_address, filename, content_type,
+                    size_in_bytes, storage_key
+                  ) VALUES (
+                    ${attachment.id}, ${message.id}, ${message.mailbox},
+                    ${attachment.filename}, ${attachment.contentType},
+                    ${attachment.sizeInBytes}, ${attachment.storageKey}
+                  )
+                  ON CONFLICT (id) DO UPDATE SET
+                    message_id = excluded.message_id,
+                    mailbox_address = excluded.mailbox_address,
+                    filename = excluded.filename,
+                    content_type = excluded.content_type,
+                    size_in_bytes = excluded.size_in_bytes,
+                    storage_key = excluded.storage_key
+                `
+              }
+
+              // The message row goes last: it is what makes the save visible.
+              yield* sql`
                 INSERT INTO messages (
                   id, thread_id, mailbox_address, state, rfc_message_id, in_reply_to,
                   references_json, from_address, from_name, to_json, cc_json, subject,
@@ -409,36 +462,6 @@ export class ThreadRepository extends Context.Service<
                   failure_reason = excluded.failure_reason,
                   created_by = excluded.created_by,
                   sent_at = excluded.sent_at
-              `
-
-              for (const attachment of extra.attachments) {
-                yield* sql`
-                  INSERT INTO attachments (
-                    id, message_id, filename, content_type, size_in_bytes, storage_key
-                  ) VALUES (
-                    ${attachment.id}, ${message.id}, ${attachment.filename},
-                    ${attachment.contentType}, ${attachment.sizeInBytes},
-                    ${attachment.storageKey}
-                  )
-                  ON CONFLICT (id) DO UPDATE SET
-                    filename = excluded.filename,
-                    content_type = excluded.content_type,
-                    size_in_bytes = excluded.size_in_bytes,
-                    storage_key = excluded.storage_key
-                `
-              }
-
-              yield* sql`
-                INSERT INTO threads (
-                  id, mailbox_address, subject, last_message_at, is_read, is_archived
-                ) VALUES (
-                  ${message.threadId}, ${message.mailbox}, ${message.subject},
-                  ${sentAt ?? createdAt}, ${isReceived ? 0 : 1}, 0
-                )
-                ON CONFLICT (id) DO UPDATE SET
-                  last_message_at = max(threads.last_message_at, excluded.last_message_at),
-                  is_read = CASE WHEN ${isReceived ? 1 : 0} = 1 THEN 0 ELSE threads.is_read END,
-                  is_archived = CASE WHEN ${isReceived ? 1 : 0} = 1 THEN 0 ELSE threads.is_archived END
               `
 
               return 'stored' as const

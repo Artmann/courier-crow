@@ -4,6 +4,10 @@ import { Context, Effect, Layer, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 import type { SqlError } from 'effect/sql/SqlError'
 
+// D1 has no transactions. Every write here is an upsert or a delete that
+// tolerates missing rows, so a failed run is repaired by running it again.
+// purgeMailbox deletes the mailbox row last for the same reason.
+
 export class MailboxNotArchived extends Schema.TaggedError<MailboxNotArchived>()(
   'MailboxNotArchived',
   { address: EmailAddress }
@@ -168,6 +172,7 @@ export class DirectoryRepository extends Context.Service<
                   WHERE threads.mailbox_address = mailboxes.address
                     AND threads.is_read = 0
                     AND threads.is_archived = 0
+                    AND EXISTS (SELECT 1 FROM messages WHERE messages.thread_id = threads.id)
                 ) AS unread_count
               FROM mailbox_access
               JOIN mailboxes ON mailboxes.address = mailbox_access.mailbox_address
@@ -203,16 +208,13 @@ export class DirectoryRepository extends Context.Service<
                 WHERE mailbox_address = ${address} AND raw_key IS NOT NULL
               `
               const attachmentKeys = yield* sql<{ key: string }>`
-                SELECT attachments.storage_key AS key FROM attachments
-                JOIN messages ON messages.id = attachments.message_id
-                WHERE messages.mailbox_address = ${address}
+                SELECT storage_key AS key FROM attachments
+                WHERE mailbox_address = ${address}
               `
 
-              yield* sql`
-                DELETE FROM attachments WHERE message_id IN (
-                  SELECT id FROM messages WHERE mailbox_address = ${address}
-                )
-              `
+              // The mailbox row goes last, so a retry after a failure finds
+              // it, still archived, and returns the keys that are left.
+              yield* sql`DELETE FROM attachments WHERE mailbox_address = ${address}`
               yield* sql`DELETE FROM messages WHERE mailbox_address = ${address}`
               yield* sql`DELETE FROM threads WHERE mailbox_address = ${address}`
               yield* sql`DELETE FROM mailbox_access WHERE mailbox_address = ${address}`

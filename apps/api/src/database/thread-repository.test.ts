@@ -511,3 +511,228 @@ test('purging a mailbox returns its storage keys and removes its mail', async ()
     threads: [{ id: 'thread-2' }]
   })
 })
+
+const attachment = {
+  contentType: 'text/plain',
+  filename: 'a.txt',
+  id: 'attachment-1',
+  sizeInBytes: 1,
+  storageKey: 'attachments/1'
+}
+
+test('a save that fails before the message row leaves nothing visible and can be retried', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+      const sql = yield* SqlClient
+      const message = received(1)
+      const extra = details({
+        attachments: [attachment],
+        rfcMessageId: '<one@stripe.com>'
+      })
+      const page = repository.listThreads({
+        cursor: null,
+        filter: 'open',
+        mailbox: hello,
+        search: null
+      })
+
+      // An unknown state fails the message insert, after the attachments.
+      const failure = yield* Effect.flip(
+        repository.saveMessage({ ...message, state: 'bogus' as never }, extra)
+      )
+      const attachmentsAfterFailure = yield* sql<{ id: string }>`
+        SELECT id FROM attachments
+      `
+      const listedAfterFailure = yield* page
+      const foundAfterFailure = yield* repository.findThread(message.threadId)
+
+      const retried = yield* repository.saveMessage(message, extra)
+      const messages = yield* sql<{ id: string }>`SELECT id FROM messages`
+      const attachments = yield* sql<{ id: string; mailbox_address: string }>`
+        SELECT id, mailbox_address FROM attachments
+      `
+      const listed = yield* page
+
+      return {
+        attachmentsAfterFailure,
+        failed: failure._tag,
+        foundAfterFailure,
+        listed: listed.threads.map((thread) => thread.id),
+        listedAfterFailure,
+        messages,
+        attachments,
+        retried
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    attachments: [{ id: 'attachment-1', mailbox_address: 'hello@acme.dev' }],
+    attachmentsAfterFailure: [{ id: 'attachment-1' }],
+    failed: 'SqlError',
+    foundAfterFailure: Option.none(),
+    listed: ['thread-1'],
+    listedAfterFailure: { nextCursor: null, threads: [] },
+    messages: [{ id: 'message-1' }],
+    retried: 'stored'
+  })
+})
+
+test('a draft that becomes sent leaves one row and one set of attachments', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+      const sql = yield* SqlClient
+      const draft: Message = {
+        cc: [],
+        from: { address: hello, name: null },
+        id: 'draft-1' as MessageId,
+        mailbox: hello,
+        state: 'draft',
+        subject: 'Hello',
+        text: 'Hi',
+        threadId: 'thread-draft' as ThreadId,
+        to: [stripe]
+      }
+      const extra = details({ attachments: [attachment], createdBy: chris })
+
+      yield* repository.saveMessage(draft, extra)
+      yield* repository.saveMessage(
+        {
+          ...draft,
+          providerMessageId: 'provider-1',
+          sentAt: new Date(Date.UTC(2026, 0, 2)),
+          state: 'sent'
+        },
+        extra
+      )
+
+      return {
+        attachments: yield* sql<{ id: string }>`SELECT id FROM attachments`,
+        messages: yield* sql<{ id: string; sent_at: string; state: string }>`
+          SELECT id, state, sent_at FROM messages
+        `
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    attachments: [{ id: 'attachment-1' }],
+    messages: [
+      { id: 'draft-1', sent_at: '2026-01-02T00:00:00.000Z', state: 'sent' }
+    ]
+  })
+})
+
+test('saving a received message twice gives the same thread row', async () => {
+  const rows = await run(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+      const sql = yield* SqlClient
+      const read = sql<Record<string, unknown>>`SELECT * FROM threads`
+
+      yield* repository.saveMessage(received(1), details())
+      const first = yield* read
+      yield* repository.saveMessage(received(1), details())
+
+      return { first, second: yield* read }
+    })
+  )
+
+  expect<unknown>(rows.second).toEqual(rows.first)
+})
+
+test('findThreadByRfcIds looks at the first 50 candidates', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+
+      yield* repository.saveMessage(
+        received(1),
+        details({ rfcMessageId: '<id-3@stripe.com>' })
+      )
+      yield* repository.saveMessage(
+        received(2),
+        details({ rfcMessageId: '<id-100@stripe.com>' })
+      )
+
+      const ids = Array.from(
+        { length: 120 },
+        (_, index) => `<id-${index + 1}@stripe.com>`
+      )
+
+      return {
+        early: yield* repository.findThreadByRfcIds(hello, ids),
+        late: yield* repository.findThreadByRfcIds(hello, ids.slice(3))
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    early: Option.some('thread-1'),
+    late: Option.none()
+  })
+})
+
+test('removing a domain leaves its archived mailboxes and their mail', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const directory = yield* DirectoryRepository
+      const repository = yield* ThreadRepository
+
+      yield* repository.saveMessage(received(1), details())
+      yield* directory.applyChanges([
+        { _tag: 'ArchiveMailbox', address: hello },
+        { _tag: 'RemoveDomain', domain: 'acme.dev' as never }
+      ])
+
+      const state = yield* directory.currentState()
+      const page = yield* repository.listThreads({
+        cursor: null,
+        filter: 'open',
+        mailbox: hello,
+        search: null
+      })
+
+      return {
+        domains: state.domains,
+        mailboxes: state.mailboxes.map((mailbox) => mailbox.address),
+        threads: page.threads.map((thread) => thread.id)
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    domains: [],
+    mailboxes: ['billing@acme.dev', 'hello@acme.dev'],
+    threads: ['thread-1']
+  })
+})
+
+test('purging twice does not fail the second time', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const directory = yield* DirectoryRepository
+      const repository = yield* ThreadRepository
+
+      yield* repository.saveMessage(
+        received(1, { mailbox: billing }),
+        details({ attachments: [attachment], rawKey: 'raw/1' })
+      )
+      yield* directory.applyChanges([
+        { _tag: 'ArchiveMailbox', address: billing }
+      ])
+
+      return {
+        first: [...(yield* directory.purgeMailbox(billing))].sort(),
+        second: yield* directory.purgeMailbox(billing)
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    first: ['attachments/1', 'raw/1'],
+    second: []
+  })
+})
