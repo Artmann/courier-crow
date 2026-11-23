@@ -1,9 +1,9 @@
-import { D1Client } from '@effect/sql-d1'
 import type {
   D1Database,
   R2Bucket,
   SendEmail
 } from '@cloudflare/workers-types'
+import { D1Client } from '@effect/sql-d1'
 import { Layer, ManagedRuntime } from 'effect'
 
 import { DirectoryRepository } from './database/directory-repository'
@@ -13,10 +13,11 @@ import { ThreadRepository } from './database/thread-repository'
 import { somethingWentWrongMessage } from './http-errors'
 import { IdentityAccess } from './identity/access-jwt'
 import { handleEmail } from './receiving/handle-email'
-import type { IncomingEmail, MailRuntime } from './receiving/handle-email'
+import type { IncomingEmail, MailServices } from './receiving/handle-email'
 import { MailSenderCloudflare } from './sending/mail-sender'
 import { RawMailStoreR2 } from './storage/raw-mail-store'
 import { makeWebHandler } from './web-handler'
+import type { ApiServices } from './web-handler'
 
 // The bindings and variables in wrangler.jsonc.
 export interface Environment {
@@ -24,12 +25,18 @@ export interface Environment {
   ACCESS_TEAM_DOMAIN: string
   // The static files of the web app. Cloudflare's Fetcher.
   ASSETS: { fetch: (request: Request) => Promise<Response> }
-  // The authserv-id of Cloudflare's receiving servers. May be empty.
-  AUTHENTICATION_HOST: string
+  // The authserv-id of Cloudflare's receiving servers. May be empty or absent.
+  AUTHENTICATION_HOST?: string
   DATABASE: D1Database
   DEPLOY_CLIENT_ID: string
   MAIL_STORE: R2Bucket
   SEND_EMAIL: SendEmail
+}
+
+// What the Worker is made of. Tests pass their own.
+export interface WorkerLayers {
+  mail: (environment: Environment) => Layer.Layer<MailServices, unknown>
+  web: (environment: Environment) => Layer.Layer<ApiServices, unknown>
 }
 
 const requiredVariables = [
@@ -55,13 +62,16 @@ function databaseLayer(environment: Environment) {
   return D1Client.layer({ db: environment.DATABASE })
 }
 
-// Built once per isolate, on first use, never per request: the Access key
-// cache lives inside the identity layer and has to survive between requests.
-let webHandler: ReturnType<typeof makeWebHandler>['handler'] | undefined
+export const productionLayers: WorkerLayers = {
+  mail: (environment) =>
+    Layer.mergeAll(
+      DirectoryRepository.layer,
+      RawMailStoreR2(environment.MAIL_STORE),
+      ThreadRepository.layer
+    ).pipe(Layer.provide(databaseLayer(environment))),
 
-function webHandlerFor(environment: Environment) {
-  if (webHandler === undefined) {
-    const services = Layer.mergeAll(
+  web: (environment) =>
+    Layer.mergeAll(
       DirectoryRepository.layer,
       IdentityAccess({
         audience: environment.ACCESS_AUDIENCE,
@@ -74,71 +84,104 @@ function webHandlerFor(environment: Environment) {
       SendingQueries.layer,
       ThreadRepository.layer
     ).pipe(Layer.provide(databaseLayer(environment)))
-
-    webHandler = makeWebHandler(services).handler
-  }
-
-  return webHandler
 }
 
-// Receiving mail does not need the sign-in check, so a missing Access
-// variable never makes incoming mail fail.
-let mailRuntime: MailRuntime | undefined
-
-function mailRuntimeFor(environment: Environment): MailRuntime {
-  if (mailRuntime === undefined) {
-    mailRuntime = ManagedRuntime.make(
-      Layer.mergeAll(
-        DirectoryRepository.layer,
-        RawMailStoreR2(environment.MAIL_STORE),
-        ThreadRepository.layer
-      ).pipe(Layer.provide(databaseLayer(environment)))
-    )
-  }
-
-  return mailRuntime
-}
+const notFoundMessage =
+  'This address does not exist. Check the path and try again.'
 
 function somethingWentWrong(): Response {
   return Response.json({ message: somethingWentWrongMessage }, { status: 500 })
 }
 
-export default {
-  async email(
-    message: IncomingEmail,
-    environment: Environment
-  ): Promise<void> {
-    await handleEmail(message, {
-      runtime: mailRuntimeFor(environment),
-      trustedAuthenticationHost:
-        environment.AUTHENTICATION_HOST.trim() === ''
-          ? null
-          : environment.AUTHENTICATION_HOST.trim()
-    })
-  },
+// Only these paths run the API. Anything else, "/API/x" or "//api/x" too,
+// goes to the assets and never reaches a handler.
+function isApiPath(pathname: string): boolean {
+  return pathname === '/api' || pathname.startsWith('/api/')
+}
 
-  async fetch(request: Request, environment: Environment): Promise<Response> {
-    if (!new URL(request.url).pathname.startsWith('/api/')) {
-      return environment.ASSETS.fetch(request)
-    }
+// Builds the Worker. The web handler and the mail runtime are built once per
+// isolate, on first use, never per request: the Access key cache lives inside
+// the identity layer and has to survive between requests. A build that fails
+// is forgotten, so the next request tries again.
+export function createWorker(layers: WorkerLayers) {
+  let mailRuntime: ManagedRuntime.ManagedRuntime<MailServices, unknown> | undefined
+  let webHandler: ReturnType<typeof makeWebHandler> | undefined
 
-    // Never run without the sign-in check.
-    const missing = missingVariable(environment)
+  return {
+    async email(
+      message: IncomingEmail,
+      environment: Environment
+    ): Promise<void> {
+      let runtime: ManagedRuntime.ManagedRuntime<MailServices, unknown>
 
-    if (missing !== null) {
-      console.error(
-        `The variable ${missing} is missing or empty in wrangler.jsonc. Every request fails until it is set.`
-      )
+      try {
+        mailRuntime ??= ManagedRuntime.make(layers.mail(environment))
+        runtime = mailRuntime
+      } catch (error) {
+        // handleEmail logs its own failures. This is the one it cannot see.
+        console.error('Could not build the mail services', error)
 
-      return somethingWentWrong()
-    }
+        throw error
+      }
 
-    try {
-      return await webHandlerFor(environment)(request)
-    } catch (error) {
-      console.error('Request failed', error)
+      const host = (environment.AUTHENTICATION_HOST ?? '').trim()
 
-      return somethingWentWrong()
+      await handleEmail(message, {
+        runtime: {
+          runPromise: (effect) =>
+            runtime.runPromise(effect).catch((error: unknown) => {
+              // Forget the runtime, so a failed build is tried again.
+              if (mailRuntime === runtime) {
+                mailRuntime = undefined
+                runtime.dispose().catch(() => undefined)
+              }
+
+              throw error
+            })
+        },
+        trustedAuthenticationHost: host === '' ? null : host
+      })
+    },
+
+    async fetch(request: Request, environment: Environment): Promise<Response> {
+      if (!isApiPath(new URL(request.url).pathname)) {
+        return environment.ASSETS.fetch(request)
+      }
+
+      // Never run without the sign-in check.
+      const missing = missingVariable(environment)
+
+      if (missing !== null) {
+        console.error(
+          `The variable ${missing} is missing or empty in wrangler.jsonc. Every request fails until it is set.`
+        )
+
+        return somethingWentWrong()
+      }
+
+      try {
+        webHandler ??= makeWebHandler(layers.web(environment))
+
+        const response = await webHandler.handler(request)
+
+        // The router answers an unknown path with an empty 404.
+        if (response.status === 404 && response.headers.get('content-type') === null) {
+          return Response.json({ message: notFoundMessage }, { status: 404 })
+        }
+
+        return response
+      } catch (error) {
+        console.error('Request failed', error)
+
+        const failed = webHandler
+
+        webHandler = undefined
+        failed?.dispose().catch(() => undefined)
+
+        return somethingWentWrong()
+      }
     }
   }
 }
+
+export default createWorker(productionLayers)

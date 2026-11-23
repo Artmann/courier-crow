@@ -39,7 +39,7 @@ function isCaller(value: Caller | Layer.Layer<Identity>): value is Caller {
   return !Layer.isLayer(value)
 }
 
-const baseLayer =Layer.mergeAll(
+const baseLayer = Layer.mergeAll(
   DirectoryRepository.layer,
   MailSenderRecording,
   RawMailStoreMemory,
@@ -99,7 +99,9 @@ const emptyState = { domains: [], mailboxes: [], people: [] }
 
 async function setup(isSeeded = false) {
   const scope = await Effect.runPromise(Scope.make())
-  const context = await Effect.runPromise(Layer.buildWithScope(baseLayer, scope))
+  const context = await Effect.runPromise(
+    Layer.buildWithScope(baseLayer, scope)
+  )
 
   async function run<Value, Failure>(
     program: Effect.Effect<Value, Failure, Base>
@@ -141,7 +143,10 @@ async function setup(isSeeded = false) {
     )
     const text = await response.text()
 
-    return { body: text === '' ? null : JSON.parse(text), status: response.status }
+    return {
+      body: text === '' ? null : JSON.parse(text),
+      status: response.status
+    }
   }
 
   return { json, run }
@@ -155,27 +160,38 @@ test('a person is refused on every administration endpoint', async () => {
   }
 
   expect(await json(person, 'GET', '/api/admin/state')).toEqual(forbidden)
-  expect(await json(person, 'POST', '/api/admin/changes', [])).toEqual(forbidden)
+  expect(await json(person, 'POST', '/api/admin/changes', [])).toEqual(
+    forbidden
+  )
   expect(
     await json(person, 'DELETE', '/api/admin/mailboxes/hello@acme.dev')
   ).toEqual(forbidden)
   expect(await json(person, 'GET', '/api/admin/version')).toEqual(forbidden)
 })
 
-test('a caller who is not signed in gets a 401', async () => {
-  const { json } = await setup()
+test('a caller who is not signed in gets a 401 on every endpoint', async () => {
+  const { json } = await setup(true)
+  const refused = { body: { message: 'Sign in to continue.' }, status: 401 }
 
-  expect(await json(notSignedIn, 'GET', '/api/admin/state')).toEqual({
-    body: { message: 'Sign in to continue.' },
-    status: 401
-  })
+  expect(await json(notSignedIn, 'GET', '/api/admin/state')).toEqual(refused)
+  expect(
+    await json(notSignedIn, 'POST', '/api/admin/changes', {
+      changes: exampleChanges
+    })
+  ).toEqual(refused)
+  expect(
+    await json(notSignedIn, 'DELETE', '/api/admin/mailboxes/hello@acme.dev')
+  ).toEqual(refused)
+  expect(await json(notSignedIn, 'GET', '/api/admin/version')).toEqual(refused)
 })
 
 test('the deploy command applies changes and reads the state back', async () => {
   const { json } = await setup()
 
   expect(
-    await json(deploy, 'POST', '/api/admin/changes', { changes: exampleChanges })
+    await json(deploy, 'POST', '/api/admin/changes', {
+      changes: exampleChanges
+    })
   ).toEqual({ body: null, status: 204 })
   expect(await json(deploy, 'GET', '/api/admin/state')).toEqual({
     body: exampleState,
@@ -183,14 +199,67 @@ test('the deploy command applies changes and reads the state back', async () => 
   })
 })
 
-test('a bare list of changes is accepted too', async () => {
+test('posting the same change list twice leaves the same state', async () => {
+  const { json } = await setup()
+  const body = { changes: exampleChanges }
+
+  await json(deploy, 'POST', '/api/admin/changes', body)
+  await json(deploy, 'POST', '/api/admin/changes', body)
+
+  expect(await json(deploy, 'GET', '/api/admin/state')).toEqual({
+    body: exampleState,
+    status: 200
+  })
+})
+
+test('changes are applied in order', async () => {
+  const { json } = await setup(true)
+
+  expect(
+    await json(deploy, 'POST', '/api/admin/changes', {
+      changes: [
+        { _tag: 'ArchiveMailbox', address: 'billing@acme.dev' },
+        { _tag: 'RemovePerson', email: 'chris@example.com' }
+      ]
+    })
+  ).toEqual({ body: null, status: 204 })
+  expect(await json(deploy, 'GET', '/api/admin/state')).toEqual({
+    body: {
+      domains: ['acme.dev'],
+      mailboxes: [
+        {
+          address: 'billing@acme.dev',
+          domain: 'acme.dev',
+          people: [],
+          state: 'archived'
+        },
+        {
+          address: 'hello@acme.dev',
+          domain: 'acme.dev',
+          people: ['sam@example.com'],
+          state: 'active'
+        }
+      ],
+      people: [{ email: 'sam@example.com', name: 'Sam' }]
+    },
+    status: 200
+  })
+})
+
+test('a bare list of changes is not valid', async () => {
   const { json } = await setup()
 
   expect(
     await json(deploy, 'POST', '/api/admin/changes', exampleChanges)
-  ).toEqual({ body: null, status: 204 })
+  ).toEqual({
+    body: {
+      message:
+        'The change list is not valid. Update the mailbox CLI and API to the same version.'
+    },
+    status: 422
+  })
   expect(await json(deploy, 'GET', '/api/admin/state')).toEqual({
-    body: exampleState,
+    body: emptyState,
     status: 200
   })
 })
@@ -223,7 +292,9 @@ test('more than 5000 changes are refused and none is applied', async () => {
   const { json } = await setup()
   const changes = Array.from({ length: 5001 }, () => exampleChanges[0])
 
-  expect(await json(deploy, 'POST', '/api/admin/changes', { changes })).toEqual({
+  expect(
+    await json(deploy, 'POST', '/api/admin/changes', { changes })
+  ).toEqual({
     body: {
       message:
         'That change list is too large. Run deploy again; it sends changes in smaller batches.'
@@ -324,5 +395,8 @@ test('an archived mailbox is purged with its mail', async () => {
   )
 
   expect(keys.length).toEqual(2)
-  expect(after).toEqual({ messages: ['billing@acme.dev'], stored: [false, false] })
+  expect(after).toEqual({
+    messages: ['billing@acme.dev'],
+    stored: [false, false]
+  })
 })

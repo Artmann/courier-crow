@@ -26,13 +26,14 @@ const notValid =
 const decodeChanges = Schema.decodeUnknownOption(Schema.Array(Change))
 const decodeEmailAddress = Schema.decodeUnknownOption(EmailAddress)
 
-// The CLI sends { changes: [...] }. A bare list is accepted too.
+// The body is { changes: [...] }. Anything else gives undefined, which is not
+// a valid list.
 function listOf(body: unknown): unknown {
   if (typeof body === 'object' && body !== null && 'changes' in body) {
     return body.changes
   }
 
-  return body
+  return undefined
 }
 
 export const AdministrationHandlers = HttpApiBuilder.group(

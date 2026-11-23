@@ -1,7 +1,53 @@
 import { expect, spyOn, test } from 'bun:test'
+import { Effect, Layer } from 'effect'
 
-import worker from './worker'
-import type { Environment } from './worker'
+import { DirectoryRepository } from './database/directory-repository'
+import { ReadingQueries } from './database/reading-queries'
+import { SendingQueries } from './database/sending-queries'
+import { TestDatabase } from './database/test-database'
+import { ThreadRepository } from './database/thread-repository'
+import { NotSignedIn } from './http-errors'
+import { Identity } from './identity/identity'
+import { MailSenderRecording } from './sending/mail-sender'
+import { RawMailStoreMemory } from './storage/raw-mail-store'
+import { createWorker } from './worker'
+import type { Environment, WorkerLayers } from './worker'
+
+const notSignedIn = Layer.succeed(
+  Identity,
+  Identity.of({
+    caller: () =>
+      Effect.fail(new NotSignedIn({ message: 'Sign in to continue.' }))
+  })
+)
+
+const webLayer = Layer.mergeAll(
+  DirectoryRepository.layer,
+  MailSenderRecording,
+  RawMailStoreMemory,
+  ReadingQueries.layer,
+  SendingQueries.layer,
+  ThreadRepository.layer
+).pipe(Layer.provideMerge(TestDatabase), Layer.provideMerge(notSignedIn))
+
+const mailLayer = Layer.mergeAll(
+  DirectoryRepository.layer,
+  RawMailStoreMemory,
+  ThreadRepository.layer
+).pipe(Layer.provideMerge(TestDatabase))
+
+// The same services, but the layer cannot be built.
+function isDown<Provided, Failure>(layer: Layer.Layer<Provided, Failure>) {
+  return Layer.merge(
+    layer,
+    Layer.effectDiscard(Effect.fail(new Error('Database is down.')))
+  )
+}
+
+const testLayers: WorkerLayers = {
+  mail: () => mailLayer,
+  web: () => webLayer
+}
 
 function environmentWith(overrides: Partial<Environment>): Environment {
   return {
@@ -9,7 +55,7 @@ function environmentWith(overrides: Partial<Environment>): Environment {
     ACCESS_TEAM_DOMAIN: 'team.cloudflareaccess.com',
     ASSETS: { fetch: () => Promise.resolve(new Response('from assets')) },
     AUTHENTICATION_HOST: '',
-    // Never reached: the tests stop before a database is needed.
+    // Never reached: the tests use their own layers.
     DATABASE: undefined as never,
     DEPLOY_CLIENT_ID: 'client',
     MAIL_STORE: undefined as never,
@@ -22,16 +68,51 @@ const generic = {
   message: 'Something went wrong on our side. Try again in a moment.'
 }
 
-test('paths outside /api/ are served from the assets', async () => {
+const signIn = { message: 'Sign in to continue.' }
+
+test('paths outside /api are served from the assets, whatever the spelling', async () => {
+  const worker = createWorker(testLayers)
+
+  for (const path of ['/inbox', '/API/me', '//api/me', '/%61pi/me', '/apix']) {
+    const response = await worker.fetch(
+      new Request(`https://mail.acme.dev${path}`),
+      environmentWith({})
+    )
+
+    expect({ body: await response.text(), path }).toEqual({
+      body: 'from assets',
+      path
+    })
+  }
+})
+
+test('/api goes to the API and answers with JSON, not the web app', async () => {
+  const worker = createWorker(testLayers)
   const response = await worker.fetch(
-    new Request('https://mail.acme.dev/inbox'),
+    new Request('https://mail.acme.dev/api'),
     environmentWith({})
   )
 
-  expect(await response.text()).toEqual('from assets')
+  expect(response.headers.get('content-type')).toContain('application/json')
+  expect(response.status).toBeGreaterThanOrEqual(400)
+  expect(await response.text()).not.toEqual('from assets')
+})
+
+test('an API path checks the sign-in', async () => {
+  const worker = createWorker(testLayers)
+  const response = await worker.fetch(
+    new Request('https://mail.acme.dev/api/me'),
+    environmentWith({})
+  )
+
+  expect({ body: await response.json(), status: response.status }).toEqual({
+    body: signIn,
+    status: 401
+  })
 })
 
 test('a missing or empty variable fails every API request and is logged', async () => {
+  const worker = createWorker(testLayers)
   const log = spyOn(console, 'error').mockImplementation(() => undefined)
 
   try {
@@ -40,20 +121,137 @@ test('a missing or empty variable fails every API request and is logged', async 
       'ACCESS_TEAM_DOMAIN',
       'DEPLOY_CLIENT_ID'
     ] as const) {
-      log.mockClear()
+      for (const path of ['/api', '/api/me']) {
+        log.mockClear()
 
-      const response = await worker.fetch(
-        new Request('https://mail.acme.dev/api/me'),
-        environmentWith({ [name]: '' })
-      )
+        const response = await worker.fetch(
+          new Request(`https://mail.acme.dev${path}`),
+          environmentWith({ [name]: '' })
+        )
 
-      expect({
-        body: await response.json(),
-        logged: String(log.mock.calls[0]?.[0]).includes(name),
-        status: response.status
-      }).toEqual({ body: generic, logged: true, status: 500 })
+        expect({
+          body: await response.json(),
+          logged: String(log.mock.calls[0]?.[0]).includes(name),
+          status: response.status
+        }).toEqual({ body: generic, logged: true, status: 500 })
+      }
     }
   } finally {
     log.mockRestore()
   }
 })
+
+test('a web handler that failed to build is built again on the next request', async () => {
+  let builds = 0
+  const worker = createWorker({
+    ...testLayers,
+    web: () => {
+      builds += 1
+
+      return builds === 1 ? isDown(webLayer) : webLayer
+    }
+  })
+  const log = spyOn(console, 'error').mockImplementation(() => undefined)
+
+  try {
+    const first = await worker.fetch(
+      new Request('https://mail.acme.dev/api/me'),
+      environmentWith({})
+    )
+    const second = await worker.fetch(
+      new Request('https://mail.acme.dev/api/me'),
+      environmentWith({})
+    )
+
+    expect([
+      { body: await first.json(), status: first.status },
+      { body: await second.json(), status: second.status }
+    ]).toEqual([
+      { body: generic, status: 500 },
+      { body: signIn, status: 401 }
+    ])
+  } finally {
+    log.mockRestore()
+  }
+})
+
+function rawMessage(recipient: string) {
+  const text = `From: support@stripe.com\r\nTo: ${recipient}\r\nSubject: Hi\r\nMessage-ID: <one@stripe.com>\r\n\r\nHello\r\n`
+  const raw = new TextEncoder().encode(text)
+  const rejections: string[] = []
+
+  return {
+    message: {
+      from: 'support@stripe.com',
+      raw: new Response(raw).body as ReadableStream<Uint8Array>,
+      rawSize: raw.byteLength,
+      setReject: (reason: string) => {
+        rejections.push(reason)
+      },
+      to: recipient
+    },
+    rejections
+  }
+}
+
+test('a mail runtime that failed to build is built again on the next message', async () => {
+  let builds = 0
+  const worker = createWorker({
+    ...testLayers,
+    mail: () => {
+      builds += 1
+
+      return builds === 1 ? isDown(mailLayer) : mailLayer
+    }
+  })
+  const log = spyOn(console, 'error').mockImplementation(() => undefined)
+
+  try {
+    await expect(
+      worker.email(rawMessage('nobody@acme.dev').message, environmentWith({}))
+    ).rejects.toThrow()
+
+    const second = rawMessage('nobody@acme.dev')
+
+    await worker.email(second.message, environmentWith({}))
+
+    expect({ builds, rejections: second.rejections }).toEqual({
+      builds: 2,
+      rejections: ['No such mailbox: nobody@acme.dev']
+    })
+  } finally {
+    log.mockRestore()
+  }
+})
+
+test('an absent AUTHENTICATION_HOST is treated as empty', async () => {
+  const worker = createWorker(testLayers)
+  const { message, rejections } = rawMessage('nobody@acme.dev')
+  const environment = environmentWith({})
+
+  delete environment.AUTHENTICATION_HOST
+  await worker.email(message, environment)
+
+  expect(rejections).toEqual(['No such mailbox: nobody@acme.dev'])
+})
+
+test('a layer that throws while it is built is logged and rethrown', async () => {
+  const worker = createWorker({
+    ...testLayers,
+    mail: () => {
+      throw new Error('Cannot build.')
+    }
+  })
+  const log = spyOn(console, 'error').mockImplementation(() => undefined)
+
+  try {
+    await expect(
+      worker.email(rawMessage('hello@acme.dev').message, environmentWith({}))
+    ).rejects.toThrow('Cannot build.')
+
+    expect(log).toHaveBeenCalledTimes(1)
+  } finally {
+    log.mockRestore()
+  }
+})
+

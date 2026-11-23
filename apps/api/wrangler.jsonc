@@ -2,15 +2,24 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "mailbox",
   "main": "src/worker.ts",
-  "compatibility_date": "2026-11-23",
+  // The date of the installed workerd build (2026-11-19) or earlier.
+  "compatibility_date": "2026-11-19",
+  "observability": { "enabled": true },
+
+  // Cloudflare Access is bound to one hostname, so it must be the only one.
+  // No workers.dev hostname and no preview URLs.
+  "workers_dev": false,
+  "preview_urls": false,
+  // The pattern is a placeholder. The deploy command fills in app.hostname.
+  "routes": [{ "custom_domain": true, "pattern": "mail.placeholder.invalid" }],
 
   "assets": {
     "binding": "ASSETS",
     "directory": "../web/dist",
     "not_found_handling": "single-page-application",
-    // Requests to /api/* run the Worker first. Everything else is served from
+    // Requests to /api and /api/* run the Worker first. Everything else is served from
     // the directory, and unknown paths get the web app's index.html.
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": ["/api", "/api/*"]
   },
 
   // The ids below are placeholders. The deploy command creates the database

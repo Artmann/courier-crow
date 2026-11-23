@@ -27,15 +27,21 @@ export interface MailRuntime {
   ) => Promise<Value>
 }
 
-// Reads the whole stream, or returns null as soon as it holds more than the
-// limit. Always releases the reader.
+// Reads the whole stream into one buffer, or returns null as soon as it holds
+// more than the limit. The buffer starts at the announced size and grows only
+// if more arrives, so a message is never held twice. Always releases the
+// reader.
 async function readLimited(
   stream: ReadableStream<Uint8Array>,
+  announcedSize: number,
   limit: number
 ): Promise<Uint8Array | null> {
   const reader = stream.getReader()
   const signal = AbortSignal.timeout(readTimeoutMilliseconds)
-  const chunks: Uint8Array[] = []
+
+  let buffer = new Uint8Array(
+    announcedSize > 0 && announcedSize <= limit ? announcedSize : 64 * 1024
+  )
   let total = 0
 
   const stop = () => {
@@ -52,15 +58,27 @@ async function readLimited(
         break
       }
 
-      total += value.byteLength
-
-      if (total > limit) {
-        await reader.cancel()
+      if (total + value.byteLength > limit) {
+        // A failing cancel must not turn the reject into a throw.
+        await reader.cancel().catch(() => undefined)
 
         return null
       }
 
-      chunks.push(value)
+      if (total + value.byteLength > buffer.byteLength) {
+        const grown = new Uint8Array(
+          Math.min(
+            limit,
+            Math.max(total + value.byteLength, buffer.byteLength * 2)
+          )
+        )
+
+        grown.set(buffer.subarray(0, total))
+        buffer = grown
+      }
+
+      buffer.set(value, total)
+      total += value.byteLength
     }
 
     if (signal.aborted) {
@@ -71,15 +89,7 @@ async function readLimited(
     reader.releaseLock()
   }
 
-  const bytes = new Uint8Array(total)
-  let offset = 0
-
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-
-  return bytes
+  return buffer.subarray(0, total)
 }
 
 // Stores an incoming message, or rejects it with a reason the sending server
@@ -91,14 +101,14 @@ export async function handleEmail(
     trustedAuthenticationHost: string | null
   }
 ): Promise<void> {
-  if (message.rawSize > maxMailBytes) {
-    message.setReject(tooLarge)
-
-    return
-  }
-
   try {
-    const raw = await readLimited(message.raw, maxMailBytes)
+    if (message.rawSize > maxMailBytes) {
+      message.setReject(tooLarge)
+
+      return
+    }
+
+    const raw = await readLimited(message.raw, message.rawSize, maxMailBytes)
 
     if (raw === null) {
       message.setReject(tooLarge)
@@ -116,8 +126,21 @@ export async function handleEmail(
       })
     )
 
-    if (outcome._tag === 'Rejected') {
-      message.setReject(outcome.reason)
+    switch (outcome._tag) {
+      case 'AlreadyStored':
+      case 'Stored':
+        return
+
+      case 'Rejected':
+        message.setReject(outcome.reason)
+
+        return
+
+      default: {
+        const unknown: never = outcome
+
+        throw new Error(`Unknown receive outcome: ${JSON.stringify(unknown)}`)
+      }
     }
   } catch (error) {
     console.error('Could not store an incoming message', error)

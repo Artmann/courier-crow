@@ -174,3 +174,68 @@ test('a storage failure throws so the delivery is not acknowledged', async () =>
     rejections: []
   })
 })
+
+test('a failing setReject throws so the delivery is not acknowledged', async () => {
+  const { runtime } = await setup()
+  const { message } = await messageTo('nobody@acme.dev', {
+    setReject: () => {
+      throw new Error('Cannot reject.')
+    }
+  })
+  const log = spyOn(console, 'error').mockImplementation(() => undefined)
+
+  try {
+    await expect(handleEmail(message, { ...options, runtime })).rejects.toThrow(
+      'Cannot reject.'
+    )
+  } finally {
+    log.mockRestore()
+  }
+})
+
+test('a stream that cannot be cancelled is still rejected as too large', async () => {
+  const { runtime } = await setup()
+  const chunk = new Uint8Array(1024 * 1024)
+  let sent = 0
+  const { message, rejections } = await messageTo('hello@acme.dev', {
+    raw: new ReadableStream({
+      cancel() {
+        throw new Error('Cannot cancel.')
+      },
+      pull(controller) {
+        sent += 1
+        controller.enqueue(chunk)
+      }
+    }),
+    rawSize: 100
+  })
+
+  await handleEmail(message, { ...options, runtime })
+
+  expect({ isStopped: sent <= 27, rejections }).toEqual({
+    isStopped: true,
+    rejections: [tooLarge]
+  })
+})
+
+test('a message of exactly 25 MiB is accepted', async () => {
+  const { countMessages, runtime } = await setup()
+  const head = new TextEncoder().encode(
+    'From: support@stripe.com\r\nTo: hello@acme.dev\r\nSubject: Big\r\nMessage-ID: <big@stripe.com>\r\n\r\n'
+  )
+  const body = new Uint8Array(maxMailBytes).fill(97)
+
+  body.set(head, 0)
+
+  const { message, rejections } = await messageTo('hello@acme.dev', {
+    raw: streamOf(body.subarray(0, 1000), body.subarray(1000)),
+    rawSize: maxMailBytes
+  })
+
+  await handleEmail(message, { ...options, runtime })
+
+  expect({ messages: await countMessages(), rejections }).toEqual({
+    messages: 1,
+    rejections: []
+  })
+})
