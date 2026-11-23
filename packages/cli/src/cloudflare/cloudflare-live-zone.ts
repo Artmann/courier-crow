@@ -1,6 +1,7 @@
 import type { DomainName } from '@mailbox/core'
 import { Effect, Schema } from 'effect'
 
+import { printable } from '../printable'
 import { CloudflareError, workerName } from './cloudflare-client'
 import type { CloudflareShape } from './cloudflare-client'
 import {
@@ -60,11 +61,13 @@ function describeRule(rule: Schema.Schema.Type<typeof routingRule>): string {
     return action.type
   })
 
-  return matches.length === 0 && actions.length === 0
-    ? (rule.id ?? 'unknown rule')
-    : [matches.join(', '), actions.join(', ')]
-        .filter((part) => part !== '')
-        .join(' → ')
+  return printable(
+    matches.length === 0 && actions.length === 0
+      ? (rule.id ?? 'unknown rule')
+      : [matches.join(', '), actions.join(', ')]
+          .filter((part) => part !== '')
+          .join(' → ')
+  )
 }
 const catchAllRule = Schema.Struct({
   actions: Schema.Array(
@@ -102,7 +105,7 @@ const interpretSending: Interpret = (status, messages) => {
   if (status === 409 || /already (exists|onboarded|enabled)/i.test(text)) {
     return new CloudflareError({
       kind: 'alreadyExists',
-      message: messages[0] ?? 'The sending domain exists already.'
+      message: printable(messages[0] ?? 'The sending domain exists already.')
     })
   }
 

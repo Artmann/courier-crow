@@ -20,7 +20,7 @@ import type {
   MailboxApiFakeOptions
 } from './mailbox-api'
 import { TerminalFake } from './terminal'
-import type { TerminalFakeOptions } from './terminal'
+import type { TerminalEntry, TerminalFakeOptions } from './terminal'
 import { WranglerFake } from './wrangler'
 import type { WranglerError } from './wrangler'
 import packageJson from '../package.json'
@@ -76,6 +76,7 @@ export function setup(world: Partial<World> & { directory: string }) {
   const calls = world.calls ?? []
   // With logTerminal the printed lines and questions join the call log.
   const lines: string[] = world.logTerminal === true ? calls : []
+  const entries: TerminalEntry[] = []
   const inspect: Partial<CloudflareFakeInspect> = {}
   const apiCalls: MailboxApiFakeCalls = {
     appliedChanges: [],
@@ -106,7 +107,7 @@ export function setup(world: Partial<World> & { directory: string }) {
       },
       apiCalls
     ),
-    TerminalFake(world.terminal, lines),
+    TerminalFake(world.terminal, lines, entries),
     WranglerFake(
       {
         failures: world.wranglerFailures ?? {},
@@ -135,5 +136,5 @@ export function setup(world: Partial<World> & { directory: string }) {
       ...options
     }).pipe(Effect.provide(layer))
 
-  return { apiCalls, calls, inspect, layer, lines, run }
+  return { apiCalls, calls, entries, inspect, layer, lines, run }
 }

@@ -189,6 +189,39 @@ test('says what --take-over replaces', () => {
   ).toEqual('acme.dev\n  - remove routing rule: a@acme.dev → drop')
 })
 
+const hostile = '\x1b[2J‮'
+
+test('prints no control characters from Cloudflare or the API', () => {
+  const text = renderPlan(
+    {
+      app: 'unchanged',
+      cloudflare: [
+        {
+          _tag: 'ReplaceMxRecords',
+          domain,
+          records: [{ host: `mx${hostile}.evil.net`, id: 'r', priority: 1 }]
+        },
+        {
+          _tag: 'RemoveRoutingRules',
+          domain,
+          rules: [{ description: `rule${hostile}`, id: 'a' }]
+        },
+        { _tag: 'UpdateAccessPolicy', add: [], remove: [sam] }
+      ],
+      currentPeople: [{ email: sam, name: `Sam${hostile}` }],
+      mail: [{ _tag: 'RemovePerson', email: sam }],
+      resources: []
+    },
+    config
+  )
+
+  expect(text.includes('\x1b')).toEqual(false)
+  expect(text.includes(String.fromCharCode(0x202e))).toEqual(false)
+  expect(text).toContain('Sam?[2J?')
+  expect(text).toContain('mx?[2J?.evil.net')
+  expect(text).toContain('- remove routing rule: rule?[2J?')
+})
+
 test('falls back to the email when the name of a removed person is unknown', () => {
   expect(
     renderPlan(

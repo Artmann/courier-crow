@@ -15,6 +15,7 @@ import {
 } from './cloudflare/cloudflare-client'
 import { resourceName } from './cloudflare/first-run'
 import { accountPermissions, zonePermissions } from './permissions'
+import { printable } from './printable'
 import {
   accessPolicyChange,
   DeployBlocked,
@@ -196,6 +197,7 @@ export function buildPlan(
           const tokens = yield* cloudflare.serviceTokens()
           const other = tokens
             .map((token) => token.name.match(/^mailbox deploy (.+)$/)?.[1])
+            .map((found) => (found === undefined ? undefined : printable(found)))
             .find(
               (found) => found !== undefined && found !== config.app.hostname
             )

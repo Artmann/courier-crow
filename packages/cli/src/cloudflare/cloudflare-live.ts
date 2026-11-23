@@ -5,6 +5,7 @@ import {
   HttpClientResponse
 } from 'effect/http'
 
+import { printable } from '../printable'
 import { Cloudflare, CloudflareError } from './cloudflare-client'
 import { accessMethods } from './cloudflare-live-access'
 import { accountMethods } from './cloudflare-live-account'
@@ -118,7 +119,7 @@ export function readCloudflareResponse<Value extends Schema.Constraint>(
       return yield* new CloudflareError({
         kind: 'other',
         message: `Cloudflare answered with HTTP ${response.status}${
-          first === undefined ? '' : `: ${first}`
+          first === undefined ? '' : `: ${printable(first)}`
         }. Try again in a moment.`
       })
     }
@@ -183,7 +184,7 @@ export function CloudflareLive(
             (error) =>
               new CloudflareError({
                 kind: 'other',
-                message: `Could not reach Cloudflare: ${error.message}. Check your network connection and try again.`
+                message: `Could not reach Cloudflare: ${printable(error.message)}. Check your network connection and try again.`
               })
           ),
           Effect.flatMap(readCloudflareResponse(schema, interpret)),

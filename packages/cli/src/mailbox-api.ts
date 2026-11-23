@@ -9,6 +9,8 @@ import {
 } from 'effect/http'
 import type { HttpClientError } from 'effect/http'
 
+import { printable } from './printable'
+
 export class MailboxApiError extends Schema.TaggedError<MailboxApiError>()(
   'MailboxApiError',
   { message: Schema.String }
@@ -334,7 +336,7 @@ export function readMailboxApiResponse<Value extends Schema.Constraint>(
       const detail = decodeErrorBody(body)
 
       return yield* Option.isSome(detail) && response.status < 500
-        ? new MailboxApiError({ message: detail.value.message })
+        ? new MailboxApiError({ message: printable(detail.value.message) })
         : notAnswering(hostname, response.status)
     }
 
@@ -360,9 +362,9 @@ export function isNotDeployed(error: HttpClientError.HttpClientError): boolean {
 function shortReason(error: HttpClientError.HttpClientError): string {
   const cause: unknown = error.reason._tag === 'TransportError' ? error.reason.cause : undefined
 
-  return cause instanceof Error && cause.message !== ''
-    ? cause.message
-    : error.message
+  return printable(
+    cause instanceof Error && cause.message !== '' ? cause.message : error.message
+  )
 }
 
 type Reply<Value> = { _tag: 'NotDeployed' } | { _tag: 'Reply'; value: Value }

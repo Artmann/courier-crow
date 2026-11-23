@@ -250,6 +250,15 @@ test('passes our own JSON error message through', async () => {
   ).toEqual(new MailboxApiError({ message: 'Not allowed.' }))
 })
 
+test('prints no control characters from our error message', async () => {
+  expect(
+    await fails(
+      api(() => json(403, { message: 'No\x1b[2J‮.' })).layer,
+      (service) => service.version()
+    )
+  ).toEqual(new MailboxApiError({ message: 'No?[2J?.' }))
+})
+
 test('maps a state of the wrong shape to a MailboxApiError', async () => {
   expect(
     (

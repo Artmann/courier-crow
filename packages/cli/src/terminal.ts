@@ -28,11 +28,18 @@ export interface TerminalFakeOptions {
   stdoutIsTerminal?: boolean
 }
 
-// `lines` collects what was printed and what was asked, in order. A question
-// is recorded as `? <question>`.
+export interface TerminalEntry {
+  stream: 'stderr' | 'stdout'
+  text: string
+}
+
+// `lines` collects what was printed, warned and asked, in order. A question is
+// recorded as `? <question>`. `entries` tells which stream each went to: print
+// and questions are stdout, warn is stderr.
 export function TerminalFake(
   options: TerminalFakeOptions = {},
-  lines: string[] = []
+  lines: string[] = [],
+  entries: TerminalEntry[] = []
 ): Layer.Layer<Terminal> {
   const answers = [...(options.answers ?? [])]
 
@@ -42,6 +49,7 @@ export function TerminalFake(
       ask: (question) =>
         Effect.sync(() => {
           lines.push(`? ${question}`)
+          entries.push({ stream: 'stdout', text: `? ${question}` })
           options.onAsk?.()
 
           return answers.shift() ?? ''
@@ -49,46 +57,59 @@ export function TerminalFake(
       print: (text) =>
         Effect.sync(() => {
           lines.push(text)
+          entries.push({ stream: 'stdout', text })
         }),
       stdinIsTerminal: options.stdinIsTerminal ?? true,
       stdoutIsTerminal: options.stdoutIsTerminal ?? true,
       warn: (text) =>
         Effect.sync(() => {
           lines.push(text)
+          entries.push({ stream: 'stderr', text })
         })
     })
   )
 }
 
+export interface AskStreams {
+  input: NodeJS.ReadableStream
+  output: NodeJS.WritableStream
+  // Ctrl+C is a key, not a signal, only on a terminal.
+  terminal?: boolean
+}
+
+// Asks one question. A closed input and Ctrl+C answer with an empty string
+// instead of waiting for ever.
+export function askLine(
+  question: string,
+  streams: AskStreams = { input: process.stdin, output: process.stdout }
+): Promise<string> {
+  return new Promise<string>((resolve) => {
+    const lines = createInterface({
+      input: streams.input,
+      output: streams.output,
+      ...(streams.terminal === undefined ? {} : { terminal: streams.terminal })
+    })
+    let answered = false
+
+    const finish = (answer: string) => {
+      if (!answered) {
+        answered = true
+        resolve(answer)
+      }
+
+      lines.close()
+    }
+
+    lines.on('close', () => finish(''))
+    lines.on('SIGINT', () => finish(''))
+    lines.question(`${question} `, finish)
+  })
+}
+
 export const TerminalLive: Layer.Layer<Terminal> = Layer.succeed(
   Terminal,
   Terminal.of({
-    // A closed input and Ctrl+C answer with an empty string instead of
-    // waiting for ever.
-    ask: (question) =>
-      Effect.promise(
-        () =>
-          new Promise<string>((resolve) => {
-            const lines = createInterface({
-              input: process.stdin,
-              output: process.stdout
-            })
-            let answered = false
-
-            const finish = (answer: string) => {
-              if (!answered) {
-                answered = true
-                resolve(answer)
-              }
-
-              lines.close()
-            }
-
-            lines.on('close', () => finish(''))
-            lines.on('SIGINT', () => finish(''))
-            lines.question(`${question} `, finish)
-          })
-      ),
+    ask: (question) => Effect.promise(() => askLine(question)),
     print: (text) =>
       Effect.sync(() => {
         console.log(text)

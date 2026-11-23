@@ -90,6 +90,14 @@ test('maps other statuses to other and keeps the Cloudflare message', async () =
   )
 })
 
+test('prints no control characters from a Cloudflare error message', async () => {
+  expect(
+    (await readFailure(500, { errors: [{ message: 'bad\x1b[2J‮' }] })).message
+  ).toEqual(
+    'Cloudflare answered with HTTP 500: bad?[2J?. Try again in a moment.'
+  )
+})
+
 test('maps a body of the wrong shape to other', async () => {
   expect(await readFailure(200, { result: 'nope' })).toEqual(
     new CloudflareError({

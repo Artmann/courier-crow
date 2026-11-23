@@ -23,6 +23,7 @@ import { MailboxApi, MailboxApiError } from './mailbox-api'
 import { buildPlan, missingPermissionMessage } from './plan'
 import type { DeployPlan } from './plan'
 import { accountPermissions } from './permissions'
+import { printable } from './printable'
 import { renderPlan } from './render'
 import { Terminal } from './terminal'
 import { Wrangler, WranglerError } from './wrangler'
@@ -101,12 +102,15 @@ function changedWhileConfirming(domain: DomainName): string {
   return `${domain} changed while you were confirming: new MX records or routing rules appeared. Run deploy --take-over again to see and confirm them.`
 }
 
-function sessionsNotEnded(email: string, forbidden: boolean): string {
-  const needs = forbidden
-    ? ` (the API token needs ${accountPermissions.accessOrganization})`
-    : ''
+// `reason` is the text of Cloudflare's error, when the cause is not a missing
+// permission.
+function sessionsNotEnded(email: string, reason: string | undefined): string {
+  const needs =
+    reason === undefined
+      ? ` (the API token needs ${accountPermissions.accessOrganization})`
+      : `: ${printable(reason)}`
 
-  return `Could not end ${email}'s open sessions${needs}. They lose access to mail now, but stay signed in to the app until their session expires.`
+  return `Could not end ${printable(email)}'s open sessions${needs}. They lose access to mail now, but stay signed in to the app until their session expires.`
 }
 
 function sendingNotSetUp(domain: DomainName, accountId: string): string {
@@ -247,7 +251,12 @@ export function deploy(
       for (const email of removed) {
         yield* cloudflare.revokeAccessSessions(email).pipe(
           Effect.catch((error) =>
-            warn(sessionsNotEnded(email, error.kind === 'forbidden'))
+            warn(
+              sessionsNotEnded(
+                email,
+                error.kind === 'forbidden' ? undefined : error.message
+              )
+            )
           )
         )
       }

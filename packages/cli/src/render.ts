@@ -2,6 +2,7 @@ import type { Change, MailConfig } from '@mailbox/core'
 
 import type { CloudflareChange } from './cloudflare/cloudflare-state'
 import type { AppResource, DeployPlan } from './plan'
+import { printable } from './printable'
 
 function compare(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0
@@ -111,7 +112,11 @@ function mailLine(
 function section(title: string, lines: readonly string[]): string[] {
   return lines.length === 0
     ? []
-    : [[title, ...lines.map((line) => `  ${line}`)].join('\n')]
+    : [
+        [title, ...lines.map((line) => `  ${line}`)]
+          .map((line) => printable(line))
+          .join('\n')
+      ]
 }
 
 export function renderPlan(plan: DeployPlan, config: MailConfig): string {

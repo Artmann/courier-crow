@@ -1,6 +1,7 @@
 import type { DomainName, EmailAddress } from '@mailbox/core'
 import { Schema } from 'effect'
 
+import { printable } from '../printable'
 import type { MxRecord, RoutingRule } from './cloudflare-client'
 
 export interface DomainSetup {
@@ -42,7 +43,9 @@ export function existingSetupMessage(setup: DomainSetup): string {
   const consequences: string[] = []
 
   if (setup.foreignMxHosts.length > 0) {
-    parts.push(`MX records pointing to ${setup.foreignMxHosts.join(', ')}`)
+    parts.push(
+      `MX records pointing to ${setup.foreignMxHosts.map(printable).join(', ')}`
+    )
     consequences.push('move incoming mail to Mailbox')
   }
 

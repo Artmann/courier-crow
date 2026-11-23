@@ -786,14 +786,76 @@ test('names the permission only when the sessions call was forbidden', async () 
       accessPolicyEmails: [chris, sam, old],
       domains: settledDomains,
       failures: {
-        revokeAccessSessions: new CloudflareError({ kind: 'other', message: 'Boom.' })
+        revokeAccessSessions: new CloudflareError({
+          kind: 'other',
+          message: 'Boom\x1b[2J'
+        })
       }
     }
   })
 
   expect((await Effect.runPromise(run(config))).warnings).toEqual([
-    "Could not end old@example.com's open sessions. They lose access to mail now, but stay signed in to the app until their session expires."
+    "Could not end old@example.com's open sessions: Boom?[2J. They lose access to mail now, but stay signed in to the app until their session expires."
   ])
+})
+
+test('sends warnings to stderr and plan lines to stdout', async () => {
+  const { entries, run } = world({
+    api: { state: Option.some(withOld), version: Option.some(packageJson.version) },
+    cloudflare: {
+      accessApplications: {
+        [hostname]: { audience: 'a', id: 'application-0' }
+      },
+      accessPolicyEmails: [chris, sam, old],
+      domains: settledDomains,
+      failures: { revokeAccessSessions: forbidden }
+    }
+  })
+
+  await Effect.runPromise(run(config))
+
+  expect(entries.filter((entry) => entry.stream === 'stderr')).toEqual([
+    { stream: 'stderr', text: sessionsForbidden }
+  ])
+  expect(entries[0]?.stream).toEqual('stdout')
+  expect(
+    entries.some((entry) => entry.stream === 'stdout' && entry.text === sessionsForbidden)
+  ).toEqual(false)
+})
+
+test('declining the second question revokes nothing and posts nothing', async () => {
+  const { apiCalls, calls, lines, run } = world({
+    api: { state: Option.some(withOld), version: Option.none() },
+    cloudflare: {
+      accessApplications: {
+        [hostname]: { audience: 'a', id: 'application-0' }
+      }
+    },
+    stateNeedsDeploy: true,
+    terminal: { answers: ['yes', 'no'] }
+  })
+  const result = await Effect.runPromise(run(config, { yes: false }))
+
+  expect(result.applied).toEqual(false)
+  expect(lines.at(-1)).toContain('Stopped.')
+  expect(calls.some((call) => call.startsWith('revokeAccessSessions'))).toEqual(false)
+  expect(calls.some((call) => call.startsWith('applyChanges'))).toEqual(false)
+  expect(apiCalls.appliedChanges).toEqual([])
+})
+
+test('prints no control characters from the hostname in a token name', async () => {
+  const { run } = world({
+    cloudflare: {
+      serviceTokens: [
+        { clientId: 'c', id: 'token-7', name: 'mailbox deploy old\x1b[2J.acme.dev' }
+      ],
+      workers: ['mailbox']
+    }
+  })
+
+  expect(
+    (await Effect.runPromise(Effect.flip(run(config)))).message
+  ).toContain('deployed at old?[2J.acme.dev.')
 })
 
 // --- take-over check for every domain --------------------------------------

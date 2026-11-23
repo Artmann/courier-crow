@@ -210,6 +210,17 @@ test('blocks a domain with an existing mail setup', async () => {
   )
 })
 
+test('prints no control characters from an MX host', async () => {
+  expect(
+    (
+      await failure(
+        { domains: { 'acme.dev': { foreignMxHosts: ['a\x1b[2J‮.net'] } } },
+        {}
+      )
+    ).message
+  ).toContain('pointing to a?[2J?.net.')
+})
+
 test('blocks with only MX records', async () => {
   expect(
     await failure(
