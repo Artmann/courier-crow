@@ -12,7 +12,8 @@
     "@effect/sql-d1": "4.1.5",
     "@effect/sql-sqlite-bun": "4.1.5",
     "@mailbox/core": "workspace:*",
-    "effect": "^4.1.5"
+    "effect": "^4.1.5",
+    "postal-mime": "^4.2.1"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "latest"

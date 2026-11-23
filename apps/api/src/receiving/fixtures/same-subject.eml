@@ -1,0 +1,9 @@
+From: Stripe <support@stripe.com>
+To: hello@acme.dev
+Subject: Your receipt
+Message-ID: <receipt-3@stripe.com>
+Date: Mon, 23 Nov 2026 11:00:00 +0000
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+A separate conversation with the same subject.

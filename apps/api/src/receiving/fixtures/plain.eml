@@ -1,0 +1,11 @@
+Return-Path: <support@stripe.com>
+Authentication-Results: mx.cloudflare.net; dkim=pass header.d=stripe.com; spf=pass smtp.mailfrom=stripe.com; dmarc=pass header.from=stripe.com
+From: Stripe <support@stripe.com>
+To: Hello <hello+news@acme.dev>
+Subject: Your receipt
+Message-ID: <receipt-1@stripe.com>
+Date: Mon, 23 Nov 2026 09:00:00 +0000
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Thanks for your payment.

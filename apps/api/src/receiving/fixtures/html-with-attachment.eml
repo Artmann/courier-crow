@@ -1,0 +1,19 @@
+From: Stripe <support@stripe.com>
+To: hello@acme.dev
+Subject: Invoice attached
+Message-ID: <invoice-1@stripe.com>
+Date: Mon, 23 Nov 2026 13:00:00 +0000
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="outer"
+
+--outer
+Content-Type: text/html; charset=utf-8
+
+<p>Your <b>invoice</b> is attached.</p>
+--outer
+Content-Type: application/pdf; name="invoice.pdf"
+Content-Disposition: attachment; filename="invoice.pdf"
+Content-Transfer-Encoding: base64
+
+SGVsbG8gUERG
+--outer--
