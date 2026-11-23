@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'bun:test'
+import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { useLocation } from 'react-router'
+
+import type { MailboxSummary } from '../api/types'
+import { renderWithProviders } from '../test-utils'
+import { groupByDomain, MailboxSwitcher } from './mailbox-switcher'
+
+const mailboxes: MailboxSummary[] = [
+  { address: 'support@other.io', state: 'active', unreadCount: 1 },
+  { address: 'old@acme.dev', state: 'archived', unreadCount: 0 },
+  { address: 'hello@acme.dev', state: 'active', unreadCount: 3 },
+  { address: 'billing@acme.dev', state: 'active', unreadCount: 0 }
+]
+
+function Location() {
+  return <p data-testid="location">{useLocation().pathname}</p>
+}
+
+describe('groupByDomain', () => {
+  it('sorts domains and mailboxes alphabetically with archived last', () => {
+    expect(groupByDomain(mailboxes)).toEqual([
+      {
+        domain: 'acme.dev',
+        mailboxes: [
+          { address: 'billing@acme.dev', state: 'active', unreadCount: 0 },
+          { address: 'hello@acme.dev', state: 'active', unreadCount: 3 },
+          { address: 'old@acme.dev', state: 'archived', unreadCount: 0 }
+        ]
+      },
+      {
+        domain: 'other.io',
+        mailboxes: [
+          { address: 'support@other.io', state: 'active', unreadCount: 1 }
+        ]
+      }
+    ])
+  })
+})
+
+describe('MailboxSwitcher', () => {
+  it('lists mailboxes grouped by domain with unread counts', () => {
+    renderWithProviders(
+      <MailboxSwitcher currentAddress="hello@acme.dev" mailboxes={mailboxes} />
+    )
+
+    const groups = screen.getAllByRole('group')
+
+    expect(groups.map((group) => group.getAttribute('aria-label'))).toEqual([
+      'acme.dev',
+      'other.io'
+    ])
+
+    const acme = within(groups[0] as HTMLElement)
+    const links = acme.getAllByRole('link')
+
+    expect(links.map((link) => link.textContent)).toEqual([
+      'billing',
+      'hello3',
+      'oldArchived'
+    ])
+    expect(links.map((link) => link.getAttribute('aria-label'))).toEqual([
+      'billing@acme.dev',
+      'hello@acme.dev, 3 unread',
+      'old@acme.dev, archived'
+    ])
+    expect(
+      screen.getByRole('link', { name: /hello@acme.dev/ }).getAttribute('aria-current')
+    ).toEqual('page')
+  })
+
+  it('navigates to the chosen mailbox', async () => {
+    renderWithProviders(
+      <>
+        <MailboxSwitcher currentAddress="hello@acme.dev" mailboxes={mailboxes} />
+        <Location />
+      </>
+    )
+
+    await userEvent.click(screen.getByRole('link', { name: /support@other.io/ }))
+
+    expect(screen.getByTestId('location').textContent).toEqual(
+      '/support@other.io'
+    )
+  })
+})
