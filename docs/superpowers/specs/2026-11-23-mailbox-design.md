@@ -4,7 +4,7 @@
 
 Email is a recurring hurdle for side projects. Each project needs mailboxes, transactional mail and some outreach, and the usual answer is several paid services (Google Workspace per seat, a transactional provider, a mailbox API). The goal is a TypeScript library, in the style of SST or Alchemy, where one repo declares domains, mailboxes, people, templates and sequences, and a `deploy` command makes it real in the owner's own Cloudflare account for about $5 a month.
 
-This document is the design for the whole product and the scope for the first slice. It has not been built yet. The repo today is a bare `bun init` (`index.ts`, `package.json`, `tsconfig.json`, `AGENTS.md`).
+This document is the design for the whole product and the scope for the first slice. Slice 1 is built on the branch `mailboxes-slice-1`, but it has not run against a real Cloudflare account yet: the spike (Build order, step 0) is still open, and its questions are listed under "Open questions for the Cloudflare spike". Where building changed the design, the text below says what was built, and "Changes made while building" at the end lists each change with its reason.
 
 ## Decisions made with Chris
 
@@ -114,12 +114,12 @@ packages/
 
 Names follow how people talk about mail.
 
-- **MailDomain**: a domain we receive and send for. States: `pending` (DNS not verified), `active`.
-- **Mailbox**: an address on a domain (`hello@acme.dev`). States: `active`, `archived`. Archived mailboxes keep their mail and reject new mail.
+- **MailDomain**: a domain we receive and send for. It has one state, `active`: a domain row exists while the domain is in the config. Whether its DNS and sending are set up is Cloudflare's state, which `plan` reads.
+- **Mailbox**: an address on a domain (`hello@acme.dev`). States: `active`, `archived`. An archived mailbox keeps its mail, rejects new mail, and is read-only: the people who still have access can read it, and nothing can be drafted, uploaded, sent, retried or discarded in it.
 - **Person**: someone who can sign in, identified by their personal email.
-- **MailboxAccess**: a person may open a mailbox.
-- **Thread**: messages grouped by `Message-ID`, `In-Reply-To` and `References`. Has `read`/`unread` and `open`/`archived` per mailbox.
-- **Message**: a discriminated union. `ReceivedMessage` | `Draft` | `QueuedMessage` | `SentMessage` | `FailedMessage` (with the reason). Only a `Draft` can be sent. Only a `FailedMessage` can be retried.
+- **MailboxAccess**: a person may open a mailbox. Archiving a mailbox keeps the access of people who are still in the config. Removing a person takes their access away everywhere.
+- **Thread**: messages grouped by `Message-ID`, `In-Reply-To` and `References`. Has `read`/`unread` and `open`/`archived` per mailbox. A draft never moves its thread to the top or reopens it.
+- **Message**: a discriminated union. `ReceivedMessage` | `Draft` | `QueuedMessage` | `SentMessage` | `FailedMessage` (with the reason). Only a `Draft` can be sent or discarded. Only a `FailedMessage` can be retried. Drafts in a shared mailbox are shared: everyone with access sees them, can edit, send or discard them, and the sender name is the person who presses Send.
 - **Attachment**: metadata in D1, bytes in R2.
 
 Addresses, domain names and ids are branded types built with Effect Schema.
@@ -127,23 +127,42 @@ Addresses, domain names and ids are branded types built with Effect Schema.
 ### Receiving mail (`apps/api`)
 
 1. Email Routing has one catch-all rule per domain that sends to the API Worker's `email()` handler.
-2. The handler looks up the recipient, ignoring case and any `+tag` part. Unknown or archived mailbox: `setReject('No such mailbox: <address>')` so the sender gets a bounce. Cloudflare picks the SMTP code. A message addressed to two of our mailboxes arrives once per recipient and is stored in each.
-3. Store the raw message in R2 first, then parse it (postal-mime) and write the message, thread and attachment rows to D1. If parsing fails, keep the raw message and store a row marked unparsed so the UI can still show it and offer the raw download.
-4. If storing in R2 fails, the sending server must be told to retry. Whether a thrown error does this is not documented, so it is tested in the spike (see Build order) before the handler is written.
+2. The handler looks up the recipient, ignoring case and any `+tag` part. Unknown or archived mailbox: `setReject('No such mailbox: <address>')` so the sender gets a bounce. A recipient that is not an address is echoed as it came. A message over 25 MiB is rejected with `Message is larger than 25 MiB`. Cloudflare picks the SMTP code. A message addressed to two of our mailboxes arrives once per recipient and is stored in each.
+3. Store the raw message in R2 first, under a key made from a hash of its content, then parse it (postal-mime) and write the message, thread and attachment rows to D1. If parsing fails, keep the raw message and store a row marked unparsed so the UI can still show it and offer the raw download. The `Reply-To` addresses (at most 20, each checked) are stored; a reply goes to the first one, or to `From` when there is none.
+4. If storing in R2 or D1 fails, the handler throws, so the sending server is told to retry. That a thrown error does this is still to be confirmed in the spike.
 
-SPF, DKIM and DMARC results from the headers are stored and shown on the message. There is no spam filter in slice 1. This is a known gap.
+SPF, DKIM and DMARC results are read only from the `Authentication-Results` header that Cloudflare's receiving servers add, recognised by its host name (`AUTHENTICATION_HOST` in the Worker config). That host name is not known until the spike, so the variable is empty and every message shows `Not checked`. This is a known gap; once the name is known it is set in the config, with no code change. There is no spam filter in slice 1. This is a known gap.
+
+### Storage without transactions
+
+D1 has no transactions. Every write path is ordered so a failure at any step leaves nothing visible that is wrong, and running it again completes it. For a message: raw bytes in R2, then the thread row (invisible until it has a message), then the attachment rows, then the message row, which is the commit marker. Every read needs a message row. The thread's time and flags are updated last, and a flag on the message row says whether that happened, so a retry or a duplicate delivery finishes it. Header values that are stored are capped (subject 1000 characters, 200 recipients, 50 references, sender name, `In-Reply-To` and authentication results 998 characters, text and HTML 500 KB) so a row stays under D1's row limit.
+
+Mail rows are deleted in four places only, and `deploy` is not one of them:
+
+1. `mailbox purge <address>`: an archived mailbox and all its mail, from the terminal, after typing the address.
+2. The empty thread and attachment rows of a save that lost a race to a duplicate.
+3. The uploads a draft lets go of.
+4. A discarded draft, only while it is a draft: its attachments and their files, then the message row, then its thread if nothing is left in it.
+
+The last three only ever delete what was never committed as mail. Config rows (domains, people, access) are deleted when the config says so.
 
 ### Sending mail
 
-Compose and reply create a `Draft`, then send through the `send_email` binding. The sender is an Effect service (`MailSender`) with one Cloudflare implementation, so slice 3 can add another. Outbound messages set `In-Reply-To` and `References` so threads hold together on the other side. We store the `messageId` that `send()` returns and thread on it. The From address must be a mailbox the person has access to, and the display name is the person's name.
+Compose and reply create a `Draft` on the first change and save it as the person types, then send through the `send_email` binding. The sender is an Effect service (`MailSender`) with one Cloudflare implementation, so slice 3 can add another. Outbound messages set `In-Reply-To` and `References` so threads hold together on the other side. `References` carries the first id and the last 10, which RFC 5322 allows, so a long thread cannot make the header too long; it is sent even when the parent has no id. We store the `messageId` that `send()` returns and thread on it. The From address must be an active mailbox the person has access to, and the display name is the person's name. The 25 MiB limit counts attachments at their base64 size (4 bytes for every 3), in the API and in the web app.
 
-Bounces that arrive after sending: if Cloudflare exposes delivery events through an API or binding, a `SentMessage` that bounces becomes a `FailedMessage` with the reason. If it does not, this is a known gap in slice 1 and the UI says "Sent" means "accepted by Cloudflare". (My call. The spike finds out which.)
+A draft can be discarded (`DELETE /api/drafts/:id`) by anyone with access, while it is a draft and the mailbox is active. A draft that was claimed for sending answers `This message was already sent and can no longer be discarded.`
+
+Send claims the draft (draft to queued) with one conditional update, so pressing Send twice sends once. A send can end without knowing whether Cloudflare took the message (a timeout, a network error). The message is then failed and marked uncertain, and Retry asks first: the API answers 409 with `This message may already have been sent. Check with the recipient, then confirm to send it again.` until the retry is confirmed. A definite refusal is retried without asking.
+
+Bounces that arrive after sending are not shown in slice 1. It is a known gap: the spike finds out whether Cloudflare exposes delivery events. The UI says what "Sent" means: the confirmation reads `Sent. Cloudflare accepted it for delivery. If it bounces, the bounce is not shown here.` and a sent message carries a `Sent` label whose title is `Accepted by Cloudflare for delivery`.
 
 ### Sign-in and access
 
 Cloudflare Access sits in front of the web UI and API. It is free for up to 50 users and means we write no password or session code. The API verifies the Access JWT, maps its email to a `Person`, and checks `MailboxAccess` on every request. `deploy` syncs the list of allowed emails to the Access policy. (My call. The alternative is our own magic-link sign-in, which is more code to get right.)
 
-The web UI and the API are served from one hostname (`app.hostname` in the config) so there is one Access application and no CORS. The Access session is set long (a month) and the UI sends the reader to sign in again when a request comes back as a login redirect. The CLI's admin endpoint is reached with an Access service token.
+The web UI and the API are served from one hostname (`app.hostname` in the config) so there is one Access application and no CORS. The Access session is set long (a month) and the UI sends the reader to sign in again when a request comes back as a login redirect; an upload that fails as a network error asks `/api/me` to tell an expired session from being offline. The CLI's admin endpoint is reached with an Access service token, identified by its client id.
+
+The Access cookie is `SameSite=Lax`, and the Worker refuses any API request other than GET whose `Sec-Fetch-Site` header is `cross-site`, so another site cannot make a signed-in browser change something. A request without the header (the CLI) passes.
 
 ### Web UI (`apps/web`)
 
@@ -163,39 +182,76 @@ Phone                          Desktop
 └──────────────────────┘
 ```
 
-Screens: mailbox switcher, thread list (unread, archived filter, search), thread view with attachments, compose and reply. Search uses D1 full-text search over subject, sender and body text. HTML mail is shown in a sandboxed iframe with remote images blocked until the reader allows them.
+Screens: mailbox switcher, thread list (unread, archived filter, search), thread view with attachments, compose and reply. Search uses D1 full-text search over subject, sender and body text. Mailbox addresses in the URL match in any case. Compose and reply have Send, Close and Discard; Discard asks first when the draft has text or an attachment. A draft of a thread can be edited or discarded from its row.
+
+HTML mail is prepared in the page, because the frame runs no scripts, in layers:
+
+1. `<style>` blocks lose the `<!--` and `-->` markers that Outlook and newsletters wrap them in; a block that still holds a `<` is dropped.
+2. DOMPurify, HTML profile only: no svg, math, template, forms, frames, scripts, meta, base or link, and no shadow-root attributes.
+3. Our own pass: links must be absolute `http`, `https` or `mailto` and open in a new tab without an opener; images keep only `https` (after the reader allows images) or `data:image` sources; remote references in CSS are blanked. The two passes run until the result stops changing, or the message is shown as text.
+4. A Content-Security-Policy and `referrer=no-referrer` meta inside the document.
+5. A sandboxed iframe (`allow-popups allow-popups-to-escape-sandbox`, no scripts, no same origin).
+6. App-level headers from `_headers` on the static assets.
+
+Remote images stay blocked until the reader allows them.
+
+Text that could not be saved (the last save failed, or the session expired and the page reloads) is kept in `sessionStorage`, at most 10 entries, and offered again with Reopen draft and Discard. In an archived mailbox it is shown read-only, to be copied, with Discard. A From mailbox that is archived while the form is open stays shown as `(archived)` and Send is disabled.
 
 ### `mailbox plan` and `mailbox deploy` (`packages/cli`)
 
 1. Load and validate `mail.config.ts` with Effect Schema.
-2. Deploy the app with Wrangler if it is missing or the library version changed. The CLI package ships the prebuilt bundles and Wrangler config. On first run the CLI creates the D1 database and R2 bucket, runs migrations, and creates the Access application and service token. Later runs apply new migrations.
+2. Deploy the app with Wrangler if it is missing or its build changed. `bun run build` in the repository builds the web app, the Worker and `packages/cli/bundle/`, which holds both, the migrations, the Wrangler config and `version.json`: a build id made of the CLI version and a hash of the Worker, the web files and the migrations. Deploy fills that id into the Worker's `APP_VERSION` and compares it with what the running app answers. On first run the CLI creates the D1 database and R2 bucket, runs migrations, and creates the Access application and service token (stored in `.mailbox/credentials.json` next to the config, which is added to `.gitignore`). Later runs apply new migrations.
 3. Read current state: Cloudflare (zone, Email Routing, sending domain, Access policy) and our API (domains, mailboxes, people, access).
 4. Print the difference. `plan` stops here.
 5. Apply: enable Email Routing and its MX and SPF records, onboard the sending domain and its DKIM records, set the catch-all rule, update the Access policy, then upsert domains, mailboxes, people and access through an admin endpoint protected by a deploy token.
 
 Removal rules:
-- A mailbox removed from the config is archived, never deleted. Deleting mail needs an explicit `mailbox purge <address>` with confirmation.
-- A domain removed from the config stops receiving (routing rule removed) and its mailboxes are archived.
-- A person removed from the config loses access at once.
+- A mailbox removed from the config is archived, never deleted. The people who are still in the config keep reading it. Deleting mail needs an explicit `mailbox purge <address>` with confirmation.
+- A domain removed from the config stops receiving (catch-all rule removed) and its mailboxes are archived. The domain row goes; the archived mailboxes and their mail stay.
+- A person removed from the config loses access at once: their access rows are revoked first, in their own batch, and their open Access sessions are ended as far as the token allows.
+- `mail.config.ts` needs at least one person. Domains and mailboxes may be empty.
 
-Domains that already have mail set up: if the domain has MX records or Email Routing rules that we did not create, `deploy` stops and lists them. `--take-over` replaces them. Old mail from the previous provider is not imported in slice 1. (My call.)
+Domains that already have mail set up: if the domain has MX records or Email Routing rules that we did not create, `deploy` stops and lists them. `--take-over` deletes exactly the records and rules that the plan showed, by id, and stops if new ones appeared while the person was confirming. The same flag replaces a Worker named `mailbox` that is not ours. Old mail from the previous provider is not imported in slice 1. (My call.)
 
-If onboarding a sending domain cannot be done through the API, `deploy` prints the one dashboard step with a direct link and waits until the domain verifies. This is the only allowed exception to "no dashboard clicking".
+Onboarding a sending domain is tried through the API. If it fails, `deploy` prints a warning with a direct link to the one dashboard step and goes on: receiving works without sending. The next `deploy` tries again. This is the only allowed exception to "no dashboard clicking".
 
 ### Error messages
 
 | Situation | Message |
 |---|---|
 | Domain not on Cloudflare | `acme.dev is not a zone in this Cloudflare account. Add the domain to Cloudflare and point its nameservers there, then run deploy again.` |
-| Token missing scope | `The Cloudflare API token cannot edit Email Routing for acme.dev. Create a token with Zone > Email Routing Rules > Edit and Email Sending > Edit, and set CLOUDFLARE_API_TOKEN.` |
-| Existing mail setup | `acme.dev already has MX records pointing to <host> and 2 Email Routing rules. Deploying would move incoming mail to Mailbox and replace those rules. Run deploy with --take-over to continue.` |
-| Too many recipients | `This message has 62 recipients. The limit is 50. Remove some recipients or send it in two parts.` |
-| Daily sending quota reached | `Cloudflare's daily sending limit for this account is reached. The message is saved under Failed. Retry tomorrow, or ask Cloudflare to raise the limit.` |
+| Token missing a zone permission | `The Cloudflare API token is missing a permission for acme.dev. It needs Zone > DNS > Edit, Zone > Email Routing Rules > Edit, Zone > Email Sending > Edit and Zone > Workers Routes > Edit. Update the token and run again.` |
+| Token missing an account permission | `The Cloudflare API token cannot manage <what> in this account. Add the permission <permission> to the token and run deploy again.` (D1, R2, Workers, Access applications and service tokens) |
+| Token cannot read the Access organization | `The Cloudflare API token cannot read the Access organization. Add the permission Account > Access: Organizations, Identity Providers, and Groups > Edit to the token and run deploy again.` |
+| Token or account id not set | `Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID before running mailbox. Create a token in the Cloudflare dashboard under My Profile > API Tokens with these permissions: <the full list>.` |
+| Account id wrong | `Cloudflare could not find the account (HTTP 404). Check CLOUDFLARE_ACCOUNT_ID.` |
+| Existing mail setup | `acme.dev already has MX records pointing to <host> and 2 Email Routing rules. Deploying would move incoming mail to Mailbox and replace those rules. Run deploy with --take-over to continue.` (singular forms, and only the parts that apply) |
+| Setup changed while confirming | `acme.dev changed while you were confirming: new MX records or routing rules appeared. Run deploy --take-over again to see and confirm them.` |
+| Old MX records cannot be removed | `The Cloudflare API token cannot remove the old MX records of acme.dev. Add the permission Zone > DNS > Edit to the token and run deploy again.` |
+| A Worker named mailbox that is not ours | `A Worker named mailbox already exists in this account and is not a Mailbox app. Deploying would replace it. Run deploy with --take-over to replace it, or rename that Worker.` |
+| app.hostname changed | `A Mailbox app is already deployed at <old hostname>. Changing app.hostname moves the app; run deploy with --take-over to replace the Worker and set up <new hostname>.` |
+| App not built (source checkout) | `The mailbox app has not been built yet. Run bun run build in the mailbox repository, then run deploy again.` |
+| App incomplete (installed package) | `The mailbox package is incomplete (missing <path>). Reinstall it and run deploy again.` |
+| Sending not onboarded (warning) | `Sending is not set up for acme.dev yet. Receiving works. Finish the step at https://dash.cloudflare.com/<account>/acme.dev/email/sending, then run deploy again.` |
+| Not on Workers Paid (warning) | `Sending mail needs the Workers Paid plan ($5 a month). Upgrade the account in the Cloudflare dashboard, then run deploy again. Receiving works without it.` |
 | Unknown person in mailbox | `Mailbox hello@acme.dev lists "sam", but there is no person named "sam" under people. Add them or remove the name.` |
-| Not on Workers Paid | `Sending mail needs the Workers Paid plan ($5 a month). Upgrade the account in the Cloudflare dashboard, then run deploy again. Receiving works without it.` |
+| Person listed twice | `Mailbox hello@acme.dev lists "sam" twice. Remove the duplicate.` |
+| Two people, one email | `People "chris" and "sam" both use chris@example.com. Give each person their own email.` |
+| No people | `mail.config.ts needs at least one person under people. Add yourself.` |
+| Config of the wrong shape | `The mail config has a problem at "<path>": <what>. Fix that entry and try again.` |
+| Signed in but not under people | `chris@other.com is not listed under people in mail.config.ts. Ask the owner to add you.` |
 | Send from mailbox without access | `You do not have access to billing@acme.dev. Ask the owner to add you to that mailbox in mail.config.ts.` |
-| Attachment too large | `This message is 31 MiB. The limit is 25 MiB. Remove an attachment or share a link instead.` |
+| Write in an archived mailbox | `hello@acme.dev is archived. Add it back to mail.config.ts and deploy before sending from it.` |
+| Request from another site | `This request came from another site and was refused.` |
+| Too many recipients | `This message has 62 recipients. The limit is 50. Remove some recipients or send it in two parts.` |
+| Attachment too large | `This message is 31 MiB. The limit is 25 MiB. Remove an attachment or share a link instead.` (the size as sent, base64 included) |
+| Received message over 25 MiB | `setReject('Message is larger than 25 MiB')` |
+| Daily sending quota reached | `Cloudflare's daily sending limit for this account is reached. The message is saved under Failed. Retry tomorrow, or ask Cloudflare to raise the limit.` |
+| Rate limited | `Cloudflare is limiting how fast this account can send. The message is saved under Failed. Wait a minute and retry.` |
 | Send failed | `The message to sam@lee.co was not sent: <provider reason>. It is saved under Failed. Open it and choose Retry.` |
+| Send outcome unknown | `We could not confirm that the message to sam@lee.co was sent. Check with the recipient before sending it again.` |
+| Retry of an uncertain send | `This message may already have been sent. Check with the recipient, then confirm to send it again.` |
+| Discard after the draft was sent | `This message was already sent and can no longer be discarded.` |
 
 ### Left to the builder
 
@@ -227,5 +283,47 @@ Before step 1, save this design to `docs/superpowers/specs/2026-11-23-mailbox-de
   3. Reply from the UI. It lands in the Gmail inbox, in the same thread, passing SPF and DKIM.
   4. Mail to an undeclared address bounces with `No such mailbox`.
   5. A person without access cannot see or send from a mailbox.
-  6. Remove a mailbox from the config and deploy. Its mail is still there, archived, and new mail to it bounces.
+  6. Remove a mailbox from the config and deploy. Its mail is still there and readable for its people, archived, nothing can be sent from it, and new mail to it bounces.
   7. Check the UI on a phone-sized screen.
+
+## Open questions for the Cloudflare spike
+
+Collected while building. Each is answered on a spare domain before the first real deploy, and the answer goes back into this document.
+
+1. Can one Worker both receive (`email()`) and send (`send_email`)?
+2. What does the sending server see when `email()` throws? Does it retry? (Storage failures throw today.)
+3. Can a sending domain be onboarded through the API, and does `GET /email/sending/subdomains` name the apex as the domain? If not, `OnboardSending` repeats on every plan and "a second plan shows no changes" fails.
+4. Can bounce or delivery events be read through an API or binding?
+5. Can Access applications and per-application policies be managed through the API as the CLI does it?
+6. Does Access accept an allow policy with an empty include?
+7. What SameSite value does `CF_Authorization` have by default, and does `same_site_cookie_attribute: 'lax'` take effect?
+8. The real authserv-id of Email Routing's `Authentication-Results` header (the value for `AUTHENTICATION_HOST`). Does Cloudflare strip a sender-supplied header that names that id, or put its own above it? Send a forged one and inspect the raw message.
+9. Does `send_email` accept `In-Reply-To` and `References`, `Uint8Array` attachment content, and what is the format of the returned `messageId`? What are the real error codes for the daily limit and the rate limit?
+10. What is the longest `References` header `send_email` accepts?
+11. The Email Routing MX host names; the token permissions that are actually needed (DNS read); what routing and catch-all reads return on a zone that never enabled Email Routing.
+12. The real Cloudflare error codes for an invalid token and for a missing permission.
+13. Does Workers static assets apply `_headers`? Check with `curl -I` after the first deploy.
+14. Do the D1 FTS5 triggers run under `wrangler d1 migrations apply`, and survive an export and import?
+15. Does the Workers Free CPU limit let `email()` hash and parse a 5 to 25 MiB message? The Workers Paid message says receiving works without it.
+
+## Changes made while building
+
+- MailDomain has one state, `active`: nothing ever wrote `pending`, and Cloudflare holds the DNS state.
+- Archived mailboxes keep the access of people still in the config: otherwise "archived mailboxes keep their mail" meant nobody could read it.
+- Drafts are shared and can be discarded: an abandoned compose otherwise left a permanent row for everyone.
+- Drafts do not move their thread: a draft is not news for the other people in the mailbox.
+- Replies go to the first `Reply-To` address: contact forms and lists send from a no-reply address.
+- The UI says what "Sent" means: bounces are not shown, so "Sent" only means Cloudflare accepted it.
+- Sending onboarding is a warning with a link, not a wait: receiving works without it, and the next deploy tries again.
+- SPF, DKIM and DMARC show `Not checked` until the receiving host name is configured: it is only known after the spike.
+- D1 has no transactions: writes are ordered and the message row is the commit marker.
+- Uncertain send outcomes are marked and a retry asks first: a timeout must not send the mail twice without a warning.
+- `References` is trimmed to the first id and the last 10: long threads could make the header too long.
+- The size limit counts attachments base64-encoded: that is what Cloudflare measures.
+- HTML mail goes through DOMPurify and our own pass before the sandbox and CSP: the sandbox alone left links and images to the sender.
+- Unsaved text is kept in `sessionStorage`: a failed last save or a session reload must not lose what was typed.
+- The Access cookie is SameSite=Lax and cross-site writes are refused: a hostile page could otherwise post with a reader's session.
+- The app is versioned by a build id, not the package version: a changed Worker must be deployed even when no version was bumped.
+- `bun run build` builds the CLI bundle: nothing built it before, so deploy could not run from a checkout.
+- The config needs at least one person: the Access policy cannot be empty.
+- The error table gained the messages for account permissions, take-over of a Worker, the hostname move, the rate limit, uncertain sends, people not listed, archived mailboxes, cross-site requests and the 25 MiB receive limit.
