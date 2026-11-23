@@ -1,12 +1,22 @@
 {
   "name": "mailbox",
-  "module": "index.ts",
-  "type": "module",
   "private": true,
-  "devDependencies": {
-    "@types/bun": "latest"
+  "type": "module",
+  "packageManager": "bun@1.4.0",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "turbo run build",
+    "check": "turbo run check",
+    "lint": "turbo run lint",
+    "test": "turbo run test"
   },
-  "peerDependencies": {
-    "typescript": "^6"
+  "devDependencies": {
+    "@types/bun": "latest",
+    "oxlint": "^1.94.0",
+    "turbo": "^2.11.13",
+    "typescript": "^7.0.2"
   }
 }

@@ -92,7 +92,7 @@ production leak. Rules for all TypeScript code:
 - Use RTL to test React components.
 - Unit test small, side effect free modules.
 - We prefer "integration tests" that only mocks a small set of dependencies.
-- Normally, we test the entire endpoint, using a mock database in esix. A good API test should perform a request and then assert that the correct documents have been created in the database.
+- API tests run the endpoint against an in-memory SQLite database and assert the stored rows.
 
 ## Git
 
@@ -108,5 +108,6 @@ production leak. Rules for all TypeScript code:
 - React hook form
 - tiny-invariant
 - tiny-typescript-logger
-- Mongo DB (with Esix)
-- Zod
+- Cloudflare D1 and R2
+- Effect
+- Effect Schema
