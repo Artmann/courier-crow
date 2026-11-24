@@ -1,5 +1,5 @@
 import { Effect, Schema } from 'effect'
-import { expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 
 import { DomainName, EmailAddress } from './addresses'
 import { validateMailConfig } from './config'
@@ -7,7 +7,7 @@ import { desiredState } from './desired-state'
 import type { DesiredState } from './desired-state'
 import { exampleConfig } from './example-config'
 import { planChanges } from './changes'
-import type { CurrentState } from './changes'
+import type { Change, CurrentState } from './changes'
 
 const desired = desiredState(
   await Effect.runPromise(validateMailConfig(exampleConfig))
@@ -21,6 +21,7 @@ function currentFrom(
   overrides: Partial<CurrentState> = {}
 ): CurrentState {
   return {
+    apps: state.apps.map((app) => ({ ...app, clientId: `client-${app.name}` })),
     domains: state.domains,
     mailboxes: state.mailboxes.map((mailbox) => ({
       ...mailbox,
@@ -31,7 +32,308 @@ function currentFrom(
   }
 }
 
-const empty: CurrentState = { domains: [], mailboxes: [], people: [] }
+const empty: CurrentState = { apps: [], domains: [], mailboxes: [], people: [] }
+
+const withShop = desiredState(
+  await Effect.runPromise(
+    validateMailConfig({
+      ...exampleConfig,
+      apps: {
+        shop: {
+          domain: 'acme.dev',
+          senders: ['no-reply', 'receipts'],
+          viewers: ['chris', 'sam']
+        }
+      }
+    })
+  )
+)
+
+// What the API does with each change, reduced to the state it reports.
+function applyPlan(
+  current: CurrentState,
+  changes: readonly Change[]
+): CurrentState {
+  return changes.reduce<CurrentState>((state, change) => {
+    switch (change._tag) {
+      case 'AddApp':
+        return state.apps.some((app) => app.name === change.name)
+          ? {
+              ...state,
+              apps: state.apps.map((app) =>
+                app.name === change.name ? { ...app, domain: change.domain } : app
+              )
+            }
+          : {
+              ...state,
+              apps: [
+                ...state.apps,
+                {
+                  clientId: null,
+                  domain: change.domain,
+                  name: change.name,
+                  senders: [],
+                  viewers: []
+                }
+              ]
+            }
+      case 'AddDomain':
+        return { ...state, domains: [...state.domains, change.domain].sort() }
+      case 'AddMailbox':
+        return {
+          ...state,
+          mailboxes: [
+            ...state.mailboxes,
+            {
+              address: change.address,
+              domain: change.domain,
+              people: [],
+              state: 'active'
+            }
+          ]
+        }
+      case 'AddPerson':
+        return {
+          ...state,
+          people: [...state.people, { email: change.email, name: change.name }]
+        }
+      case 'ArchiveMailbox':
+        return {
+          ...state,
+          mailboxes: state.mailboxes.map((mailbox) =>
+            mailbox.address === change.address
+              ? { ...mailbox, state: 'archived' }
+              : mailbox
+          )
+        }
+      case 'GrantAccess':
+        return {
+          ...state,
+          mailboxes: state.mailboxes.map((mailbox) =>
+            mailbox.address === change.mailbox
+              ? { ...mailbox, people: [...mailbox.people, change.person].sort() }
+              : mailbox
+          )
+        }
+      case 'RemoveApp':
+        return {
+          ...state,
+          apps: state.apps.filter((app) => app.name !== change.name)
+        }
+      case 'RemoveDomain':
+        return {
+          ...state,
+          domains: state.domains.filter((domain) => domain !== change.domain)
+        }
+      case 'RemovePerson':
+        return {
+          ...state,
+          apps: state.apps.map((app) => ({
+            ...app,
+            viewers: app.viewers.filter((viewer) => viewer !== change.email)
+          })),
+          people: state.people.filter((person) => person.email !== change.email)
+        }
+      case 'RenamePerson':
+        return {
+          ...state,
+          people: state.people.map((person) =>
+            person.email === change.email ? { ...person, name: change.name } : person
+          )
+        }
+      case 'RestoreMailbox':
+        return {
+          ...state,
+          mailboxes: state.mailboxes.map((mailbox) =>
+            mailbox.address === change.address
+              ? { ...mailbox, state: 'active' }
+              : mailbox
+          )
+        }
+      case 'RevokeAccess':
+        return {
+          ...state,
+          mailboxes: state.mailboxes.map((mailbox) =>
+            mailbox.address === change.mailbox
+              ? {
+                  ...mailbox,
+                  people: mailbox.people.filter((person) => person !== change.person)
+                }
+              : mailbox
+          )
+        }
+      case 'SetAppClient':
+        return {
+          ...state,
+          apps: state.apps.map((app) =>
+            app.name === change.name ? { ...app, clientId: change.clientId } : app
+          )
+        }
+      case 'SetAppSenders':
+        return {
+          ...state,
+          apps: state.apps.map((app) =>
+            app.name === change.name ? { ...app, senders: change.senders } : app
+          )
+        }
+      case 'SetAppViewers':
+        return {
+          ...state,
+          apps: state.apps.map((app) =>
+            app.name === change.name ? { ...app, viewers: change.viewers } : app
+          )
+        }
+    }
+  }, current)
+}
+
+// The state the API reports once the plan is applied, without client ids.
+function reported(state: CurrentState): unknown {
+  return {
+    apps: [...state.apps]
+      .sort((left, right) => (left.name < right.name ? -1 : 1))
+      .map(({ clientId: _clientId, ...app }) => app),
+    domains: state.domains,
+    mailboxes: state.mailboxes
+      .filter((mailbox) => mailbox.state === 'active')
+      .map(({ state: _state, ...mailbox }) => mailbox),
+    people: state.people
+  }
+}
+
+describe('apps', () => {
+  test('adds an app after the mailboxes and before access', () => {
+    expect<unknown>(planChanges(withShop, empty)).toEqual([
+      { _tag: 'AddDomain', domain: 'acme.dev' },
+      { _tag: 'AddPerson', email: 'chris@example.com', name: 'Chris' },
+      { _tag: 'AddPerson', email: 'sam@example.com', name: 'Sam' },
+      { _tag: 'AddMailbox', address: 'billing@acme.dev', domain: 'acme.dev' },
+      { _tag: 'AddMailbox', address: 'hello@acme.dev', domain: 'acme.dev' },
+      { _tag: 'AddApp', domain: 'acme.dev', name: 'shop' },
+      {
+        _tag: 'SetAppSenders',
+        name: 'shop',
+        senders: ['no-reply@acme.dev', 'receipts@acme.dev']
+      },
+      {
+        _tag: 'SetAppViewers',
+        name: 'shop',
+        viewers: ['chris@example.com', 'sam@example.com']
+      },
+      {
+        _tag: 'GrantAccess',
+        mailbox: 'billing@acme.dev',
+        person: 'chris@example.com'
+      },
+      {
+        _tag: 'GrantAccess',
+        mailbox: 'hello@acme.dev',
+        person: 'chris@example.com'
+      },
+      {
+        _tag: 'GrantAccess',
+        mailbox: 'hello@acme.dev',
+        person: 'sam@example.com'
+      }
+    ])
+  })
+
+  test('adds an app without viewers with its senders only', () => {
+    const noViewers: DesiredState = {
+      ...withShop,
+      apps: withShop.apps.map((app) => ({ ...app, viewers: [] }))
+    }
+
+    expect<unknown>(planChanges(noViewers, currentFrom(desired))).toEqual([
+      { _tag: 'AddApp', domain: 'acme.dev', name: 'shop' },
+      {
+        _tag: 'SetAppSenders',
+        name: 'shop',
+        senders: ['no-reply@acme.dev', 'receipts@acme.dev']
+      }
+    ])
+  })
+
+  test('plans nothing for an app that matches, whatever its client id', () => {
+    const current = currentFrom(withShop, {
+      apps: withShop.apps.map((app) => ({ ...app, clientId: null }))
+    })
+
+    expect(planChanges(withShop, currentFrom(withShop))).toEqual([])
+    expect(planChanges(withShop, current)).toEqual([])
+  })
+
+  test('changes the senders of an app', () => {
+    const fewer: DesiredState = {
+      ...withShop,
+      apps: withShop.apps.map((app) => ({
+        ...app,
+        senders: [email('no-reply@acme.dev')]
+      }))
+    }
+
+    expect<unknown>(planChanges(fewer, currentFrom(withShop))).toEqual([
+      { _tag: 'SetAppSenders', name: 'shop', senders: ['no-reply@acme.dev'] }
+    ])
+  })
+
+  test('changes the viewers of an app', () => {
+    const onlySam: DesiredState = {
+      ...withShop,
+      apps: withShop.apps.map((app) => ({
+        ...app,
+        viewers: [email('sam@example.com')]
+      }))
+    }
+
+    expect<unknown>(planChanges(onlySam, currentFrom(withShop))).toEqual([
+      { _tag: 'SetAppViewers', name: 'shop', viewers: ['sam@example.com'] }
+    ])
+  })
+
+  test('removes an app before people', () => {
+    expect<unknown>(planChanges(desired, currentFrom(withShop))).toEqual([
+      { _tag: 'RemoveApp', name: 'shop' }
+    ])
+  })
+
+  const withoutSam: DesiredState = {
+    apps: withShop.apps.map((app) => ({
+      ...app,
+      viewers: [email('chris@example.com')]
+    })),
+    domains: withShop.domains,
+    mailboxes: withShop.mailboxes.map((mailbox) => ({
+      ...mailbox,
+      people: mailbox.people.filter((person) => person !== 'sam@example.com')
+    })),
+    people: withShop.people.filter((person) => person.email !== 'sam@example.com')
+  }
+
+  test('takes a removed person off the viewers before removing them', () => {
+    expect<unknown>(planChanges(withoutSam, currentFrom(withShop))).toEqual([
+      { _tag: 'SetAppViewers', name: 'shop', viewers: ['chris@example.com'] },
+      {
+        _tag: 'RevokeAccess',
+        mailbox: 'hello@acme.dev',
+        person: 'sam@example.com'
+      },
+      { _tag: 'RemovePerson', email: 'sam@example.com' }
+    ])
+  })
+
+  test.each([
+    ['nothing', empty, withShop],
+    ['no apps', currentFrom(desired), withShop],
+    ['an app', currentFrom(withShop), desired],
+    ['an app and a viewer who leaves', currentFrom(withShop), withoutSam]
+  ])('applying the plan to a state with %s gives the desired state', (_name, current, wanted) => {
+    const next = applyPlan(current, planChanges(wanted, current))
+
+    expect(reported(next)).toEqual(reported(currentFrom(wanted)))
+    expect(planChanges(wanted, next)).toEqual([])
+  })
+})
 
 test('plans everything for an empty current state', () => {
   expect<unknown>(planChanges(desired, empty)).toEqual([
@@ -110,6 +412,7 @@ test('plans nothing for an archived mailbox whose people are still in the config
 
 test('archives a mailbox and removes a person in one plan', () => {
   const smaller: DesiredState = {
+    apps: [],
     domains: desired.domains,
     mailboxes: desired.mailboxes.filter(
       (mailbox) => mailbox.address === 'billing@acme.dev'
@@ -304,8 +607,9 @@ test('revokes a removed person on an archived mailbox before removing them', () 
 })
 
 test('removes a domain but keeps its archived mailboxes', () => {
-  const none: DesiredState = { domains: [], mailboxes: [], people: [] }
+  const none: DesiredState = { apps: [], domains: [], mailboxes: [], people: [] }
   const current: CurrentState = {
+    apps: [],
     domains: [domain('old.io')],
     mailboxes: [
       {
@@ -324,7 +628,7 @@ test('removes a domain but keeps its archived mailboxes', () => {
 })
 
 test('archives the mailboxes of a removed domain, then removes it', () => {
-  const none: DesiredState = { domains: [], mailboxes: [], people: [] }
+  const none: DesiredState = { apps: [], domains: [], mailboxes: [], people: [] }
 
   expect<unknown>(planChanges(none, currentFrom(desired))).toEqual([
     {

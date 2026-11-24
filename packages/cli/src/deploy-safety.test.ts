@@ -34,6 +34,7 @@ const sam = Schema.decodeUnknownSync(EmailAddress)('sam@example.com')
 const old = Schema.decodeUnknownSync(EmailAddress)('old@example.com')
 
 const deployed: CurrentState = {
+  apps: [],
   domains: desired.domains,
   mailboxes: desired.mailboxes.map((mailbox) => ({
     ...mailbox,
@@ -690,6 +691,7 @@ test('stops receiving for a removed domain and archives its mailboxes', async ()
   const { apiCalls, calls, run } = world({
     api: {
       state: Option.some({
+        apps: [],
         domains: [domain, oldDomain],
         mailboxes: [
           ...deployed.mailboxes,

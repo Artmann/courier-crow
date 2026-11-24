@@ -73,6 +73,7 @@ const exampleChanges = [
 ]
 
 const exampleState = {
+  apps: [],
   domains: ['acme.dev'],
   mailboxes: [
     {
@@ -94,7 +95,7 @@ const exampleState = {
   ]
 }
 
-const emptyState = { domains: [], mailboxes: [], people: [] }
+const emptyState = { apps: [], domains: [], mailboxes: [], people: [] }
 
 async function setup(isSeeded = false) {
   const scope = await Effect.runPromise(Scope.make())
@@ -224,6 +225,7 @@ test('changes are applied in order', async () => {
   ).toEqual({ body: null, status: 204 })
   expect(await json(deploy, 'GET', '/api/admin/state')).toEqual({
     body: {
+      apps: [],
       domains: ['acme.dev'],
       mailboxes: [
         {

@@ -9,6 +9,7 @@ test('desiredState flattens and sorts the example config', async () => {
   const config = await Effect.runPromise(validateMailConfig(exampleConfig))
 
   expect<unknown>(desiredState(config)).toEqual({
+    apps: [],
     domains: ['acme.dev'],
     mailboxes: [
       {
@@ -29,6 +30,37 @@ test('desiredState flattens and sorts the example config', async () => {
   })
 })
 
+test('desiredState gives apps full sender addresses and viewer emails, sorted', async () => {
+  const config = await Effect.runPromise(
+    validateMailConfig({
+      ...exampleConfig,
+      apps: {
+        shop: {
+          domain: 'acme.dev',
+          senders: ['receipts', 'no-reply', 'receipts'],
+          viewers: ['sam', 'chris']
+        },
+        blog: { domain: 'acme.dev', senders: ['news'], viewers: [] }
+      }
+    })
+  )
+
+  expect<unknown>(desiredState(config).apps).toEqual([
+    {
+      domain: 'acme.dev',
+      name: 'blog',
+      senders: ['news@acme.dev'],
+      viewers: []
+    },
+    {
+      domain: 'acme.dev',
+      name: 'shop',
+      senders: ['no-reply@acme.dev', 'receipts@acme.dev'],
+      viewers: ['chris@example.com', 'sam@example.com']
+    }
+  ])
+})
+
 test('desiredState sorts domains, mailboxes and people from unordered input', async () => {
   const config = await Effect.runPromise(
     validateMailConfig({
@@ -45,6 +77,7 @@ test('desiredState sorts domains, mailboxes and people from unordered input', as
   )
 
   expect<unknown>(desiredState(config)).toEqual({
+    apps: [],
     domains: ['acme.dev', 'zed.dev'],
     mailboxes: [
       {

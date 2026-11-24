@@ -312,6 +312,7 @@ test('applies Cloudflare and mail changes without the app when it is current', a
   const { calls, layer, run } = setup({
     api: {
       state: Option.some({
+        apps: [],
         domains: desired.domains,
         mailboxes: desired.mailboxes.map((mailbox) => ({
           ...mailbox,
@@ -459,7 +460,12 @@ test('posts mail changes in batches of 500 in plan order', async () => {
   ])
   expect(apiCalls.appliedChanges.flat()).toEqual([...result.plan.mail])
   expect(result.plan.mail).toEqual(
-    planChanges(desiredState(many), { domains: [], mailboxes: [], people: [] })
+    planChanges(desiredState(many), {
+      apps: [],
+      domains: [],
+      mailboxes: [],
+      people: []
+    })
   )
 })
 
@@ -594,6 +600,7 @@ test('prints the no-changes line and does not ask when the plan is empty', async
   const { lines, run } = setup({
     api: {
       state: Option.some({
+        apps: [],
         domains: desired.domains,
         mailboxes: desired.mailboxes.map((mailbox) => ({
           ...mailbox,
@@ -624,6 +631,7 @@ test('sets the session cookie of an existing Access application to SameSite=Lax'
   const { calls, layer, run } = setup({
     api: {
       state: Option.some({
+        apps: [],
         domains: desired.domains,
         mailboxes: desired.mailboxes.map((mailbox) => ({
           ...mailbox,

@@ -68,8 +68,62 @@ function resourceLine(resource: AppResource): string {
   return `${verb[resource.state]} ${what}`
 }
 
+type AppChange = Extract<
+  Change,
+  {
+    _tag:
+      | 'AddApp'
+      | 'RemoveApp'
+      | 'SetAppClient'
+      | 'SetAppSenders'
+      | 'SetAppViewers'
+  }
+>
+
+function isAppChange(change: Change): change is AppChange {
+  return (
+    change._tag === 'AddApp' ||
+    change._tag === 'RemoveApp' ||
+    change._tag === 'SetAppClient' ||
+    change._tag === 'SetAppSenders' ||
+    change._tag === 'SetAppViewers'
+  )
+}
+
+// The lines of the Apps section. A new app is one line with its senders; its
+// own sender and viewer changes are part of that line.
+function appLines(changes: readonly AppChange[]): string[] {
+  const added = new Set(
+    changes.flatMap((change) => (change._tag === 'AddApp' ? [change.name] : []))
+  )
+
+  return changes.flatMap((change) => {
+    switch (change._tag) {
+      case 'AddApp': {
+        const senders = changes.find(
+          (other) => other._tag === 'SetAppSenders' && other.name === change.name
+        )
+
+        return [
+          senders?._tag === 'SetAppSenders'
+            ? `+ add app ${change.name} (sends as ${senders.senders.join(', ')})`
+            : `+ add app ${change.name}`
+        ]
+      }
+      case 'RemoveApp':
+        return [`- remove app ${change.name} (its log is kept)`]
+      case 'SetAppClient':
+        return []
+      case 'SetAppSenders':
+        return added.has(change.name) ? [] : [`~ change senders of ${change.name}`]
+      case 'SetAppViewers':
+        return added.has(change.name) ? [] : [`~ change viewers of ${change.name}`]
+    }
+  })
+}
+
 // The domain a mail change belongs to, or undefined for the People section.
-function mailDomain(change: Change): string | undefined {
+function mailDomain(change: Exclude<Change, AppChange>): string | undefined {
   switch (change._tag) {
     case 'AddDomain':
     case 'AddMailbox':
@@ -89,7 +143,7 @@ function mailDomain(change: Change): string | undefined {
 }
 
 function mailLine(
-  change: Change,
+  change: Exclude<Change, AppChange>,
   currentPeople: DeployPlan['currentPeople']
 ): string {
   switch (change._tag) {
@@ -151,6 +205,10 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
   const peopleLines: string[] = []
 
   for (const change of plan.mail) {
+    if (isAppChange(change)) {
+      continue
+    }
+
     const domain = mailDomain(change)
 
     if (domain === undefined) {
@@ -185,6 +243,7 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
       .sort(compare)
       .flatMap((domain) => section(domain, domainLines.get(domain) ?? [])),
     ...section('People', peopleLines),
+    ...section('Apps', appLines(plan.mail.filter(isAppChange))),
     ...section('Access to the app', accessLines)
   ]
 

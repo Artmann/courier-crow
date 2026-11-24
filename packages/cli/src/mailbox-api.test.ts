@@ -322,6 +322,7 @@ test('the fake keeps the mailboxes of a removed domain and renames on AddPerson'
   const hello = Schema.decodeUnknownSync(EmailAddress)('hi@old.io')
   const chris = Schema.decodeUnknownSync(EmailAddress)('chris@example.com')
   const state: CurrentState = {
+    apps: [],
     domains: [domain],
     mailboxes: [{ address: hello, domain, people: [chris], state: 'active' }],
     people: [{ email: chris, name: 'Chris' }]
@@ -342,9 +343,55 @@ test('the fake keeps the mailboxes of a removed domain and renames on AddPerson'
 
   expect(result).toEqual(
     Option.some({
+      apps: [],
       domains: [],
       mailboxes: [{ address: hello, domain, people: [chris], state: 'active' }],
       people: [{ email: chris, name: 'Christoffer' }]
+    })
+  )
+})
+
+test('the fake stores apps the way the API does: upserts, full lists, viewers leave with their person', async () => {
+  const acme = Schema.decodeUnknownSync(DomainName)('acme.dev')
+  const other = Schema.decodeUnknownSync(DomainName)('other.dev')
+  const chris = Schema.decodeUnknownSync(EmailAddress)('chris@example.com')
+  const sam = Schema.decodeUnknownSync(EmailAddress)('sam@example.com')
+  const noReply = Schema.decodeUnknownSync(EmailAddress)('no-reply@other.dev')
+
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const service = yield* MailboxApi
+
+      yield* service.applyChanges([
+        { _tag: 'AddApp', domain: acme, name: 'shop' },
+        { _tag: 'AddApp', domain: acme, name: 'blog' },
+        { _tag: 'SetAppClient', clientId: 'client-1', name: 'shop' },
+        { _tag: 'AddApp', domain: other, name: 'shop' },
+        { _tag: 'SetAppSenders', name: 'shop', senders: [noReply] },
+        { _tag: 'SetAppViewers', name: 'shop', viewers: [sam, chris] },
+        { _tag: 'SetAppViewers', name: 'missing', viewers: [chris] },
+        { _tag: 'RemovePerson', email: sam },
+        { _tag: 'RemoveApp', name: 'blog' }
+      ])
+
+      return yield* service.currentState()
+    }).pipe(Effect.provide(MailboxApiFake({ state: Option.none() })))
+  )
+
+  expect<unknown>(result).toEqual(
+    Option.some({
+      apps: [
+        {
+          clientId: 'client-1',
+          domain: 'other.dev',
+          name: 'shop',
+          senders: ['no-reply@other.dev'],
+          viewers: ['chris@example.com']
+        }
+      ],
+      domains: [],
+      mailboxes: [],
+      people: []
     })
   )
 })

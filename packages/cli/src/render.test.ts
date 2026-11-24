@@ -93,6 +93,7 @@ test('renders a removed mailbox as one archive line: its people keep reading it'
         )
       },
       {
+        apps: [],
         domains: desired.domains,
         mailboxes: desired.mailboxes.map((mailbox) => ({
           ...mailbox,
@@ -291,4 +292,33 @@ test('falls back to the email when the name of a removed person is unknown', () 
       config
     )
   ).toEqual('People\n  - remove sam@example.com')
+})
+
+test('renders apps in their own section, a new app as one line with its senders', () => {
+  const noReply = email('no-reply@acme.dev')
+  const receipts = email('receipts@acme.dev')
+  const plan: DeployPlan = {
+    app: 'unchanged',
+    cloudflare: [],
+    currentPeople: [],
+    mail: [
+      { _tag: 'AddApp', domain, name: 'shop' },
+      { _tag: 'SetAppSenders', name: 'blog', senders: [noReply] },
+      { _tag: 'SetAppSenders', name: 'shop', senders: [noReply, receipts] },
+      { _tag: 'SetAppViewers', name: 'blog', viewers: [sam] },
+      { _tag: 'SetAppViewers', name: 'shop', viewers: [chris] },
+      { _tag: 'RemoveApp', name: 'old' }
+    ],
+    resources: []
+  }
+
+  expect(renderPlan(plan, config)).toEqual(
+    [
+      'Apps',
+      '  + add app shop (sends as no-reply@acme.dev, receipts@acme.dev)',
+      '  ~ change senders of blog',
+      '  ~ change viewers of blog',
+      '  - remove app old (its log is kept)'
+    ].join('\n')
+  )
 })

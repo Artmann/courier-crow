@@ -97,6 +97,15 @@ export class DirectoryRepository extends Context.Service<
 
         const applyChange = (change: Change): Effect.Effect<void, SqlError> => {
           switch (change._tag) {
+            case 'AddApp':
+            case 'RemoveApp':
+            case 'SetAppClient':
+            case 'SetAppSenders':
+            case 'SetAppViewers':
+              return Effect.die(
+                new Error('This version of the API does not store apps yet.')
+              )
+
             case 'AddDomain':
               return sql`
                 INSERT INTO domains (name, state) VALUES (${change.domain}, 'active')
@@ -210,6 +219,7 @@ export class DirectoryRepository extends Context.Service<
               `
 
               return decodeCurrentState({
+                apps: [],
                 domains: domains.map((row) => row.name),
                 mailboxes: mailboxes.map((mailbox) => ({
                   address: mailbox.address,

@@ -22,6 +22,7 @@ const chris = decodeEmail('chris@example.com')
 const hello = decodeEmail('hello@acme.dev')
 
 const exampleState = {
+  apps: [],
   domains: ['acme.dev'],
   mailboxes: [
     {
@@ -90,6 +91,7 @@ test('applying the same changes twice changes nothing', async () => {
 
   expect<unknown>(states.second).toEqual(states.first)
   expect<unknown>(states.second).toEqual({
+    apps: [],
     domains: ['acme.dev'],
     mailboxes: [
       {

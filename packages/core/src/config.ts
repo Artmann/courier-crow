@@ -3,10 +3,24 @@ import { Effect, Schema, SchemaIssue } from 'effect'
 import { DomainName, EmailAddress } from './addresses'
 import { ConfigError } from './errors'
 
+const appNamePattern = /^[a-z0-9-]+$/
 const mailboxNamePattern = /^[a-z0-9._-]+$/
 
 const mailConfigSchema = Schema.Struct({
   app: Schema.Struct({ hostname: DomainName }),
+  // Apps that send transactional mail through the deployment. The key is the
+  // app's name; senders are local parts on its domain; viewers are keys of
+  // people.
+  apps: Schema.optionalKey(
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({
+        domain: DomainName,
+        senders: Schema.Array(Schema.String),
+        viewers: Schema.Array(Schema.String)
+      })
+    )
+  ),
   domains: Schema.Record(
     DomainName,
     Schema.Struct({
@@ -51,6 +65,8 @@ function formatPath(path: readonly PropertyKey[]): string {
     .join('')
 }
 
+const exampleApp =
+  "{ domain: 'acme.dev', senders: ['no-reply'], viewers: ['chris'] }"
 const exampleMailbox = "{ people: ['chris'] }"
 
 // Says which entry is wrong and what to write instead.
@@ -68,6 +84,17 @@ function describeIssue(path: readonly PropertyKey[], message: string): string {
   }
 
   switch (first) {
+    case 'apps':
+      if (path.length === 1) {
+        return `apps must list your apps, for example apps: { shop: ${exampleApp} }.`
+      }
+
+      if (third === 'domain' && !isMissing) {
+        return `${formatPath(path.slice(0, 3))} must be a domain name in lower case, for example 'acme.dev'.`
+      }
+
+      return `${formatPath(path.slice(0, 2))} needs a domain, senders and viewers, for example ${exampleApp}.`
+
     case 'app':
       if (second === 'hostname' && !isMissing) {
         return "app.hostname must be a host name in lower case, for example 'mail.acme.dev'."
@@ -122,16 +149,20 @@ export function validateMailConfig(
     Effect.mapError(
       (error) =>
         new ConfigError({
-          message: formatIssues(error.issue)
-            .issues.map((issue) =>
-              describeIssue(
-                (issue.path ?? []).map((segment: PathSegment) =>
-                  typeof segment === 'object' ? segment.key : segment
-                ),
-                issue.message
+          // Several issues of one entry describe as the same line; it is
+          // said once.
+          message: [
+            ...new Set(
+              formatIssues(error.issue).issues.map((issue) =>
+                describeIssue(
+                  (issue.path ?? []).map((segment: PathSegment) =>
+                    typeof segment === 'object' ? segment.key : segment
+                  ),
+                  issue.message
+                )
               )
             )
-            .join('\n')
+          ].join('\n')
         })
     ),
     Effect.flatMap((config) => {
@@ -184,6 +215,36 @@ function findProblem(config: MailConfig): string | undefined {
     }
 
     owners.set(person.email, key)
+  }
+
+  return findAppProblem(config)
+}
+
+function findAppProblem(config: MailConfig): string | undefined {
+  for (const [name, app] of Object.entries(config.apps ?? {})) {
+    if (!appNamePattern.test(name)) {
+      return `App name "${name}" is not valid. Use lower-case letters, digits and dashes.`
+    }
+
+    if (!Object.hasOwn(config.domains, app.domain)) {
+      return `App ${name} uses the domain ${app.domain}, which is not under domains. Add the domain or fix the name.`
+    }
+
+    if (app.senders.length === 0) {
+      return `App ${name} needs at least one sender, for example senders: ['no-reply'].`
+    }
+
+    for (const sender of app.senders) {
+      if (!mailboxNamePattern.test(sender)) {
+        return `Sender "${sender}" of app ${name} is not valid. Use lower-case letters, digits, dots, dashes or underscores.`
+      }
+    }
+
+    for (const viewer of app.viewers) {
+      if (!Object.hasOwn(config.people, viewer)) {
+        return `App ${name} lists "${viewer}" as a viewer, but there is no person named "${viewer}" under people. Add them or remove the name.`
+      }
+    }
   }
 
   return undefined

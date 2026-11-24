@@ -77,7 +77,33 @@ function sorted<Item extends string>(items: readonly Item[]): Item[] {
 
 // What the real API does with one change, for the fake's state.
 function applyChange(state: CurrentState, change: Change): CurrentState {
+  const updateApp = (
+    name: string,
+    update: (app: CurrentState['apps'][number]) => CurrentState['apps'][number]
+  ): CurrentState => ({
+    ...state,
+    apps: state.apps.map((app) => (app.name === name ? update(app) : app))
+  })
+
   switch (change._tag) {
+    // An upsert: an app that is there already moves to the domain and keeps
+    // its client id, senders and viewers.
+    case 'AddApp':
+      return state.apps.some((app) => app.name === change.name)
+        ? updateApp(change.name, (app) => ({ ...app, domain: change.domain }))
+        : {
+            ...state,
+            apps: [
+              ...state.apps,
+              {
+                clientId: null,
+                domain: change.domain,
+                name: change.name,
+                senders: [],
+                viewers: []
+              }
+            ].sort((left, right) => (left.name < right.name ? -1 : 1))
+          }
     case 'AddDomain':
       return state.domains.includes(change.domain)
         ? state
@@ -131,6 +157,12 @@ function applyChange(state: CurrentState, change: Change): CurrentState {
             : mailbox
         )
       }
+    // The app's log stays in the database; the fake does not keep one.
+    case 'RemoveApp':
+      return {
+        ...state,
+        apps: state.apps.filter((app) => app.name !== change.name)
+      }
     // Only the domain row goes. Its mailboxes are archived by their own
     // ArchiveMailbox changes.
     case 'RemoveDomain':
@@ -141,6 +173,10 @@ function applyChange(state: CurrentState, change: Change): CurrentState {
     case 'RemovePerson':
       return {
         ...state,
+        apps: state.apps.map((app) => ({
+          ...app,
+          viewers: app.viewers.filter((viewer) => viewer !== change.email)
+        })),
         mailboxes: state.mailboxes.map((mailbox) => ({
           ...mailbox,
           people: mailbox.people.filter((person) => person !== change.email)
@@ -179,6 +215,21 @@ function applyChange(state: CurrentState, change: Change): CurrentState {
             : mailbox
         )
       }
+    case 'SetAppClient':
+      return updateApp(change.name, (app) => ({
+        ...app,
+        clientId: change.clientId
+      }))
+    case 'SetAppSenders':
+      return updateApp(change.name, (app) => ({
+        ...app,
+        senders: sorted([...new Set(change.senders)])
+      }))
+    case 'SetAppViewers':
+      return updateApp(change.name, (app) => ({
+        ...app,
+        viewers: sorted([...new Set(change.viewers)])
+      }))
   }
 }
 
@@ -216,6 +267,7 @@ export function MailboxApiFake(
               changes.reduce(
                 applyChange,
                 Option.getOrElse(state, () => ({
+                  apps: [],
                   domains: [],
                   mailboxes: [],
                   people: []

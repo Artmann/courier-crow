@@ -45,7 +45,12 @@ export interface DeployPlan {
   resources: readonly AppResource[]
 }
 
-const emptyState: CurrentState = { domains: [], mailboxes: [], people: [] }
+const emptyState: CurrentState = {
+  apps: [],
+  domains: [],
+  mailboxes: [],
+  people: []
+}
 
 export function missingPermissionMessage(domain: DomainName): string {
   return `The Cloudflare API token is missing a permission for ${domain}. It needs ${zonePermissions.slice(1, 4).join(', ')} and ${zonePermissions[0]}. Update the token and run again.`

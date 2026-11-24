@@ -29,6 +29,7 @@ const chris = Schema.decodeUnknownSync(EmailAddress)('chris@example.com')
 const sam = Schema.decodeUnknownSync(EmailAddress)('sam@example.com')
 
 const deployed: CurrentState = {
+  apps: [],
   domains: desired.domains,
   mailboxes: desired.mailboxes.map((mailbox) => ({
     ...mailbox,
@@ -95,7 +96,12 @@ test('plans everything when nothing is deployed', async () => {
       { _tag: 'UpdateAccessPolicy', add: [chris, sam], remove: [] }
     ],
     currentPeople: [],
-    mail: planChanges(desired, { domains: [], mailboxes: [], people: [] }),
+    mail: planChanges(desired, {
+      apps: [],
+      domains: [],
+      mailboxes: [],
+      people: []
+    }),
     resources: [
       { _tag: 'Database', name: 'mailbox', state: 'create' },
       { _tag: 'Bucket', name: 'mailbox', state: 'create' },

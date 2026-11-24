@@ -851,6 +851,7 @@ test('removing a domain leaves its archived mailboxes and their mail', async () 
 
   expect<unknown>(result).toEqual({
     state: {
+      apps: [],
       domains: [],
       mailboxes: [
         {

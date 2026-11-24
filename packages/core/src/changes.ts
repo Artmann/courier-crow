@@ -3,7 +3,28 @@ import { Schema } from 'effect'
 import { DomainName, EmailAddress } from './addresses'
 import type { DesiredState } from './desired-state'
 
+// The name of an app in mail.config.ts: lower-case letters, digits and dashes.
+export const AppName = Schema.String.pipe(
+  Schema.check(
+    Schema.isPattern(/^[a-z0-9-]+$/, {
+      message: 'Expected an app name of lower-case letters, digits and dashes'
+    }),
+    Schema.isMaxLength(100)
+  )
+)
+
 export const CurrentState = Schema.Struct({
+  apps: Schema.Array(
+    Schema.Struct({
+      // The client id of the app's Access service token. Null until deploy
+      // has created the token and told the API.
+      clientId: Schema.NullOr(Schema.String),
+      domain: DomainName,
+      name: AppName,
+      senders: Schema.Array(EmailAddress),
+      viewers: Schema.Array(EmailAddress)
+    })
+  ),
   domains: Schema.Array(DomainName),
   mailboxes: Schema.Array(
     Schema.Struct({
@@ -19,6 +40,8 @@ export const CurrentState = Schema.Struct({
 export type CurrentState = typeof CurrentState.Type
 
 export const Change = Schema.Union([
+  // An upsert: an app that is there already moves to the domain.
+  Schema.TaggedStruct('AddApp', { domain: DomainName, name: AppName }),
   Schema.TaggedStruct('AddDomain', { domain: DomainName }),
   Schema.TaggedStruct('AddMailbox', {
     address: EmailAddress,
@@ -30,6 +53,8 @@ export const Change = Schema.Union([
     mailbox: EmailAddress,
     person: EmailAddress
   }),
+  // The app's log rows are kept.
+  Schema.TaggedStruct('RemoveApp', { name: AppName }),
   Schema.TaggedStruct('RemoveDomain', { domain: DomainName }),
   Schema.TaggedStruct('RemovePerson', { email: EmailAddress }),
   Schema.TaggedStruct('RenamePerson', {
@@ -40,12 +65,38 @@ export const Change = Schema.Union([
   Schema.TaggedStruct('RevokeAccess', {
     mailbox: EmailAddress,
     person: EmailAddress
+  }),
+  // Which Access service token the app sends with. Only deploy and
+  // rotate-app-secret post it; planChanges never does.
+  Schema.TaggedStruct('SetAppClient', {
+    clientId: Schema.String.pipe(Schema.check(Schema.isMinLength(1))),
+    name: AppName
+  }),
+  // The full list, replacing what the app had.
+  Schema.TaggedStruct('SetAppSenders', {
+    name: AppName,
+    senders: Schema.Array(EmailAddress)
+  }),
+  Schema.TaggedStruct('SetAppViewers', {
+    name: AppName,
+    viewers: Schema.Array(EmailAddress)
   })
 ])
 export type Change = typeof Change.Type
 
 function compare(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0
+}
+
+// The same values, in any order.
+function sameList(left: readonly string[], right: readonly string[]): boolean {
+  const rightSet = new Set(right)
+
+  return (
+    left.length === rightSet.size &&
+    new Set(left).size === left.length &&
+    left.every((value) => rightSet.has(value))
+  )
 }
 
 function sorted<Item>(
@@ -185,6 +236,41 @@ export function planChanges(
     .filter((person) => !desiredPeople.has(person.email))
     .map((person) => ({ _tag: 'RemovePerson' as const, email: person.email }))
 
+  const currentApps = new Map(current.apps.map((app) => [app.name, app]))
+  const desiredApps = new Set(desired.apps.map((app) => app.name))
+
+  // An app whose domain changed is added again: AddApp is an upsert and
+  // keeps the app's client id.
+  const addApps = desired.apps
+    .filter((app) => currentApps.get(app.name)?.domain !== app.domain)
+    .map((app) => ({ _tag: 'AddApp' as const, domain: app.domain, name: app.name }))
+
+  const setAppSenders = desired.apps
+    .filter(
+      (app) => !sameList(app.senders, currentApps.get(app.name)?.senders ?? [])
+    )
+    .map((app) => ({
+      _tag: 'SetAppSenders' as const,
+      name: app.name,
+      senders: [...app.senders]
+    }))
+
+  // A removed person who views an app shows up here: the desired viewers
+  // only name people in the config.
+  const setAppViewers = desired.apps
+    .filter(
+      (app) => !sameList(app.viewers, currentApps.get(app.name)?.viewers ?? [])
+    )
+    .map((app) => ({
+      _tag: 'SetAppViewers' as const,
+      name: app.name,
+      viewers: [...app.viewers]
+    }))
+
+  const removeApps = current.apps
+    .filter((app) => !desiredApps.has(app.name))
+    .map((app) => ({ _tag: 'RemoveApp' as const, name: app.name }))
+
   // Archived mailboxes of a removed domain are kept by design; only the
   // domain row is deleted.
   const removeDomains = current.domains
@@ -197,9 +283,13 @@ export function planChanges(
     ...sorted(renamePeople, (change) => change.email),
     ...sorted(addMailboxes, (change) => change.address),
     ...sorted(restoreMailboxes, (change) => change.address),
+    ...sorted(addApps, (change) => change.name),
+    ...sorted(setAppSenders, (change) => change.name),
+    ...sorted(setAppViewers, (change) => change.name),
     ...sorted(grantAccess, (change) => `${change.mailbox}\n${change.person}`),
     ...sorted(revokeAccess, (change) => `${change.mailbox}\n${change.person}`),
     ...sorted(archiveMailboxes, (change) => change.address),
+    ...sorted(removeApps, (change) => change.name),
     ...sorted(removePeople, (change) => change.email),
     ...sorted(removeDomains, (change) => change.domain)
   ]

@@ -222,6 +222,59 @@ describe('validateMailConfig', () => {
     )
   })
 
+  test('accepts apps with senders and viewers', async () => {
+    const withApps = {
+      ...exampleConfig,
+      apps: {
+        shop: {
+          domain: 'acme.dev',
+          senders: ['no-reply', 'receipts'],
+          viewers: ['chris']
+        },
+        'status-page': { domain: 'acme.dev', senders: ['alerts'], viewers: [] }
+      }
+    }
+
+    expect<unknown>(await Effect.runPromise(validateMailConfig(withApps))).toEqual(
+      withApps
+    )
+  })
+
+  test.each([
+    [
+      'an unknown domain',
+      { shop: { domain: 'acme.io', senders: ['no-reply'], viewers: [] } },
+      'App shop uses the domain acme.io, which is not under domains. Add the domain or fix the name.'
+    ],
+    [
+      'no senders',
+      { shop: { domain: 'acme.dev', senders: [], viewers: [] } },
+      "App shop needs at least one sender, for example senders: ['no-reply']."
+    ],
+    [
+      'a sender name that is not valid',
+      { shop: { domain: 'acme.dev', senders: ['No Reply'], viewers: [] } },
+      'Sender "No Reply" of app shop is not valid. Use lower-case letters, digits, dots, dashes or underscores.'
+    ],
+    [
+      'an unknown viewer',
+      { shop: { domain: 'acme.dev', senders: ['no-reply'], viewers: ['kim'] } },
+      'App shop lists "kim" as a viewer, but there is no person named "kim" under people. Add them or remove the name.'
+    ],
+    [
+      'an app name that is not valid',
+      { 'Shop!': { domain: 'acme.dev', senders: ['no-reply'], viewers: [] } },
+      'App name "Shop!" is not valid. Use lower-case letters, digits and dashes.'
+    ],
+    [
+      'an app without senders or viewers lists',
+      { shop: { domain: 'acme.dev' } },
+      "apps.shop needs a domain, senders and viewers, for example { domain: 'acme.dev', senders: ['no-reply'], viewers: ['chris'] }."
+    ]
+  ])('rejects an app with %s', async (_situation, apps, expected) => {
+    expect(await failureMessage({ ...exampleConfig, apps })).toEqual(expected)
+  })
+
   test('explains input that is not an object', async () => {
     const message = await failureMessage('nope')
 
