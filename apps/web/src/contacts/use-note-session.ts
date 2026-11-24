@@ -145,6 +145,16 @@ export function useNoteSession({
     // Everything read here is fixed for the life of the field.
   }, [contact, mailbox, recovered, recoveryKey, saver])
 
+  // A note read again (someone else saved theirs) goes into the field when
+  // nothing typed here is waiting to be saved. It runs after the effect
+  // above, so kept text that is being saved is never replaced.
+  useEffect(() => {
+    if (storedAt !== seen.current && saver.adopt(stored)) {
+      seen.current = storedAt
+      setNote(stored)
+    }
+  }, [saver, stored, storedAt])
+
   return {
     change: (text: string) => {
       setNote(text)

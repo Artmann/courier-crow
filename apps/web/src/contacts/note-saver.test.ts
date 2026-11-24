@@ -146,6 +146,34 @@ describe('NoteSaver', () => {
     })
   })
 
+  it('takes a note stored by someone else only while nothing typed waits to be saved', async () => {
+    const saved: string[] = []
+    const saver = new NoteSaver({
+      delayInMilliseconds: 10_000,
+      initial: 'Old',
+      onStatus: () => undefined,
+      save: (note) => {
+        saved.push(note)
+
+        return Promise.resolve()
+      }
+    })
+
+    const whileIdle = saver.adopt('Theirs')
+
+    saver.change('Theirs and mine')
+
+    const whileTyping = saver.adopt('Theirs again')
+
+    await saver.disposeAndFlush()
+
+    expect({ saved, whileIdle, whileTyping }).toEqual({
+      saved: ['Theirs and mine'],
+      whileIdle: true,
+      whileTyping: false
+    })
+  })
+
   it('reports a failed save with its message and tries again on the next save', async () => {
     const statuses: string[] = []
     let shouldFail = true

@@ -43,6 +43,19 @@ export class NoteSaver {
     this.disposed = false
   }
 
+  // Takes a note that was stored by someone else as the one on the server,
+  // when nothing typed here is waiting to be saved. False when something is.
+  adopt(note: string): boolean {
+    if (this.hasUnsavedChanges || this.timer !== null) {
+      return false
+    }
+
+    this.latest = note
+    this.saved = note
+
+    return true
+  }
+
   // A change that was typed: saved once typing stops for a moment.
   change(note: string) {
     if (this.disposed) {

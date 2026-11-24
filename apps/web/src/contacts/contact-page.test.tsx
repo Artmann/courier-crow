@@ -7,7 +7,7 @@ import { resetReloadState } from '../api/client'
 import { AppRoutes } from '../app'
 import type { ContactChange } from '../api/types'
 import { jsonResponse, renderWithProviders } from '../test-utils'
-import { contact, meWith, pause, serveApi, writes } from '../threads/test-fixtures'
+import { contact, meWith, pause, refocus, serveApi, writes } from '../threads/test-fixtures'
 import type { Call } from '../threads/test-fixtures'
 import { forgetUnsaved, loadUnsaved } from '../threads/unsaved-drafts'
 
@@ -307,6 +307,44 @@ describe('Contact page', () => {
         { note: 'Met at the fair. One. Two.', noteUpdatedAt: '2026-11-24T10:00:00.000Z' }
       ],
       value: 'Met at the fair. One. Two.'
+    })
+  })
+
+  it('takes a note someone else saved when the page reads the contact again, unless there is typing to save', async () => {
+    let served = details
+
+    serveApi({
+      me,
+      respond: (call: Call) =>
+        /^\/api\/mailboxes\/[^/]+\/contacts\/ada@outside.com$/.test(call.path) &&
+        call.method === 'GET'
+          ? jsonResponse(served)
+          : undefined
+    })
+
+    const user = userEvent.setup()
+
+    renderPage()
+
+    const note = (await screen.findByLabelText('Note')) as HTMLTextAreaElement
+    const theirs = (text: string, at: string) => ({
+      ...details,
+      contact: { ...details.contact, note: text, noteUpdatedAt: at }
+    })
+
+    served = theirs('Sam: call in June.', '2026-11-24T09:00:00.000Z')
+    await refocus()
+
+    const afterRefetch = note.value
+
+    // Typing that is not saved yet stays.
+    await user.type(note, ' Mine.')
+    served = theirs('Sam: call in July.', '2026-11-24T10:00:00.000Z')
+    await refocus()
+
+    expect({ afterRefetch, whileTyping: note.value }).toEqual({
+      afterRefetch: 'Sam: call in June.',
+      whileTyping: 'Sam: call in June. Mine.'
     })
   })
 
