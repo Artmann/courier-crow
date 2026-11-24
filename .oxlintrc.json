@@ -1,5 +1,10 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // Type-aware rules run through oxlint-tsgolint, which is built on
+  // TypeScript 7 (the Go compiler), so they work with the TypeScript here.
+  "options": {
+    "typeAware": true
+  },
   "plugins": ["typescript"],
   "categories": {
     "correctness": "error"
@@ -7,6 +12,21 @@
   "rules": {
     "curly": ["error", "all"],
     "typescript/no-explicit-any": "error",
-    "typescript/no-non-null-assertion": "error"
+    "typescript/no-floating-promises": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/prefer-nullish-coalescing": "error",
+
+    // Type-aware rules that the correctness category turns on as well, and
+    // that only flag code that is right here:
+    // - await-thenable: Bun's types say expect(...).resolves and .rejects
+    //   return void, but they return promises that must be awaited.
+    // - no-misused-spread: [...text] splits a string into code points on
+    //   purpose, so a cut never splits a character.
+    // - unbound-method and no-base-to-string: tests keep the original of a
+    //   global they replace, and turn a fetch input into a string.
+    "typescript/await-thenable": "off",
+    "typescript/no-base-to-string": "off",
+    "typescript/no-misused-spread": "off",
+    "typescript/unbound-method": "off"
   }
 }

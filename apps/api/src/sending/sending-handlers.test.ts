@@ -1511,7 +1511,8 @@ test('discarding a reply keeps the thread and its other messages', async () => {
     text: 'Thanks',
     to: []
   })
-  const discarded = await call(chris, `/api/drafts/${reply.body['id']}`, {
+  const replyId = (reply.body as { id: string }).id
+  const discarded = await call(chris, `/api/drafts/${replyId}`, {
     method: 'DELETE'
   })
   const thread = await json(chris, 'GET', `/api/threads/${received.threadId}`)
