@@ -5,15 +5,20 @@ import { SeriesQueries } from '../database/series-queries'
 // The public unsubscribe page and the unsubscribe mail address. These are
 // the only ways in without a sign-in: they take a token and nothing else.
 
-// A token as we make them: base64url. Anything else under /u/ is not ours.
-const tokenPattern = /^[A-Za-z0-9_-]{16,128}$/
+// A token as we make them: 52 characters of base32, which carries nothing in
+// its case, so a token is read in lower case wherever it comes from. Anything
+// else under /u/ is not ours.
+const tokenPattern = /^[a-z2-7]{52}$/
+
+function readToken(value: string | undefined): string | null {
+  const token = value?.toLowerCase()
+
+  return token !== undefined && tokenPattern.test(token) ? token : null
+}
 
 // The token of a path that is exactly /u/<token>, or null.
 export function unsubscribeTokenOf(pathname: string): string | null {
-  const match = /^\/u\/([^/]*)$/.exec(pathname)
-  const token = match?.[1]
-
-  return token !== undefined && tokenPattern.test(token) ? token : null
+  return readToken(/^\/u\/([^/]*)$/.exec(pathname)?.[1])
 }
 
 export function isUnsubscribePath(pathname: string): boolean {
@@ -30,9 +35,7 @@ export function unsubscribeTokenOfAddress(address: string): string | null {
     return null
   }
 
-  const token = local.slice(prefix.length)
-
-  return tokenPattern.test(token) ? token : null
+  return readToken(local.slice(prefix.length))
 }
 
 const pageHeaders = {

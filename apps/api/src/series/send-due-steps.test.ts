@@ -71,7 +71,11 @@ test('sends a step when it is due and not before, with the footer and the unsubs
   const [token] = await tokenOf(world)
   const url = `https://mail.acme.dev/u/${token}`
 
-  expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/)
+  // 32 random bytes, lower-case base32, so a server that changes the case of
+  // the mailto address cannot break it; the mailto local part is 64
+  // characters, the most RFC 5321 allows.
+  expect(token).toMatch(/^[a-z2-7]{52}$/)
+  expect(`unsubscribe+${token}`.length).toEqual(64)
   expect<unknown>(await world.sent()).toEqual([
     {
       attachments: [],

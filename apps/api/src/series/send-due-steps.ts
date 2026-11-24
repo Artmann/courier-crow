@@ -23,14 +23,33 @@ type Outcome =
   | { _tag: 'Sent'; providerMessageId: string }
   | { _tag: 'Skipped' }
 
-// 32 random bytes, base64url without padding: 43 characters.
+const base32Alphabet = 'abcdefghijklmnopqrstuvwxyz234567'
+
+// 32 random bytes in lower-case base32 without padding: 52 characters. The
+// case carries nothing, so a server that changes the case of the mailto
+// address cannot break the token, and unsubscribe+<token> is 64 characters,
+// the longest local part RFC 5321 allows.
 export function newUnsubscribeToken(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32))
+  let bits = 0
+  let value = 0
+  let token = ''
 
-  return btoa(String.fromCharCode(...bytes))
-    .replaceAll('+', '-')
-    .replaceAll('/', '_')
-    .replace(/=+$/, '')
+  for (const byte of bytes) {
+    value = (value << 8) | byte
+    bits += 8
+
+    while (bits >= 5) {
+      token += base32Alphabet[(value >>> (bits - 5)) & 31]
+      bits -= 5
+    }
+  }
+
+  if (bits > 0) {
+    token += base32Alphabet[(value << (5 - bits)) & 31]
+  }
+
+  return token
 }
 
 function readText(stream: ReadableStream): Effect.Effect<string> {

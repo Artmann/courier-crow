@@ -19,7 +19,8 @@ import { createWorker } from '../worker'
 import type { Environment } from '../worker'
 import { SeriesSenderMissing } from './series-sender'
 
-const token = 'A'.repeat(42) + 'b'
+// Lower-case base32: 32 bytes are 52 characters.
+const token = 'a'.repeat(50) + '27'
 
 // One database for the mail runtime: shop with one active enrolment of
 // kim@example.com that has a step sent and a step scheduled.
@@ -220,7 +221,7 @@ test('the cross-site refusal still holds everywhere else', async () => {
 
 test('an unknown token answers like a known one and changes nothing', async () => {
   const { fetch, state } = await setup()
-  const unknown = 'B'.repeat(43)
+  const unknown = 'b'.repeat(52)
   const success = await fetch(`/u/${token}`, { method: 'POST' })
   const fresh = await setup()
 
@@ -328,9 +329,34 @@ test('mail to unsubscribe+<token>@<domain> unsubscribes and is not stored', asyn
   })
 })
 
+test('mail to the unsubscribe address works whatever the case of the address', async () => {
+  for (const to of [`UNSUBSCRIBE+${token.toUpperCase()}@ACME.DEV`, `unsubscribe+${token}@acme.dev`]) {
+    const { runtime } = await setup()
+    const { message, rejections } = incoming(to)
+
+    await handleEmail(message, { runtime, trustedAuthenticationHost: null })
+
+    const suppressions = await runtime.runPromise(
+      Effect.gen(function* () {
+        return (yield* (yield* SqlClient)`SELECT address FROM suppressions`).length
+      })
+    )
+
+    expect({ rejections, suppressions, to }).toEqual({ rejections: [], suppressions: 1, to })
+  }
+})
+
+test('the page takes the token in any case', async () => {
+  const { fetch, state } = await setup()
+
+  await fetch(`/u/${token.toUpperCase()}`, { method: 'POST' })
+
+  expect(await state()).toEqual(unsubscribed)
+})
+
 test('mail to an unknown unsubscribe token is accepted and dropped', async () => {
   const { runtime } = await setup()
-  const { message, rejections } = incoming(`unsubscribe+${'C'.repeat(43)}@acme.dev`)
+  const { message, rejections } = incoming(`unsubscribe+${'c'.repeat(52)}@acme.dev`)
 
   await handleEmail(message, { runtime, trustedAuthenticationHost: null })
 
