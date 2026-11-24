@@ -17,8 +17,10 @@ export type Caller =
   | { _tag: 'SendingApp'; name: string }
   | { _tag: 'UnknownClient' }
 
+// Both causes in one message: a removed app, and the old token of an app
+// whose secret was rotated.
 export const unknownClientMessage =
-  'This app is no longer declared in mail.config.ts, so it cannot send. If it should be, add it and run mailbox deploy; then use the credentials deploy prints.'
+  'These credentials are not in use. The app was removed from mail.config.ts, or its secret was rotated. Use the latest credentials from mailbox deploy or mailbox rotate-app-secret.'
 
 interface IdentityShape {
   caller: (

@@ -173,6 +173,23 @@ test('refuses series without a provider, an app without series, and a missing ke
   expect(await withoutKey.enrollments()).toEqual([])
 })
 
+test('credentials no app uses are refused with the not-in-use message', async () => {
+  const { enroll, json } = await setupSeries()
+  const refused = {
+    body: {
+      message:
+        'These credentials are not in use. The app was removed from mail.config.ts, or its secret was rotated. Use the latest credentials from mailbox deploy or mailbox rotate-app-secret.'
+    },
+    status: 403
+  }
+
+  expect([
+    await enroll(onboarding, { _tag: 'UnknownClient' }),
+    await enroll(onboarding, { _tag: 'SendingApp', name: 'gone' }),
+    await json({ _tag: 'SendingApp', name: 'gone' }, 'GET', '/api/series/enrollments/x')
+  ]).toEqual([refused, refused, refused])
+})
+
 test('only apps enrol', async () => {
   const { enroll, json } = await setupSeries()
   const message = 'Only apps declared in mail.config.ts can send through this endpoint.'

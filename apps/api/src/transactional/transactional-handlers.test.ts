@@ -679,7 +679,7 @@ test('a service token that no app uses is refused everywhere with the app-remove
   const refused = {
     body: {
       message:
-        'This app is no longer declared in mail.config.ts, so it cannot send. If it should be, add it and run mailbox deploy; then use the credentials deploy prints.'
+        'These credentials are not in use. The app was removed from mail.config.ts, or its secret was rotated. Use the latest credentials from mailbox deploy or mailbox rotate-app-secret.'
     },
     status: 403
   }
@@ -709,7 +709,7 @@ test('an app whose row is gone while it calls cannot send', async () => {
   expect(await send(welcome, { _tag: 'SendingApp', name: 'gone' })).toEqual({
     body: {
       message:
-        'This app is no longer declared in mail.config.ts, so it cannot send. If it should be, add it and run mailbox deploy; then use the credentials deploy prints.'
+        'These credentials are not in use. The app was removed from mail.config.ts, or its secret was rotated. Use the latest credentials from mailbox deploy or mailbox rotate-app-secret.'
     },
     status: 403
   })
