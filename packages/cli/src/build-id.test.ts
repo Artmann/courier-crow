@@ -17,6 +17,7 @@ async function bundle(): Promise<string> {
   await writeFile(join(directory, 'web', 'index.html'), '<html></html>')
   await writeFile(join(directory, 'web', 'assets', 'app.js'), 'console.log(1)')
   await writeFile(join(directory, 'migrations', '0001_initial.sql'), 'select 1;')
+  await writeFile(join(directory, 'wrangler.jsonc'), '{ "name": "mailbox" }')
 
   return directory
 }
@@ -57,7 +58,19 @@ test('a changed web file or migration changes the build id', async () => {
   expect([first === second, second === third]).toEqual([false, false])
 })
 
-test('only worker.js, the web files and the migrations count', async () => {
+test('a changed Worker config template changes the build id', async () => {
+  const directory = await bundle()
+  const before = await computeBuildId(directory, '1.2.3')
+
+  await writeFile(
+    join(directory, 'wrangler.jsonc'),
+    '{ "name": "mailbox", "triggers": { "crons": ["0 3 * * *"] } }'
+  )
+
+  expect(await computeBuildId(directory, '1.2.3')).not.toEqual(before)
+})
+
+test('only worker.js, the web files, the migrations and the config count', async () => {
   const directory = await bundle()
   const before = await computeBuildId(directory, '1.2.3')
 

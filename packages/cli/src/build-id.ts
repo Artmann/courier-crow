@@ -1,12 +1,14 @@
 import { join } from 'node:path'
 
-// What the build id covers: the Worker, every file of the web app and every
-// migration. Wrangler's README next to worker.js carries the build time and
-// the source map does not change what runs, so neither counts.
+// What the build id covers: the Worker, every file of the web app, every
+// migration and the Worker config template (its bindings, variables and
+// triggers change what runs). Wrangler's README next to worker.js carries the
+// build time and the source map does not change what runs, so neither counts.
 const parts = [
   { directory: 'worker', pattern: 'worker.js' },
   { directory: 'web', pattern: '**/*' },
-  { directory: 'migrations', pattern: '**/*' }
+  { directory: 'migrations', pattern: '**/*' },
+  { directory: '.', pattern: 'wrangler.jsonc' }
 ]
 
 // The build id of a bundle: the CLI version plus a short hash of what is

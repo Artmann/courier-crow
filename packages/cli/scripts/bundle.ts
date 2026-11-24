@@ -9,7 +9,8 @@
 //   bundle/wrangler.jsonc  the Worker config with placeholders, which deploy
 //                        fills into .mailbox/build/wrangler.json
 //   bundle/version.json  the build id: the CLI version plus a hash of the
-//                        Worker, the web app and the migrations. Deploy puts
+//                        Worker, the web app, the migrations and the Worker
+//                        config template. Deploy puts
 //                        it in the Worker's APP_VERSION variable and compares
 //                        it with what the running app answers.
 //
