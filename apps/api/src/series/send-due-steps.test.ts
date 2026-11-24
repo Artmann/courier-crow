@@ -609,6 +609,25 @@ test('a step of an app that lost its series settings fails without being sent', 
   expect(await world.sent()).toEqual([])
 })
 
+test('a series sender stored under an older address pattern is read as it was stored', async () => {
+  const world = await setupSeries()
+  const { createdAt } = await enrolled(world)
+
+  await world.sql(
+    (client) => client`UPDATE apps SET series_from = 'hello..old@acme.dev' WHERE name = 'shop'`
+  )
+
+  expect(await runAt(world, createdAt + minute)).toEqual({
+    failed: 0,
+    postponed: 0,
+    sent: 1,
+    skipped: 0
+  })
+  expect<unknown>((await world.sent()).map((mail) => mail.from.address)).toEqual([
+    'hello..old@acme.dev'
+  ])
+})
+
 test('one run sends at most 100 steps; the next run sends the rest', async () => {
   const world = await setupSeries()
   let createdAt = 0

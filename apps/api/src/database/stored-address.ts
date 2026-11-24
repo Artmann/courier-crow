@@ -1,4 +1,4 @@
-import { EmailAddress } from '@mailbox/core'
+import { DomainName, EmailAddress } from '@mailbox/core'
 import { Option, Schema } from 'effect'
 
 // Addresses read back from the database. They were checked when they were
@@ -28,6 +28,16 @@ export function storedAddresses(json: string): EmailAddress[] {
   return Array.isArray(parsed)
     ? parsed.flatMap((item) => (typeof item === 'string' ? [storedAddress(item)] : []))
     : []
+}
+
+const decodeDomainName = Schema.decodeUnknownOption(DomainName)
+
+// A domain read back from the database, by the same rule as addresses: one
+// that a later, stricter check refuses is returned as it was stored.
+export function storedDomain(value: string): DomainName {
+  const decoded = decodeDomainName(value)
+
+  return Option.isSome(decoded) ? decoded.value : (value as DomainName)
 }
 
 // How an address someone typed is compared with stored ones, without the

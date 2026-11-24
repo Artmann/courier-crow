@@ -1,11 +1,11 @@
-import { AppSeriesSettings, DomainName, EmailAddress } from '@mailbox/core'
+import type { AppSeriesSettings, DomainName, EmailAddress } from '@mailbox/core'
 import type { SeriesProvider } from '@mailbox/core'
 import { Context, Effect, Layer, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 import type { SqlError } from 'effect/sql/SqlError'
 
 import { timed } from './database-timeout'
-import { storedAddress } from './stored-address'
+import { storedAddress, storedDomain } from './stored-address'
 import type { DatabaseTimeout } from './database-timeout'
 
 // Lookups and conditional writes for series. Every public method fails with
@@ -22,10 +22,9 @@ import type { DatabaseTimeout } from './database-timeout'
 //   by a request that stopped in between never go out, and running it again
 //   skips them.
 
-const decodeDomainName = Schema.decodeUnknownSync(DomainName)
-// Stored addresses never fail to read; see stored-address.ts.
+// Stored addresses and domains never fail to read; see stored-address.ts.
+const decodeDomainName = storedDomain
 const decodeEmailAddress = storedAddress
-const decodeSeries = Schema.decodeUnknownSync(AppSeriesSettings)
 
 type Failure = DatabaseTimeout | SqlError
 
@@ -724,13 +723,15 @@ export class SeriesQueries extends Context.Service<SeriesQueries, SeriesQueriesS
                 domain: decodeDomainName(row.domain),
                 name: row.name,
                 provider: row.provider === 'resend' ? ('resend' as const) : null,
+                // Stored values are read as they were stored; they were
+                // checked when deploy wrote them.
                 series:
                   row.series_from === null || row.series_postal_address === null
                     ? null
-                    : decodeSeries({
-                        from: row.series_from,
+                    : {
+                        from: decodeEmailAddress(row.series_from),
                         postalAddress: row.series_postal_address
-                      })
+                      }
               }))
             )
           )

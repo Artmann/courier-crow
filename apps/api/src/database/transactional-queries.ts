@@ -4,7 +4,7 @@ import { SqlClient } from 'effect/sql/SqlClient'
 import type { SqlError } from 'effect/sql/SqlError'
 
 import { timed } from './database-timeout'
-import { storedAddress } from './stored-address'
+import { storedAddress, storedDomain } from './stored-address'
 import type { DatabaseTimeout } from './database-timeout'
 
 // Lookups and conditional writes for the mail apps send. Every public method
@@ -14,8 +14,8 @@ import type { DatabaseTimeout } from './database-timeout'
 // insert that claims an idempotency key, and the conditional update that
 // claims a failed message again. Exactly one caller wins each.
 
-const decodeDomainName = Schema.decodeUnknownSync(DomainName)
-// Stored addresses never fail to read; see stored-address.ts.
+// Stored addresses and domains never fail to read; see stored-address.ts.
+const decodeDomainName = storedDomain
 const decodeEmailAddress = storedAddress
 
 type Failure = DatabaseTimeout | SqlError
