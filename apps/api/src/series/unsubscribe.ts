@@ -46,6 +46,8 @@ const pageHeaders = {
   'content-type': 'text/html; charset=utf-8',
   'referrer-policy': 'no-referrer',
   'x-content-type-options': 'nosniff',
+  // For browsers that do not read frame-ancestors.
+  'x-frame-options': 'DENY',
   'x-robots-tag': 'noindex'
 }
 

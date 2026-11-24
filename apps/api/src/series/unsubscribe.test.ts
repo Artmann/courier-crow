@@ -144,6 +144,7 @@ const pageHeaders = {
   'content-type': 'text/html; charset=utf-8',
   'referrer-policy': 'no-referrer',
   'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
   'x-robots-tag': 'noindex'
 }
 
