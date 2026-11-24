@@ -1565,3 +1565,117 @@ test('a party write that fails leaves the old or the new set of party rows, neve
     failedInsert: 'SqlError'
   })
 })
+
+// A send to the mailbox itself whose outcome save died right after its
+// message row: the party rows are still the draft's, and the draft's
+// recipient was changed before the send. The copy that arrives carries the
+// provider's Message-ID.
+const sentToSelf: Message = {
+  ...draft(),
+  providerMessageId: '<provider-1@resend.dev>',
+  sentAt: new Date(Date.UTC(2026, 0, 2)),
+  state: 'sent',
+  to: [hello, chris]
+}
+
+const cutOffSend = Effect.gen(function* () {
+  const repository = yield* ThreadRepository
+  const sql = yield* SqlClient
+
+  yield* repository.saveMessage(draft(), details({ createdBy: chris }))
+  yield* sql`UPDATE messages SET state = 'queued', queued_at = 'claim-a' WHERE id = 'draft-1'`
+  yield* sql.unsafe(`
+    CREATE TRIGGER broken_parties BEFORE INSERT ON message_parties BEGIN
+      SELECT RAISE(ABORT, 'The database went away.');
+    END
+  `)
+
+  const failure = yield* Effect.flip(
+    repository.saveMessage(
+      sentToSelf,
+      details({
+        claimedAt: 'claim-a',
+        createdBy: chris,
+        rfcMessageId: '<provider-1@resend.dev>'
+      })
+    )
+  )
+
+  yield* sql.unsafe('DROP TRIGGER broken_parties')
+
+  return failure._tag
+})
+
+const copyOfSentToSelf: ReceivedMessage = {
+  ...received(5, { threadId: 'thread-copy' }),
+  from: { address: hello, name: null }
+}
+
+const partiesAndMessages = Effect.gen(function* () {
+  const sql = yield* SqlClient
+
+  return {
+    messages: yield* sql<{ id: string; thread_updated: number }>`
+      SELECT id, thread_updated FROM messages ORDER BY sequence
+    `,
+    parties: yield* sql<{ address: string; counts: number; message_id: string }>`
+      SELECT message_id, address, counts FROM message_parties ORDER BY address
+    `
+  }
+})
+
+test('a copy of a cut-off send finishes it with the party rows of the stored message', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+      const failed = yield* cutOffSend
+      const outcome = yield* repository.saveMessage(
+        copyOfSentToSelf,
+        details({ rfcMessageId: '<provider-1@resend.dev>' })
+      )
+
+      return { failed, outcome, ...(yield* partiesAndMessages) }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    failed: 'SqlError',
+    messages: [{ id: 'draft-1', thread_updated: 1 }],
+    outcome: 'duplicate',
+    parties: [{ address: 'chris@example.com', counts: 1, message_id: 'draft-1' }]
+  })
+})
+
+test('a copy of a cut-off send that loses the race to it finishes it with the party rows of the stored message', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+      const sql = yield* SqlClient
+      const failed = yield* cutOffSend
+
+      // The sent row takes the Message-ID after the copy looked for a
+      // duplicate and before it writes its message row.
+      yield* sql`UPDATE messages SET rfc_message_id = NULL WHERE id = 'draft-1'`
+      yield* sql.unsafe(`
+        CREATE TRIGGER other_save AFTER INSERT ON threads WHEN new.id = 'thread-copy'
+        BEGIN
+          UPDATE messages SET rfc_message_id = '<provider-1@resend.dev>' WHERE id = 'draft-1';
+        END
+      `)
+
+      const outcome = yield* repository.saveMessage(
+        copyOfSentToSelf,
+        details({ rfcMessageId: '<provider-1@resend.dev>' })
+      )
+
+      return { failed, outcome, ...(yield* partiesAndMessages) }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    failed: 'SqlError',
+    messages: [{ id: 'draft-1', thread_updated: 1 }],
+    outcome: 'duplicate',
+    parties: [{ address: 'chris@example.com', counts: 1, message_id: 'draft-1' }]
+  })
+})

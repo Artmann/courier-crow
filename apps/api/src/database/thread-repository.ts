@@ -25,8 +25,8 @@ import type {
 //
 //   1. Check that the thread, if it exists, belongs to the message's mailbox.
 //   2. Look for a duplicate (same mailbox and Message-ID) among message rows.
-//      If there is one, finish its thread update (see 6) and return
-//      'duplicate'.
+//      If there is one, finish its save (see "finishing a save" below) and
+//      return 'duplicate'.
 //   3. Insert the thread if it is missing. It stays invisible: every read
 //      requires a message row in the thread.
 //   4. Replace the message's attachment rows, then write its party rows (the
@@ -45,25 +45,28 @@ import type {
 //   5. Write the message row (thread_updated = 0). This is the commit marker.
 //      If another message with the same mailbox and Message-ID got there
 //      first, nothing is written, the empty rows from steps 3 and 4 are
-//      removed, that message's thread update is finished (see 6) and the
-//      result is 'duplicate'.
+//      removed, that message's save is finished (see "finishing a save"
+//      below) and the result is 'duplicate'.
 //   6. Update the thread's last_message_at and flags from the message row;
 //      set its party rows' counts and time from it; for received mail that
 //      a person wrote (not an automatic reply), turn a 'contacted' status of
 //      the sender into 'replied'; then set the
 //      message's thread_updated to 1. A message with
 //      thread_updated = 0 was committed but its thread was not updated yet
-//      (the save died in between); whoever finds it, a retry or a duplicate
-//      delivery, runs the update. A message with thread_updated = 1 is never
-//      applied again, so a reader's later changes to the flags and the
-//      status stay.
+//      (the save died in between); whoever finds it, a retry, a duplicate
+//      delivery or the daily repair, finishes it. A message with
+//      thread_updated = 1 is never applied again, so a reader's later
+//      changes to the flags and the status stay.
 //
-// A sent, received or failed message that still has thread_updated = 0 an
-// hour after its time is finished by the daily scheduled run, at most 500 a
-// day (maintenance/finish-interrupted-saves.ts): it writes the party rows
-// again from the stored message row (from, to, cc) and runs step 6. That
-// repairs a save that died after step 5, the outcome of a send included,
-// which nothing retries.
+// Finishing a save: the party rows are written again from the stored message
+// row (from, to, cc), then step 6 runs. A duplicate delivery does this for
+// the message it duplicates, so the outcome of a send that died before its
+// party rows (a send to the mailbox itself, whose copy then arrives) never
+// counts the draft's rows. A sent, received or failed message that still has
+// thread_updated = 0 an hour after its time is finished the same way by the
+// daily scheduled run (maintenance/finish-interrupted-saves.ts). That repairs
+// a save that died after step 5, the outcome of a send included, which
+// nothing retries.
 //
 // Mail rows are deleted in six places only. Purge deletes an archived
 // mailbox and all its mail, from the terminal, after a typed confirmation.
@@ -544,6 +547,41 @@ export class ThreadRepository extends Context.Service<
             `
           })
 
+        // Finishes a committed save that may have stopped after its message
+        // row: writes the party rows again from the stored message row (from,
+        // to, cc), then runs step 6. The daily repair and a duplicate
+        // delivery both finish a save this way, so a send whose outcome save
+        // died before its party rows never keeps the draft's rows. Does
+        // nothing once the message's thread_updated is 1. Safe to run twice.
+        const finishSave = (messageId: string): Effect.Effect<void, SqlError> =>
+          Effect.gen(function* () {
+            const rows = yield* sql<InterruptedSaveRow>`
+              SELECT id, mailbox_address, state, from_address, from_name, to_json,
+                cc_json, is_fallback_sender, automatic_kind,
+                coalesce(sent_at, created_at) AS at
+              FROM messages
+              WHERE id = ${messageId} AND thread_updated = 0
+            `
+            const row = rows[0]
+
+            if (row === undefined) {
+              return
+            }
+
+            const parties = partiesOf({
+              automatic: row.automatic_kind,
+              cc: storedAddresses(row.cc_json),
+              from: { address: storedAddress(row.from_address), name: row.from_name },
+              isFallbackSender: row.is_fallback_sender === 1,
+              mailbox: storedAddress(row.mailbox_address),
+              state: row.state,
+              to: storedAddresses(row.to_json)
+            })
+
+            yield* writeParties(row.id, row.mailbox_address, parties, row.at)
+            yield* finishThreadUpdate(row.id)
+          })
+
         return ThreadRepository.of({
           findInterruptedSaves: timed(
             'findInterruptedSaves',
@@ -559,33 +597,7 @@ export class ThreadRepository extends Context.Service<
           ),
 
           finishInterruptedSave: timed('finishInterruptedSave', (id: MessageId) =>
-            Effect.gen(function* () {
-              const rows = yield* sql<InterruptedSaveRow>`
-                SELECT id, mailbox_address, state, from_address, from_name, to_json,
-                  cc_json, is_fallback_sender, automatic_kind,
-                  coalesce(sent_at, created_at) AS at
-                FROM messages
-                WHERE id = ${id} AND thread_updated = 0
-              `
-              const row = rows[0]
-
-              if (row === undefined) {
-                return
-              }
-
-              const parties = partiesOf({
-                automatic: row.automatic_kind,
-                cc: storedAddresses(row.cc_json),
-                from: { address: storedAddress(row.from_address), name: row.from_name },
-                isFallbackSender: row.is_fallback_sender === 1,
-                mailbox: storedAddress(row.mailbox_address),
-                state: row.state,
-                to: storedAddresses(row.to_json)
-              })
-
-              yield* writeParties(row.id, row.mailbox_address, parties, row.at)
-              yield* finishThreadUpdate(row.id)
-            })
+            finishSave(id)
           ),
 
           findThread: timed('findThread', (id: ThreadId) =>
@@ -822,7 +834,7 @@ export class ThreadRepository extends Context.Service<
                   const existing = duplicates[0]
 
                   if (existing !== undefined) {
-                    yield* finishThreadUpdate(existing.id)
+                    yield* finishSave(existing.id)
 
                     return 'duplicate' as const
                   }
@@ -1006,7 +1018,7 @@ export class ThreadRepository extends Context.Service<
                   `
 
                   for (const winner of winners) {
-                    yield* finishThreadUpdate(winner.id)
+                    yield* finishSave(winner.id)
                   }
 
                   return 'duplicate' as const
