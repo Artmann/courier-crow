@@ -83,7 +83,7 @@ const rendererMissingMessage =
   'Install @react-email/render to send React templates, or pass html and text.'
 
 type Answer =
-  | { _tag: 'Body'; body: unknown }
+  | { _tag: 'Body'; body: unknown; status: number }
   | { _tag: 'Unknown'; notice: string }
 
 function isTimeout(error: unknown): boolean {
@@ -114,6 +114,36 @@ async function messageOf(response: Response): Promise<string | null> {
   } catch {
     return null
   }
+}
+
+function notOurAnswer(status: number): MailClientError {
+  return new MailClientError(
+    `Mailbox answered with status ${status} but not in the expected form. Check MAILBOX_URL.`
+  )
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+interface SendAnswer {
+  id: string
+  isOutcomeUncertain: boolean
+  notice: string | null
+  state: 'failed' | 'queued' | 'sent'
+}
+
+// The answer of the send endpoint, as the API writes it.
+function isSendAnswer(value: unknown): value is SendAnswer {
+  return (
+    isRecord(value) &&
+    typeof value['id'] === 'string' &&
+    typeof value['isOutcomeUncertain'] === 'boolean' &&
+    (value['notice'] === null || typeof value['notice'] === 'string') &&
+    (value['state'] === 'failed' ||
+      value['state'] === 'queued' ||
+      value['state'] === 'sent')
+  )
 }
 
 function templateNameOf(template: TemplateElement): string {
@@ -175,6 +205,14 @@ export function createMailClient(options: MailClientOptions): MailClient {
   const base = url.trim().replace(/\/+$/, '')
   const send = options.fetch ?? globalThis.fetch
 
+  // No answer at all, or one that broke off.
+  const unreachable = (error: unknown): Answer => ({
+    _tag: 'Unknown',
+    notice: isTimeout(error)
+      ? `Mailbox at ${base} did not answer within ${timeoutInMilliseconds / 1000} seconds. The message may or may not have been sent.`
+      : `Could not reach Mailbox at ${base}. The message may or may not have been sent.`
+  })
+
   // One request, read as the API's body, or as an unknown outcome when
   // Mailbox did not answer. Everything else throws.
   const request = async (
@@ -199,12 +237,7 @@ export function createMailClient(options: MailClientOptions): MailClient {
         signal: AbortSignal.timeout(timeoutInMilliseconds)
       })
     } catch (error) {
-      return {
-        _tag: 'Unknown',
-        notice: isTimeout(error)
-          ? `Mailbox at ${base} did not answer within ${timeoutInMilliseconds / 1000} seconds. The message may or may not have been sent.`
-          : `Could not reach Mailbox at ${base}. The message may or may not have been sent.`
-      }
+      return unreachable(error)
     }
 
     if (
@@ -215,7 +248,25 @@ export function createMailClient(options: MailClientOptions): MailClient {
     }
 
     if (response.ok) {
-      return { _tag: 'Body', body: await response.json() }
+      // The body can break off or time out like the request: that is an
+      // unknown outcome too. A body that is not JSON is not our answer.
+      let text: string
+
+      try {
+        text = await response.text()
+      } catch (error) {
+        return unreachable(error)
+      }
+
+      try {
+        return {
+          _tag: 'Body',
+          body: JSON.parse(text) as unknown,
+          status: response.status
+        }
+      } catch {
+        throw notOurAnswer(response.status)
+      }
     }
 
     const message = await messageOf(response)
@@ -255,7 +306,15 @@ export function createMailClient(options: MailClientOptions): MailClient {
         )
       }
 
-      return answer.body as StoredMessage
+      if (
+        !isRecord(answer.body) ||
+        typeof answer.body['id'] !== 'string' ||
+        typeof answer.body['state'] !== 'string'
+      ) {
+        throw notOurAnswer(answer.status)
+      }
+
+      return answer.body as unknown as StoredMessage
     },
 
     send: async (message) => {
@@ -290,11 +349,10 @@ export function createMailClient(options: MailClientOptions): MailClient {
         }
       }
 
-      const result = answer.body as {
-        id: string
-        isOutcomeUncertain: boolean
-        notice: string | null
-        state: 'failed' | 'queued' | 'sent'
+      const result = answer.body
+
+      if (!isSendAnswer(result)) {
+        throw notOurAnswer(answer.status)
       }
 
       return result.state === 'failed'

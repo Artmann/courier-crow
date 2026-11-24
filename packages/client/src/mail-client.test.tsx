@@ -159,6 +159,45 @@ test('a timeout or a network failure is an uncertain result', async () => {
   })
 })
 
+test('a body that breaks off while it is read is an uncertain result', async () => {
+  const broken = new Response(
+    new ReadableStream({
+      pull(controller) {
+        controller.error(new TypeError('The connection was reset.'))
+      }
+    }),
+    { headers: { 'content-type': 'application/json' }, status: 200 }
+  )
+  const { fetch } = fakeFetch([broken])
+
+  expect(await createMailClient({ ...options, fetch }).send(message)).toEqual({
+    id: null,
+    isOutcomeUncertain: true,
+    notice:
+      'Could not reach Mailbox at https://mail.acme.dev. The message may or may not have been sent.',
+    state: 'failed'
+  })
+})
+
+test('a 2xx that is not our answer throws', async () => {
+  const notOurs = new MailClientError(
+    'Mailbox answered with status 200 but not in the expected form. Check MAILBOX_URL.'
+  )
+  const { fetch } = fakeFetch([
+    new Response('<html>Welcome</html>', {
+      headers: { 'content-type': 'text/html' },
+      status: 200
+    }),
+    json({ hello: 'world' }),
+    new Response('<html>Welcome</html>', { status: 200 })
+  ])
+  const mail = createMailClient({ ...options, fetch })
+
+  expect(await mail.send(message).catch((error: unknown) => error)).toEqual(notOurs)
+  expect(await mail.send(message).catch((error: unknown) => error)).toEqual(notOurs)
+  expect(await mail.getMessage('m1').catch((error: unknown) => error)).toEqual(notOurs)
+})
+
 test('an error on the server is an uncertain result', async () => {
   const { fetch } = fakeFetch([
     json({ message: 'Something went wrong on our side. Try again in a moment.' }, 500)
