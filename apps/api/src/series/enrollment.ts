@@ -3,9 +3,8 @@ import type { DomainName, EmailAddress } from '@mailbox/core'
 import { Effect } from 'effect'
 
 import type { EnrollmentRow, StepRow } from '../database/series-queries'
-import { dailyLimitReason, rateLimitReason } from '../sending/mail-sender'
+import { rateLimitReason } from '../sending/mail-sender'
 import { RawMailStore } from '../storage/raw-mail-store'
-import { monthlyLimitReason } from './resend-sender'
 import { missingKeyReason } from './series-sender'
 
 export const stuckStepReason = 'the send did not finish'
@@ -136,13 +135,10 @@ export function stepNotice(step: StepRow, to: string): string | null {
   // A 429 is tried again 5 times, 15 minutes apart, before the step fails.
   const tried = 'also after 5 more tries 15 minutes apart'
 
+  // A used-up quota never fails a step: series pause until it renews.
   switch (step.failureReason) {
-    case dailyLimitReason:
-      return `Resend's daily sending limit for this account was reached, ${tried}. ${goesOn}`
     case missingKeyReason:
       return `RESEND_API_KEY is missing, so this mail was not sent. Run mailbox set-secret RESEND_API_KEY.`
-    case monthlyLimitReason:
-      return `Resend's monthly sending limit for this account was reached, ${tried}. ${goesOn}`
     case rateLimitReason:
       return `Resend was limiting how fast this account can send, ${tried}. ${goesOn}`
     default:

@@ -3,7 +3,7 @@ import { Clock, Duration, Effect, Option } from 'effect'
 
 import { SeriesQueries } from '../database/series-queries'
 import type { StepRow } from '../database/series-queries'
-import { dailyLimitReason, rateLimitReason } from '../sending/mail-sender'
+import { rateLimitReason } from '../sending/mail-sender'
 import type { OutgoingMail } from '../sending/mail-sender'
 import { withBrackets } from '../sending/outgoing-message'
 import { RawMailStore } from '../storage/raw-mail-store'
@@ -14,7 +14,6 @@ import {
   withHtmlFooter,
   withTextFooter
 } from './footer'
-import { monthlyLimitReason } from './resend-sender'
 import { missingKeyReason, SeriesSender } from './series-sender'
 
 // The most steps one run sends. A run every 5 minutes that leaves some
@@ -36,12 +35,12 @@ const readTimeout = '20 seconds'
 // before the next one and within the Cron Trigger's limits.
 export const runDeadlineMilliseconds = 4 * 60_000
 
-const rateLimitReasons = new Set<string>([dailyLimitReason, monthlyLimitReason, rateLimitReason])
-
 // What came of one claimed step.
 // Blocked: the provider account is the problem (no key, a refused key or
-// domain). The step goes back as it was, series are paused, the run stops.
-// Retry: it may go out later; it goes back 15 minutes later, counted.
+// domain, a used-up quota). The step goes back as it was, series are
+// paused, the run stops.
+// Retry: it may go out later; it goes back 15 minutes later, counted. After
+// the provider's rate limit the run stops too.
 // Uncertain: recorded as failed and uncertain, and the run stops.
 type Outcome =
   | { _tag: 'Blocked'; reason: string }
@@ -237,7 +236,7 @@ export function sendDueSteps(options: {
                   ? { _tag: 'Uncertain', reason: failure.reason }
                   : failure.isAccountProblem === true
                     ? { _tag: 'Blocked', reason: failure.reason }
-                    : rateLimitReasons.has(failure.reason)
+                    : failure.reason === rateLimitReason
                       ? { _tag: 'Retry', reason: failure.reason }
                       : { _tag: 'Failed', reason: failure.reason },
               onSuccess: (sent): Outcome => ({
@@ -336,9 +335,13 @@ export function sendDueSteps(options: {
       hasSent = hasSent || outcome._tag !== 'Skipped'
       yield* record(step, queuedAt, outcome)
 
-      // The provider's account needs fixing, or the provider may be down:
-      // the rest waits for the next run.
-      if (outcome._tag === 'Blocked' || outcome._tag === 'Uncertain') {
+      // The provider's account needs fixing, the provider may be down, or it
+      // is limiting how fast we send: the rest waits for the next run.
+      if (
+        outcome._tag === 'Blocked' ||
+        outcome._tag === 'Uncertain' ||
+        (outcome._tag === 'Retry' && outcome.reason === rateLimitReason)
+      ) {
         break
       }
     }

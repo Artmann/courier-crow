@@ -1,7 +1,6 @@
 import { Effect, Layer, Option, Schema } from 'effect'
 
 import {
-  dailyLimitReason,
   MailSender,
   rateLimitReason,
   SendFailed,
@@ -13,7 +12,9 @@ import type { OutgoingMail } from '../sending/mail-sender'
 const endpoint = 'https://api.resend.com/emails'
 const timeoutMilliseconds = 30_000
 
-export const monthlyLimitReason = 'monthly sending limit reached'
+// A daily or monthly quota is about the account, not this mail: series pause
+// until it renews, and nothing of the backlog is used up.
+export const quotaReason = "Resend's sending quota is used up"
 
 // Resend's error body: { statusCode, name, message }.
 const errorBody = Schema.Struct({
@@ -53,7 +54,8 @@ async function readJson(response: Response): Promise<unknown> {
 }
 
 // A 4xx answer is a refusal: Resend looked at the mail and did not take it.
-// 429 is a refusal too, with the limit's reason. A 5xx answer, a network
+// 429 is a refusal too: the rate limit's reason, or the used-up quota as an
+// account problem. A 5xx answer, a network
 // error and a timeout do not show whether the mail went out.
 async function outcomeOf(
   response: Response
@@ -84,14 +86,9 @@ async function outcomeOf(
   const message = detail?.message
 
   if (response.status === 429) {
-    return new SendFailed({
-      reason:
-        name === 'daily_quota_exceeded'
-          ? dailyLimitReason
-          : name === 'monthly_quota_exceeded'
-            ? monthlyLimitReason
-            : rateLimitReason
-    })
+    return name === 'daily_quota_exceeded' || name === 'monthly_quota_exceeded'
+      ? new SendFailed({ isAccountProblem: true, reason: quotaReason })
+      : new SendFailed({ reason: rateLimitReason })
   }
 
   // 401 and 403 are about the key or the domain, not this mail.

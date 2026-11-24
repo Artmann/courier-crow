@@ -146,12 +146,12 @@ describe('MailSenderResend', () => {
     [
       429,
       { message: 'Quota.', name: 'daily_quota_exceeded', statusCode: 429 },
-      { _tag: 'SendFailed', reason: 'daily sending limit reached' }
+      { _tag: 'SendFailed', isAccountProblem: true, reason: "Resend's sending quota is used up" }
     ],
     [
       429,
       { message: 'Quota.', name: 'monthly_quota_exceeded', statusCode: 429 },
-      { _tag: 'SendFailed', reason: 'monthly sending limit reached' }
+      { _tag: 'SendFailed', isAccountProblem: true, reason: "Resend's sending quota is used up" }
     ],
     [
       500,

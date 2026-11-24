@@ -3,9 +3,10 @@ import { Effect, Layer } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { SeriesQueries } from '../database/series-queries'
-import { dailyLimitReason, rateLimitReason } from '../sending/mail-sender'
+import { rateLimitReason } from '../sending/mail-sender'
 import { RawMailStore, StorageError } from '../storage/raw-mail-store'
 import { chris, onboarding, setupSeries, shop } from '../testing/series-world'
+import { quotaReason } from './resend-sender'
 import { sendDueSteps } from './send-due-steps'
 import { SeriesSenderMissing } from './series-sender'
 
@@ -466,13 +467,55 @@ test('a step rate-limited five times fails on the sixth try with the rate-limit 
   )
 })
 
-test('a daily quota is a 429 too and is tried again later', async () => {
+test('a used-up quota puts the step back as it was, pauses series and stops the run', async () => {
   const world = await setupSeries()
-  const { createdAt } = await enrolled(world)
+  const [kim] = await two(world)
+  const before = await firstSteps(world)
 
-  await world.failWith(dailyLimitReason)
+  // How the Resend sender reports daily_quota_exceeded and
+  // monthly_quota_exceeded (resend-sender.ts).
+  await world.failWith(quotaReason, 'blocked')
 
-  expect((await runAt(world, createdAt + minute)).postponed).toEqual(1)
+  expect(await runAt(world, kim.createdAt + minute)).toEqual({
+    failed: 0,
+    postponed: 0,
+    sent: 0,
+    skipped: 0
+  })
+  expect(await firstSteps(world)).toEqual(before)
+  expect(await pause(world)).toEqual({
+    reason: "Resend's sending quota is used up",
+    since: expect.any(String)
+  })
+
+  // Runs that keep finding the quota used up spend nothing of the backlog.
+  for (let run = 1; run <= 6; run++) {
+    await runAt(world, kim.createdAt + minute + run * 15 * minute)
+  }
+
+  expect((await firstSteps(world)).map((step) => [step.state, step.attempts])).toEqual([
+    ['scheduled', 0],
+    ['scheduled', 0]
+  ])
+})
+
+test('a rate-limited step is tried again later, and the run stops after it', async () => {
+  const world = await setupSeries()
+  const [kim] = await two(world)
+
+  await world.failWith(rateLimitReason)
+
+  expect(await runAt(world, kim.createdAt + minute)).toEqual({
+    failed: 0,
+    postponed: 1,
+    sent: 0,
+    skipped: 0
+  })
+  expect((await firstSteps(world)).map((step) => [step.key, step.state, step.attempts])).toEqual([
+    ['a-kim', 'scheduled', 1],
+    ['b-lee', 'scheduled', 0]
+  ])
+  expect(await pause(world)).toEqual(null)
 })
 
 test('an uncertain outcome is failed and uncertain and is not sent again', async () => {
