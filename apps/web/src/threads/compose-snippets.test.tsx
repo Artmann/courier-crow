@@ -41,14 +41,16 @@ const snippets = [
 
 // Serves the snippets of hello@acme.dev, filtered like the API does, and the
 // contact of ada@outside.com when `knownContact` is true.
-function serve(options: { knownContact?: boolean } = {}) {
+function serve(options: { contactAnswered?: Promise<unknown>; knownContact?: boolean } = {}) {
   return serveApi({
-    respond: (call) => {
+    respond: async (call) => {
       if (call.method === 'GET' && call.path === '/api/mailboxes/hello@acme.dev/snippets') {
         return undefined
       }
 
       if (call.method === 'GET' && call.path.startsWith('/api/mailboxes/hello@acme.dev/contacts/')) {
+        await options.contactAnswered
+
         return options.knownContact === true
           ? jsonResponse({
               contact: { address: 'ada@outside.com', name: 'Ada Lovelace' },
@@ -212,6 +214,11 @@ describe('Snippets in compose', () => {
     await waitFor(() => {
       expect(message().value).toEqual('Hi {{firstName}},\n\nI am Sam.')
     })
+
+    // Skipping the question leaves the placeholder as it is.
+    await user.click(await screen.findByRole('button', { name: 'Skip' }))
+
+    expect(screen.queryByLabelText('What is their name?')).toBeNull()
     expect(screen.getByText('Fill in the highlighted parts before sending.')).toBeTruthy()
     expect(
       [...document.querySelectorAll('mark[data-placeholder]')].map((mark) => mark.textContent)
@@ -239,6 +246,87 @@ describe('Snippets in compose', () => {
     await waitFor(() => {
       expect(sent).toEqual(['d1'])
     })
+  })
+
+  it('closes the list before it looks up the name, so a second Enter inserts nothing', async () => {
+    const answer = Promise.withResolvers<undefined>()
+
+    serve({ contactAnswered: answer.promise, knownContact: true })
+    renderForm()
+
+    const user = userEvent.setup()
+
+    await user.type(message(), '/')
+    await screen.findByRole('combobox', { name: 'Find a snippet' })
+    await waitFor(() => {
+      expect(
+        within(screen.getByRole('listbox', { name: 'Snippets' })).getAllByRole('option')
+      ).toHaveLength(3)
+    })
+    await user.keyboard('{ArrowDown}{Enter}{Enter}')
+
+    expect(screen.queryByRole('listbox', { name: 'Snippets' })).toBeNull()
+
+    answer.resolve(undefined)
+
+    await waitFor(() => {
+      expect(message().value).toEqual('Our prices start at 10 EUR, Ada Lovelace.')
+    })
+    await pause(30)
+
+    expect(message().value).toEqual('Our prices start at 10 EUR, Ada Lovelace.')
+  })
+
+  it('asks for the name a snippet needs when the recipient has none, and fills only the inserted text', async () => {
+    const calls = serve({ knownContact: false })
+
+    renderForm()
+
+    const user = userEvent.setup()
+
+    await user.type(message(), 'Dear {{{{firstName}},{Enter}/')
+    await screen.findByRole('combobox', { name: 'Find a snippet' })
+    await waitFor(() => {
+      expect(
+        within(screen.getByRole('listbox', { name: 'Snippets' })).getAllByRole('option')
+      ).toHaveLength(3)
+    })
+    await user.keyboard('{ArrowDown}{ArrowDown}{Enter}')
+
+    const name = await screen.findByLabelText('What is their name?')
+
+    await user.type(name, 'Ada Lovelace{Enter}')
+
+    await waitFor(() => {
+      expect(message().value).toEqual('Dear {{firstName}},\nAny thoughts, Ada? {{company}}')
+    })
+    expect({
+      prompt: screen.queryByLabelText('What is their name?'),
+      writesToContacts: writes(calls).filter((write) => write.includes('/contacts/'))
+    }).toEqual({ prompt: null, writesToContacts: [] })
+  })
+
+  it('does not ask for a name it knows', async () => {
+    serve({ knownContact: true })
+    renderForm()
+
+    const user = userEvent.setup()
+
+    await user.click(screen.getByRole('button', { name: 'Snippets' }))
+    await screen.findByRole('combobox', { name: 'Find a snippet' })
+    await waitFor(() => {
+      expect(
+        within(screen.getByRole('listbox', { name: 'Snippets' })).getAllByRole('option')
+      ).toHaveLength(3)
+    })
+    await user.keyboard('{ArrowDown}{ArrowDown}{Enter}')
+
+    await waitFor(() => {
+      expect(message().value).toEqual('Any thoughts, Ada? {{company}}')
+    })
+    await pause(30)
+
+    expect(screen.queryByLabelText('What is their name?')).toBeNull()
   })
 
   it('says when the mailbox has no snippets, with a link to add some', async () => {

@@ -461,7 +461,7 @@ In a mail, type `/` at the start of a line, or press the **Snippets** button und
 
 A snippet can hold `{{firstName}}`, `{{name}}` and `{{myName}}`. They are filled in when the snippet is inserted: `{{name}}` with the name the first recipient's mail gave, `{{firstName}}` with the first word of it, `{{myName}}` with your name from `mail.config.ts`. Nothing is filled in later, at send time, so the text you see is the text that goes out.
 
-A placeholder Mailbox cannot fill, and any other `{{…}}`, stays as written and is highlighted, with `Fill in the highlighted parts before sending.` under the text. While any `{{…}}` is left, Send asks `This message still contains {{firstName}}. Send it anyway?`
+When the snippet has `{{firstName}}` or `{{name}}` and Mailbox knows no name for the first recipient (cold outreach), compose asks `What is their name?` under the text. The answer fills those placeholders in the snippet you inserted and is not stored anywhere; **Skip** leaves them as they are. A placeholder Mailbox cannot fill, and any other `{{…}}`, stays as written and is highlighted, with `Fill in the highlighted parts before sending.` under the text. While any `{{…}}` is left, Send asks `This message still contains {{firstName}}. Send it anyway?`
 
 ### Contacts
 

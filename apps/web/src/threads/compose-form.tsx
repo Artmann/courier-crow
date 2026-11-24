@@ -23,6 +23,7 @@ import { DiscardDraftDialog } from './discard-draft-dialog'
 import type { SaverStatus } from './draft-saver'
 import { PlaceholderTextarea } from './placeholder-textarea'
 import { RecipientField } from './recipient-field'
+import { SnippetNamePrompt } from './snippet-name-prompt'
 import { forgetUnsaved } from './unsaved-drafts'
 import { useAttachments } from './use-attachments'
 import { useDraftSession } from './use-draft-session'
@@ -83,6 +84,14 @@ type PickerState = {
   slashAt: number | null
 }
 
+// A snippet that went in with {{firstName}} or {{name}} left, and where.
+type NamePrompt = {
+  inserted: string
+  start: number
+}
+
+const namePlaceholderPattern = /^\{\{\s*(firstName|name)\s*\}\}$/
+
 const defaultDelayInMilliseconds = 2000
 
 const selectClassName =
@@ -125,6 +134,7 @@ export function ComposeForm({
     Partial<Record<RecipientName, string | null>>
   >({})
   const [sendError, setSendError] = useState<string | null>(null)
+  const [namePrompt, setNamePrompt] = useState<NamePrompt | null>(null)
   const [picker, setPicker] = useState<PickerState | null>(null)
   const [unfilledPlaceholder, setUnfilledPlaceholder] = useState<string | null>(null)
   const queryClient = useQueryClient()
@@ -318,6 +328,12 @@ export function ComposeForm({
       return
     }
 
+    const target = picker
+
+    // Closed before anything is awaited, so a second Enter finds no list.
+    setPicker(null)
+    setNamePrompt(null)
+
     const recipient = commitRecipients(form.getValues('to'), pendingReference.current.to)
       .recipients[0]
     const [name, myName] = await Promise.all([
@@ -338,22 +354,78 @@ export function ComposeForm({
       name
     })
     const text = form.getValues('text')
-    const replacesSlash = picker.slashAt !== null && text[picker.slashAt] === '/'
-    const start = replacesSlash && picker.slashAt !== null ? picker.slashAt : picker.cursor
-    const end = replacesSlash ? start + 1 : picker.cursor
+    const replacesSlash = target.slashAt !== null && text[target.slashAt] === '/'
+    const start = replacesSlash && target.slashAt !== null ? target.slashAt : target.cursor
+    const end = replacesSlash ? start + 1 : target.cursor
     const next = text.slice(0, start) + filled + text.slice(end)
-    const cursor = start + filled.length
+    // Without a known name, the person is asked for it; the question takes
+    // the focus.
+    const needsName = findPlaceholders(filled).some((placeholder) =>
+      namePlaceholderPattern.test(placeholder.text)
+    )
 
     previousText.current = next
     form.setValue('text', next, { shouldDirty: true })
-    setPicker(null)
 
+    if (needsName) {
+      setNamePrompt({ inserted: filled, start })
+    } else {
+      focusMessage(start + filled.length)
+    }
+  }
+
+  // The answer to "What is their name?" fills {{firstName}} and {{name}} in
+  // the snippet that was inserted, where it still is. Nothing is stored.
+  function fillName(answer: string) {
+    const prompt = namePrompt
+
+    setNamePrompt(null)
+
+    if (prompt === null) {
+      return
+    }
+
+    const text = form.getValues('text')
+    const isInPlace =
+      text.slice(prompt.start, prompt.start + prompt.inserted.length) === prompt.inserted
+    const at = isInPlace ? prompt.start : text.indexOf(prompt.inserted)
+
+    if (at === -1 || answer.trim() === '') {
+      focusMessage(null)
+
+      return
+    }
+
+    const filled = fillPlaceholders(prompt.inserted, {
+      firstName: firstNameOf(answer),
+      myName: null,
+      name: answer.trim()
+    })
+    const next = text.slice(0, at) + filled + text.slice(at + prompt.inserted.length)
+
+    previousText.current = next
+    form.setValue('text', next, { shouldDirty: true })
+    focusMessage(at + filled.length)
+  }
+
+  function skipName() {
+    const prompt = namePrompt
+
+    setNamePrompt(null)
+    focusMessage(prompt === null ? null : prompt.start + prompt.inserted.length)
+  }
+
+  // Back to the message, with the cursor at `cursor` when it is given.
+  function focusMessage(cursor: number | null) {
     requestAnimationFrame(() => {
       const element = textarea.current
 
       if (element !== null) {
         element.focus()
-        element.setSelectionRange(cursor, cursor)
+
+        if (cursor !== null) {
+          element.setSelectionRange(cursor, cursor)
+        }
       }
     })
   }
@@ -585,6 +657,10 @@ export function ComposeForm({
             Fill in the highlighted parts before sending.
           </p>
         ) : null}
+
+        {namePrompt === null ? null : (
+          <SnippetNamePrompt onFill={fillName} onSkip={skipName} />
+        )}
 
         <div>
           <Button
