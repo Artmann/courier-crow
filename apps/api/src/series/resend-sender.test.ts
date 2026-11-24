@@ -154,6 +154,16 @@ describe('MailSenderResend', () => {
       { _tag: 'SendFailed', isAccountProblem: true, reason: "Resend's sending quota is used up" }
     ],
     [
+      429,
+      { message: 'Something new.', name: 'some_new_limit', statusCode: 429 },
+      { _tag: 'SendFailed', isAccountProblem: true, reason: 'Resend is refusing sends (HTTP 429)' }
+    ],
+    [
+      429,
+      'Too many requests',
+      { _tag: 'SendFailed', isAccountProblem: true, reason: 'Resend is refusing sends (HTTP 429)' }
+    ],
+    [
       500,
       { message: 'Internal error.', name: 'application_error', statusCode: 500 },
       { _tag: 'SendUncertain', reason: 'Resend answered with status 500' }

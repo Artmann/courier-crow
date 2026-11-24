@@ -16,6 +16,11 @@ const timeoutMilliseconds = 30_000
 // until it renews, and nothing of the backlog is used up.
 export const quotaReason = "Resend's sending quota is used up"
 
+// A 429 whose body names neither the rate limit nor a quota: Resend is
+// refusing for a reason this code does not know, so series pause like for
+// a quota and nothing of the backlog is used up.
+export const refusingReason = 'Resend is refusing sends (HTTP 429)'
+
 // Resend's error body: { statusCode, name, message }.
 const errorBody = Schema.Struct({
   message: Schema.optional(Schema.String),
@@ -54,9 +59,11 @@ async function readJson(response: Response): Promise<unknown> {
 }
 
 // A 4xx answer is a refusal: Resend looked at the mail and did not take it.
-// 429 is a refusal too: the rate limit's reason, or the used-up quota as an
-// account problem. A 5xx answer, a network
-// error and a timeout do not show whether the mail went out.
+// 429 is a refusal too: only a body that names the rate limit
+// (rate_limit_exceeded) is the rate limit's reason, a counted retry; a
+// used-up quota, and a 429 that cannot be read or names something else, are
+// account problems. A 5xx answer, a network error and a timeout do not show
+// whether the mail went out.
 async function outcomeOf(
   response: Response
 ): Promise<{ providerMessageId: string } | SendFailed | SendUncertain> {
@@ -86,9 +93,17 @@ async function outcomeOf(
   const message = detail?.message
 
   if (response.status === 429) {
-    return name === 'daily_quota_exceeded' || name === 'monthly_quota_exceeded'
-      ? new SendFailed({ isAccountProblem: true, reason: quotaReason })
-      : new SendFailed({ reason: rateLimitReason })
+    if (name === 'rate_limit_exceeded') {
+      return new SendFailed({ reason: rateLimitReason })
+    }
+
+    return new SendFailed({
+      isAccountProblem: true,
+      reason:
+        name === 'daily_quota_exceeded' || name === 'monthly_quota_exceeded'
+          ? quotaReason
+          : refusingReason
+    })
   }
 
   // 401 and 403 are about the key or the domain, not this mail.
