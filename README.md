@@ -289,7 +289,11 @@ App shop can now send mail. Store these in the app's environment. The secret is 
   MAILBOX_CLIENT_SECRET=…
 ```
 
-Put the three values in the app's environment. The CLI does not store the secret anywhere. If a deploy stops before the app got its token, the next deploy deletes the unused token, creates a new one, says `App shop got new credentials because the previous deploy did not finish.` and prints the values.
+Put the three values in the app's environment. The CLI does not store the secret anywhere. If a deploy stops before the app got its token, the next deploy deletes the unused token, creates a new one, says `App shop got new credentials because the previous deploy did not finish.` and prints the values. If it fails with `Could not save the credentials of shop. ...`, run deploy again; if that shows no changes, run `bunx mailbox rotate-app-secret shop`.
+
+Deploy prints the secret to its output. `mailbox deploy --yes` in CI therefore writes it into the CI log, where anyone who can read the log can use it. Run the first deploy of a new app by hand, in a terminal, and use CI only for deploys that add no app.
+
+The plan also shows `- delete unused credentials of <app>` for app tokens that no app uses any more (for example after a rotate whose clean-up failed), and `~ move shop to <domain>` when an app's domain changes; deploy cleans up and moves them.
 
 ### Send from the app
 
@@ -361,7 +365,7 @@ Removing an app from the config deletes its token, so it can no longer send. Its
 bunx mailbox rotate-app-secret shop
 ```
 
-It asks `Rotate the secret of shop? The current secret stops working at once. (yes/no)`, then creates a new token, switches the app to it, deletes the old one and prints the new values. Update the app's environment right away. It needs a terminal.
+It asks `Rotate the secret of shop? The current secret stops working at once. (yes/no)`, then creates a new token, switches the app to it, prints the new values and then deletes the old token. Update the app's environment right away. It needs a terminal. If it fails before the new values are printed, the current secret still works; if only deleting the old token fails, it says so, the old secret no longer sends, and the next deploy cleans it up.
 
 ## Troubleshooting
 
