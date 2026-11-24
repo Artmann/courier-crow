@@ -27,6 +27,8 @@ export interface StoredMessage {
   isParsed: boolean
   // True when the text or the HTML was cut at 500 KB.
   isTruncated: boolean
+  // When a send last claimed the message. Null for one never sent.
+  queuedAt: string | null
   // Where replies to a received message go, when it says so. Empty otherwise.
   replyTo: readonly EmailAddress[]
   rfcMessageId: string | null

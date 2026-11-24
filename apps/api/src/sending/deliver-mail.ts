@@ -84,8 +84,9 @@ function reload(id: string) {
 //
 // A crash (or a failing database) between the provider accepting the mail and
 // the save leaves the message queued. That cannot be told apart from "not
-// sent", so it is not sent again by itself. A later task deals with stuck
-// queued messages.
+// sent", so it is not sent again by itself. The claim stores when it
+// happened; after 5 minutes a person can give up on the message, which makes
+// it failed and uncertain (see giveUpMessage in sending-handlers.ts).
 export function claimAndDeliver(input: {
   from: 'draft' | 'failed'
   id: string
@@ -103,7 +104,16 @@ export function claimAndDeliver(input: {
       const queries = yield* SendingQueries
       const threads = yield* ThreadRepository
 
-      if (!(yield* queries.moveToQueued(input.id, input.from, input.isConfirmed))) {
+      const queuedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
+
+      if (
+        !(yield* queries.moveToQueued(
+          input.id,
+          input.from,
+          input.isConfirmed,
+          queuedAt
+        ))
+      ) {
         const current = yield* queries.findOutgoing(input.id)
 
         // Lost because the message became uncertain after the caller read it.

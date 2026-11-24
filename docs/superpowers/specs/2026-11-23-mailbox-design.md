@@ -154,6 +154,8 @@ A draft can be discarded (`DELETE /api/drafts/:id`) by anyone with access, while
 
 Send claims the draft (draft to queued) with one conditional update, so pressing Send twice sends once. A send can end without knowing whether Cloudflare took the message (a timeout, a network error). The message is then failed and marked uncertain, and Retry asks first: the API answers 409 with `This message may already have been sent. Check with the recipient, then confirm to send it again.` until the retry is confirmed. A definite refusal is retried without asking.
 
+The claim stores when it happened (`queued_at`). A crash between Cloudflare accepting the message and the save leaves it queued. After 5 minutes the thread shows `This message has been sending for a while. It may or may not have been sent.` with a `Stop waiting` button, which calls `POST /api/messages/:id/give-up`: one conditional update on the state and the age of the claim moves it to failed and uncertain, so sending it again asks first. Earlier than that the API answers 409 `This message started sending less than 5 minutes ago. Wait a little, then refresh.`
+
 Bounces that arrive after sending are not shown in slice 1. It is a known gap: the spike finds out whether Cloudflare exposes delivery events. The UI says what "Sent" means: the confirmation reads `Sent. Cloudflare accepted it for delivery. If it bounces, the bounce is not shown here.` and a sent message carries a `Sent` label whose title is `Accepted by Cloudflare for delivery`.
 
 ### Sign-in and access

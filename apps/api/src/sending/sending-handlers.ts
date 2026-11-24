@@ -11,7 +11,7 @@ import {
   tooLargeMessage
 } from '@mailbox/core'
 import type { Draft, MessageId, ThreadId } from '@mailbox/core'
-import { Effect, Option, Result, Schema, Stream } from 'effect'
+import { Clock, Effect, Option, Result, Schema, Stream } from 'effect'
 import { HttpServerRequest } from 'effect/http'
 import { HttpApiBuilder } from 'effect/http-api'
 
@@ -43,6 +43,8 @@ import {
 } from './outgoing-message'
 
 const maxFilenameLength = 255
+// A message queued this long has a send that never finished.
+const stuckAfterMilliseconds = 5 * 60_000
 
 const attachmentMissing =
   'One of the attachments could not be found. Upload it again.'
@@ -412,6 +414,49 @@ export const SendingHandlers = HttpApiBuilder.group(
               deleted.value.threadId,
               deleted.value.mailbox
             )
+          })
+        ),
+
+      // The move is one conditional UPDATE on the state and the age of the
+      // claim, so a send that finishes meanwhile wins, and a message that
+      // only just started cannot be given up.
+      giveUpMessage: ({ params }) =>
+        answerFailures(
+          Effect.gen(function* () {
+            const { row } = yield* openMessage(params.id, messageGone)
+            const notSending = new Conflict({
+              message:
+                'This message is not being sent. Refresh to see where it is.'
+            })
+
+            if (row.state !== 'queued') {
+              return yield* Effect.fail(notSending)
+            }
+
+            yield* requireActive(row.mailbox)
+
+            const now = yield* Clock.currentTimeMillis
+            const queuedBefore = new Date(now - stuckAfterMilliseconds)
+            const isMoved = yield* queries.giveUp(
+              row.id,
+              queuedBefore.toISOString(),
+              'the send did not finish'
+            )
+
+            if (!isMoved) {
+              const current = yield* reload(row.id)
+
+              return yield* Effect.fail(
+                current.state === 'queued'
+                  ? new Conflict({
+                      message:
+                        'This message started sending less than 5 minutes ago. Wait a little, then refresh.'
+                    })
+                  : notSending
+              )
+            }
+
+            return yield* reload(row.id)
           })
         ),
 

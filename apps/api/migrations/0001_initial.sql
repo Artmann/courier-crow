@@ -75,6 +75,9 @@ CREATE TABLE messages (
   -- 1 when a send failed in a way that does not show whether the provider
   -- accepted the mail (a timeout, a network error). Retry asks first.
   outcome_uncertain INTEGER NOT NULL DEFAULT 0,
+  -- When a send last claimed the message (draft or failed to queued). A
+  -- message that stays queued for more than 5 minutes can be given up.
+  queued_at TEXT,
   created_by TEXT,
   created_at TEXT NOT NULL,
   sent_at TEXT,

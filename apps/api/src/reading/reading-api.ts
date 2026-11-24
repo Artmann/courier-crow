@@ -40,6 +40,9 @@ const Message = Schema.Struct({
   isTruncated: Schema.Boolean,
   // What to tell the person about a failed message. Null for the others.
   notice: Schema.NullOr(Schema.String),
+  // When a send last claimed the message. A message queued for more than 5
+  // minutes can be given up.
+  queuedAt: Schema.NullOr(Schema.String),
   // Where replies go, when a received message says so. Empty otherwise.
   replyTo: Schema.Array(Schema.String),
   rfcMessageId: Schema.NullOr(Schema.String),

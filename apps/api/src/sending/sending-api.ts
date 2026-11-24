@@ -44,6 +44,8 @@ export const OutgoingMessage = Schema.Struct({
   isOutcomeUncertain: Schema.Boolean,
   // What to tell the person about a failed send, as on a thread's messages.
   notice: Schema.NullOr(Schema.String),
+  // When a send last claimed the message. Null for one never sent.
+  queuedAt: Schema.NullOr(Schema.String),
   rfcMessageId: Schema.NullOr(Schema.String),
   sentAt: Schema.NullOr(Schema.String),
   state: Schema.Literals(['draft', 'failed', 'queued', 'received', 'sent']),
@@ -92,6 +94,14 @@ export class SendingApi extends HttpApiGroup.make('sending').add(
     error: errors,
     params: { id: Schema.String },
     success: HttpApiSchema.NoContent
+  }),
+
+  // A message that has been queued for more than 5 minutes: the send never
+  // finished. It becomes failed and uncertain, so a retry asks first.
+  HttpApiEndpoint.post('giveUpMessage', '/api/messages/:id/give-up', {
+    error: errors,
+    params: { id: Schema.String },
+    success: OutgoingMessage
   }),
 
   HttpApiEndpoint.post('sendDraft', '/api/drafts/:id/send', {

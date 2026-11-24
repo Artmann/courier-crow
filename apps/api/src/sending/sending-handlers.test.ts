@@ -256,6 +256,7 @@ test('Chris sends a new message from hello@acme.dev', async () => {
     id: written.id,
     isOutcomeUncertain: false,
     notice: null,
+    queuedAt: expect.any(String),
     rfcMessageId: '<recorded-1@recording.test>',
     sentAt: expect.any(String),
     state: 'sent',
@@ -1561,6 +1562,124 @@ test('a draft cannot be discarded without access or in an archived mailbox', asy
   expect((await rows()).map((row) => row.state)).toEqual(['draft'])
 })
 
+// --- giving up on a send that never finished -----------------------------------
+
+// A draft that a send claimed this many minutes ago and never finished.
+async function stuckFor(
+  context: Awaited<ReturnType<typeof setup>>,
+  minutes: number
+) {
+  const written = await context.writeDraft(chris, 'hello@acme.dev')
+  const queuedAt = new Date(Date.now() - minutes * 60_000).toISOString()
+
+  await context.run(
+    Effect.gen(function* () {
+      yield* (yield* SendingQueries).moveToQueued(
+        written.id,
+        'draft',
+        true,
+        queuedAt
+      )
+    })
+  )
+
+  return { queuedAt, written }
+}
+
+test('a send claims the draft with the time it started', async () => {
+  const { duringSend, json, writeDraft } = await setup()
+  const written = await writeDraft(chris, 'hello@acme.dev')
+  let whileSending: unknown = null
+
+  await duringSend(
+    Effect.promise(async () => {
+      const thread = await json(chris, 'GET', `/api/threads/${written.threadId}`)
+
+      whileSending = (
+        thread.body['messages'] as { queuedAt: unknown; state: string }[]
+      ).map((message) => ({ queuedAt: message.queuedAt, state: message.state }))
+    })
+  )
+
+  const result = await json(chris, 'POST', `/api/drafts/${written.id}/send`)
+
+  expect<unknown>({ result: result.body.queuedAt, whileSending }).toEqual({
+    result: expect.any(String),
+    whileSending: [{ queuedAt: expect.any(String), state: 'queued' }]
+  })
+})
+
+test('a message queued for more than 5 minutes can be given up, and then asks before it is sent again', async () => {
+  const context = await setup()
+  const { queuedAt, written } = await stuckFor(context, 6)
+  const givenUp = await context.json(
+    chris,
+    'POST',
+    `/api/messages/${written.id}/give-up`
+  )
+
+  expect(givenUp).toEqual({
+    body: expect.objectContaining({
+      failureReason: 'the send did not finish',
+      isOutcomeUncertain: true,
+      notice:
+        'We could not confirm that the message to sam@lee.co was sent. Check with the recipient before sending it again.',
+      queuedAt,
+      state: 'failed'
+    }),
+    status: 200
+  })
+  expect(
+    await context.json(chris, 'POST', `/api/messages/${written.id}/retry`)
+  ).toEqual({ body: { message: possibleDuplicate }, status: 409 })
+  expect(await context.sent()).toEqual([])
+})
+
+test('a message queued for less than 5 minutes cannot be given up', async () => {
+  const context = await setup()
+  const { written } = await stuckFor(context, 4)
+
+  expect(
+    await context.json(chris, 'POST', `/api/messages/${written.id}/give-up`)
+  ).toEqual({
+    body: {
+      message:
+        'This message started sending less than 5 minutes ago. Wait a little, then refresh.'
+    },
+    status: 409
+  })
+  expect((await context.rows()).map((row) => row.state)).toEqual(['queued'])
+})
+
+test('only a queued message can be given up', async () => {
+  const { json, rows, writeDraft } = await setup()
+  const draft = await writeDraft(chris, 'hello@acme.dev')
+  const sent = await writeDraft(chris, 'hello@acme.dev')
+
+  await json(chris, 'POST', `/api/drafts/${sent.id}/send`)
+
+  const notSending = {
+    body: {
+      message: 'This message is not being sent. Refresh to see where it is.'
+    },
+    status: 409
+  }
+
+  expect(await json(chris, 'POST', `/api/messages/${draft.id}/give-up`)).toEqual(
+    notSending
+  )
+  expect(await json(chris, 'POST', `/api/messages/${sent.id}/give-up`)).toEqual(
+    notSending
+  )
+  expect(await json(sam, 'POST', `/api/messages/nothing/give-up`)).toEqual({
+    body: {
+      message: 'This message no longer exists. Go back to the mailbox and refresh.'
+    },
+    status: 404
+  })
+  expect((await rows()).map((row) => row.state)).toEqual(['draft', 'sent'])
+})
+
 // A draft with one uploaded attachment, and a way to count what is left of it.
 async function draftWithAttachment(context: Awaited<ReturnType<typeof setup>>) {
   const upload = await context.call(
@@ -1640,10 +1759,10 @@ test('a send that read the draft before a discard deleted it is not sent', async
 
   context.useQueries((real) => ({
     ...real,
-    moveToQueued: (id, from, isConfirmed) =>
+    moveToQueued: (id, from, isConfirmed, queuedAt) =>
       Effect.promise(() =>
         context.call(chris, `/api/drafts/${written.id}`, { method: 'DELETE' })
-      ).pipe(Effect.andThen(real.moveToQueued(id, from, isConfirmed)))
+      ).pipe(Effect.andThen(real.moveToQueued(id, from, isConfirmed, queuedAt)))
   }))
 
   const send = await context.json(chris, 'POST', `/api/drafts/${written.id}/send`)
@@ -1672,7 +1791,7 @@ test('a discard that comes after the claim of a send is a 409 and deletes nothin
     ...real,
     deleteDraft: (id) =>
       real
-        .moveToQueued(id, 'draft', true)
+        .moveToQueued(id, 'draft', true, new Date().toISOString())
         .pipe(Effect.andThen(real.deleteDraft(id)))
   }))
 
@@ -1859,7 +1978,11 @@ test('a draft saved when the claim lands between its text and its attachments is
     updateDraft: (id, content) =>
       real
         .updateDraft(id, content)
-        .pipe(Effect.tap(() => real.moveToQueued(id, 'draft', true)))
+        .pipe(
+          Effect.tap(() =>
+            real.moveToQueued(id, 'draft', true, new Date().toISOString())
+          )
+        )
   }))
 
   expect(

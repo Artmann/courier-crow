@@ -43,6 +43,8 @@ export interface OutgoingRow {
   inReplyTo: string | null
   isOutcomeUncertain: boolean
   mailbox: EmailAddress
+  // When a send last claimed the message. Null for one never sent.
+  queuedAt: string | null
   references: readonly string[]
   // The Reply-To addresses of a received message. Empty otherwise.
   replyTo: readonly EmailAddress[]
@@ -99,14 +101,24 @@ interface SendingQueriesShape {
   // True when a message of this thread that was received after this one
   // exists.
   hasNewerReceivedMessage: (id: string) => Effect.Effect<boolean, Failure>
-  // One conditional UPDATE: draft to queued, or failed to queued. True for the
-  // caller that made the move, false for everyone who lost the race. Without
-  // isConfirmed, a failed message whose outcome is uncertain is not moved, even
-  // when it became uncertain after the caller read it.
+  // One conditional UPDATE: queued to failed and uncertain, only while the
+  // message is queued and was claimed at or before queuedBefore. True when it
+  // moved.
+  giveUp: (
+    id: string,
+    queuedBefore: string,
+    reason: string
+  ) => Effect.Effect<boolean, Failure>
+  // One conditional UPDATE: draft to queued, or failed to queued, with the
+  // time of the claim. True for the caller that made the move, false for
+  // everyone who lost the race. Without isConfirmed, a failed message whose
+  // outcome is uncertain is not moved, even when it became uncertain after
+  // the caller read it.
   moveToQueued: (
     id: string,
     from: 'draft' | 'failed',
-    isConfirmed: boolean
+    isConfirmed: boolean,
+    queuedAt: string
   ) => Effect.Effect<boolean, Failure>
   // Puts exactly these uploads on the draft, taking the new ones and deleting
   // the rows of the others. Both statements act only while the message is
@@ -224,6 +236,7 @@ export class SendingQueries extends Context.Service<
                 in_reply_to: string | null
                 mailbox_address: string
                 outcome_uncertain: number
+                queued_at: string | null
                 references_json: string
                 reply_to_json: string
                 rfc_message_id: string | null
@@ -237,7 +250,7 @@ export class SendingQueries extends Context.Service<
                 SELECT id, thread_id, mailbox_address, state, rfc_message_id,
                   in_reply_to, references_json, from_address, from_name, to_json,
                   cc_json, reply_to_json, subject, text, failure_reason,
-                  outcome_uncertain, created_by, created_at, sent_at
+                  outcome_uncertain, queued_at, created_by, created_at, sent_at
                 FROM messages WHERE id = ${id}
               `
               const row = rows[0]
@@ -268,6 +281,7 @@ export class SendingQueries extends Context.Service<
                 inReplyTo: row.in_reply_to,
                 isOutcomeUncertain: row.outcome_uncertain === 1,
                 mailbox: decodeEmailAddress(row.mailbox_address),
+                queuedAt: row.queued_at,
                 references: decodeStrings(JSON.parse(row.references_json)),
                 replyTo: decodeEmailAddresses(JSON.parse(row.reply_to_json)),
                 rfcMessageId: row.rfc_message_id,
@@ -281,11 +295,29 @@ export class SendingQueries extends Context.Service<
             })
           ),
 
+          giveUp: timed(
+            'giveUp',
+            (id: string, queuedBefore: string, reason: string) =>
+              sql<{ id: string }>`
+                UPDATE messages
+                SET state = 'failed', outcome_uncertain = 1,
+                  failure_reason = ${reason}
+                WHERE id = ${id} AND state = 'queued'
+                  AND queued_at IS NOT NULL AND queued_at <= ${queuedBefore}
+                RETURNING id
+              `.pipe(Effect.map((rows) => rows.length > 0))
+          ),
+
           moveToQueued: timed(
             'moveToQueued',
-            (id: string, from: 'draft' | 'failed', isConfirmed: boolean) =>
+            (
+              id: string,
+              from: 'draft' | 'failed',
+              isConfirmed: boolean,
+              queuedAt: string
+            ) =>
               sql<{ id: string }>`
-                UPDATE messages SET state = 'queued'
+                UPDATE messages SET state = 'queued', queued_at = ${queuedAt}
                 WHERE id = ${id} AND state = ${from}
                   AND (${isConfirmed ? 1 : 0} = 1 OR outcome_uncertain = 0)
                 RETURNING id

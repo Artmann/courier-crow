@@ -19,6 +19,7 @@ const decodeEmail = Schema.decodeUnknownSync(EmailAddress)
 const billing = decodeEmail('billing@acme.dev')
 const hello = decodeEmail('hello@acme.dev')
 const lee = decodeEmail('sam@lee.co')
+const queuedAt = '2026-11-24T10:00:00.000Z'
 
 function run<Value, Failure>(
   program: Effect.Effect<
@@ -113,6 +114,7 @@ test('finds a message in any state with its attachments', async () => {
       inReplyTo: '<a@x>',
       isOutcomeUncertain: false,
       mailbox: 'hello@acme.dev',
+      queuedAt: null,
       references: ['<a@x>'],
       replyTo: [],
       rfcMessageId: null,
@@ -133,19 +135,29 @@ test('only one caller moves a draft to queued', async () => {
 
       yield* saveDraft
 
-      const first = yield* queries.moveToQueued('draft-1', 'draft', true)
-      const second = yield* queries.moveToQueued('draft-1', 'draft', true)
-      const retry = yield* queries.moveToQueued('draft-1', 'failed', true)
+      const first = yield* queries.moveToQueued('draft-1', 'draft', true, queuedAt)
+      const second = yield* queries.moveToQueued(
+        'draft-1',
+        'draft',
+        true,
+        '2026-11-24T10:01:00.000Z'
+      )
+      const retry = yield* queries.moveToQueued('draft-1', 'failed', true, queuedAt)
       const row = yield* queries.findOutgoing('draft-1')
 
-      return { first, retry, row: Option.map(row, (found) => found.state), second }
+      return {
+        first,
+        retry,
+        row: Option.map(row, (found) => [found.state, found.queuedAt]),
+        second
+      }
     })
   )
 
   expect<unknown>(result).toEqual({
     first: true,
     retry: false,
-    row: Option.some('queued'),
+    row: Option.some(['queued', queuedAt]),
     second: false
   })
 })
@@ -160,7 +172,7 @@ test('a draft is edited, a queued message is not', async () => {
 
       const edited = yield* queries.updateDraft('draft-1', content)
 
-      yield* queries.moveToQueued('draft-1', 'draft', true)
+      yield* queries.moveToQueued('draft-1', 'draft', true, queuedAt)
 
       const late = yield* queries.updateDraft('draft-1', {
         ...content,
@@ -271,7 +283,7 @@ test('the attachments of a message that is no longer a draft cannot be replaced'
       yield* queries.saveUpload(upload('file-1', hello))
       yield* queries.saveUpload(upload('file-2', hello))
       yield* queries.replaceDraftAttachments('draft-1', hello, ['file-1'])
-      yield* queries.moveToQueued('draft-1', 'draft', true)
+      yield* queries.moveToQueued('draft-1', 'draft', true, queuedAt)
 
       const replaced = yield* queries.replaceDraftAttachments('draft-1', hello, [
         'file-2'
@@ -327,9 +339,19 @@ test('an unconfirmed claim of a failed message that is uncertain does not move i
         }
       )
 
-      const unconfirmed = yield* queries.moveToQueued('failed-1', 'failed', false)
+      const unconfirmed = yield* queries.moveToQueued(
+        'failed-1',
+        'failed',
+        false,
+        queuedAt
+      )
       const before = yield* queries.findOutgoing('failed-1')
-      const confirmed = yield* queries.moveToQueued('failed-1', 'failed', true)
+      const confirmed = yield* queries.moveToQueued(
+        'failed-1',
+        'failed',
+        true,
+        queuedAt
+      )
 
       return {
         before: Option.map(before, (found) => found.state),
@@ -376,7 +398,7 @@ test('an unconfirmed claim of a failed message that is certain moves it', async 
         }
       )
 
-      return yield* queries.moveToQueued('failed-1', 'failed', false)
+      return yield* queries.moveToQueued('failed-1', 'failed', false, queuedAt)
     })
   )
 
