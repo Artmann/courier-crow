@@ -465,7 +465,7 @@ A placeholder Mailbox cannot fill, and any other `{{…}}`, stays as written and
 
 ### Contacts
 
-The **Contacts** page lists every outside address the mailbox has sent mail to or received mail from, worked out from the stored mail: there is nothing to enter. The mailboxes of this deployment are not contacts. Each contact shows the latest name their mail gave, a status, who wrote last and when, and how many mails went each way. Drafts and failed sends do not count.
+The **Contacts** page lists every outside address the mailbox has sent mail to or received mail from, worked out from the stored mail: there is nothing to enter. The mailboxes of this deployment are not contacts, also with a `+tag` (`hello+x@acme.dev` is the mailbox `hello@acme.dev`), and an address stops being a contact once it is added as a mailbox. Outside addresses keep their tags: `kim+news@example.com` and `kim@example.com` are two contacts. Each contact shows the latest name their mail gave, a status, who wrote last and when, and how many mails went each way. Drafts and failed sends do not count.
 
 A contact's page has the status, a note (at most 2,000 characters, saved two seconds after you stop typing, when you leave the field and when you leave the page; text that could not be saved comes back the next time you open the contact), who wrote first, the times of the first and the last mails, their threads, and **Write**, which opens a new mail to them. In a thread, an outside sender's status shows next to their name, with a link to their contact page.
 

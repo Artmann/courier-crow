@@ -342,6 +342,70 @@ test('the contact list reads only party rows and notes, through the index, among
   }).toEqual({ pageSize: 50, readsMessages: false, usesIndex: true })
 })
 
+test('a tagged address of a mailbox is not a contact; tagged outside addresses are contacts of their own', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+
+      yield* send(
+        's1',
+        {
+          to: [
+            decodeEmail('hello+x@acme.dev'),
+            decodeEmail('kim+news@x.com'),
+            decodeEmail('kim@x.com')
+          ]
+        },
+        at(1)
+      )
+      yield* receive({ at: at(2), from: 'billing+bounce@acme.dev', messageId: 'b1' })
+
+      return {
+        contacts: (yield* list()).contacts.map((found) => found.address),
+        parties: yield* sql<{ address: string }>`
+          SELECT address FROM message_parties ORDER BY address
+        `
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    contacts: ['kim+news@x.com', 'kim@x.com'],
+    parties: [{ address: 'kim+news@x.com' }, { address: 'kim@x.com' }]
+  })
+})
+
+test('an address that becomes a mailbox of the deployment stops being a contact', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const contacts = yield* ContactQueries
+      const sql = yield* SqlClient
+
+      yield* receive({ at: at(1), from: 'sales@acme.dev', messageId: 's1' })
+      yield* receive({ at: at(2), from: 'sales+leads@acme.dev', messageId: 's2' })
+      yield* send('o1', { to: [ada] }, at(3))
+
+      const before = (yield* list()).contacts.map((found) => found.address)
+
+      yield* sql`INSERT INTO mailboxes (address, domain, state) VALUES ('sales@acme.dev', 'acme.dev', 'active')`
+
+      return {
+        after: (yield* list()).contacts.map((found) => found.address),
+        before,
+        found: Option.isSome(yield* contacts.findContact(hello, decodeEmail('sales@acme.dev'))),
+        newToday: yield* contacts.countNewAddressesSince(hello, at(1).toISOString())
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    after: [ada],
+    before: [ada, 'sales+leads@acme.dev', 'sales@acme.dev'],
+    found: false,
+    newToday: 1
+  })
+})
+
 test('saving a message again replaces its party rows', async () => {
   const result = await run(
     Effect.gen(function* () {

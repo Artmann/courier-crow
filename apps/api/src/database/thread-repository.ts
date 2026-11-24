@@ -9,6 +9,7 @@ import { SqlClient } from 'effect/sql/SqlClient'
 import type { SqlError } from 'effect/sql/SqlError'
 
 import { timed } from './database-timeout'
+import { isOutsideAddress } from './outside-address'
 import { storedAddress, storedAddresses } from './stored-address'
 import type { DatabaseTimeout } from './database-timeout'
 import type {
@@ -761,7 +762,7 @@ export class ThreadRepository extends Context.Service<
                             WHEN 'from' THEN 'received' ELSE 'sent' END
                       )
                     FROM json_each(${JSON.stringify(parties)})
-                    WHERE json_extract(value, '$.address') NOT IN (SELECT address FROM mailboxes)
+                    WHERE ${isOutsideAddress(sql, sql.literal("json_extract(value, '$.address')"))}
                   `
                 })
 

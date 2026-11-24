@@ -5,6 +5,7 @@ import type { SqlError } from 'effect/sql/SqlError'
 import type { Fragment } from 'effect/sql/Statement'
 
 import { timed } from './database-timeout'
+import { isOutsideAddress } from './outside-address'
 import { storedAddress } from './stored-address'
 import type { DatabaseTimeout } from './database-timeout'
 
@@ -145,6 +146,7 @@ function rankedParties(sql: SqlClient, mailbox: EmailAddress, address: EmailAddr
     WHERE mailbox_address = ${mailbox}
       AND counts = 1
       AND ${address === null ? sql`1 = 1` : sql`address = ${address}`}
+      AND ${isOutsideAddress(sql, sql.literal('address'))}
   `
 }
 
