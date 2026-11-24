@@ -136,9 +136,10 @@ interface SendingQueriesShape {
   saveUpload: (
     upload: OutgoingAttachment & { mailbox: EmailAddress; uploadedAt: string }
   ) => Effect.Effect<void, Failure>
-  // One statement: deletes at most `limit` uploads that no message took and
-  // that came in at or before `uploadedBefore`, and gives their storage keys
-  // for the caller to remove from the object store.
+  // One statement: deletes at most `limit` uploads that came in at or before
+  // `uploadedBefore` and that no message took, or whose message is gone (a
+  // discard that stopped after deleting the draft), and gives their storage
+  // keys for the caller to remove from the object store.
   sweepUploads: (
     uploadedBefore: string,
     limit: number
@@ -412,8 +413,15 @@ export class SendingQueries extends Context.Service<
               sql<{ storage_key: string }>`
                 DELETE FROM attachments WHERE id IN (
                   SELECT id FROM attachments
-                  WHERE message_id = '' AND uploaded_at IS NOT NULL
+                  WHERE uploaded_at IS NOT NULL
                     AND uploaded_at <= ${uploadedBefore}
+                    AND (
+                      message_id = ''
+                      OR NOT EXISTS (
+                        SELECT 1 FROM messages
+                        WHERE messages.id = attachments.message_id
+                      )
+                    )
                   ORDER BY uploaded_at
                   LIMIT ${limit}
                 )

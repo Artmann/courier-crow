@@ -12,10 +12,11 @@ const abandonedAfterMilliseconds = 24 * 60 * 60 * 1000
 const maxUploadsPerRun = 500
 
 // Run by the daily Cron Trigger. The rows go first, in one statement that
-// takes only uploads that are still not on a message, so a draft that takes
-// one at the same moment keeps it. Then the files of exactly those rows. A
-// failing file delete only leaves a file behind, which is logged; purging the
-// mailbox removes it.
+// takes only uploads that are still not on a message (so a draft that takes
+// one at the same moment keeps it), or whose message is gone (a discard that
+// stopped halfway). Then the files of exactly those rows. A failing file
+// delete only leaves a file behind, which is logged; purging the mailbox
+// removes it.
 export function sweepAbandonedUploads() {
   return Effect.gen(function* () {
     const queries = yield* SendingQueries

@@ -202,22 +202,48 @@ export function createWorker(layers: WorkerLayers) {
     ): Promise<void> {
       const runtime = ManagedRuntime.make(layers.maintenance(environment))
 
+      // The jobs do not depend on each other: one that fails is logged and
+      // the next still runs. The run fails at the end if any job did.
+      const jobs = [
+        {
+          name: 'sweep abandoned uploads',
+          run: async () => {
+            const swept = await runtime.runPromise(sweepAbandonedUploads())
+
+            console.log(`Deleted ${swept.deletedUploads} abandoned uploads.`)
+          }
+        },
+        {
+          name: 'expire the bodies of mail sent by apps',
+          run: async () => {
+            const expired = await runtime.runPromise(expireTransactionalBodies())
+
+            console.log(
+              `Deleted the stored bodies of ${expired.expiredBodies} messages sent by apps.`
+            )
+          }
+        }
+      ]
+      const failures: unknown[] = []
+
       try {
-        const swept = await runtime.runPromise(sweepAbandonedUploads())
-
-        console.log(`Deleted ${swept.deletedUploads} abandoned uploads.`)
-
-        const expired = await runtime.runPromise(expireTransactionalBodies())
-
-        console.log(
-          `Deleted the stored bodies of ${expired.expiredBodies} messages sent by apps.`
-        )
-      } catch (error) {
-        console.error(`The scheduled run (${event.cron}) failed`, error)
-
-        throw error
+        for (const job of jobs) {
+          try {
+            await job.run()
+          } catch (error) {
+            console.error(`The scheduled run (${event.cron}) failed to ${job.name}`, error)
+            failures.push(error)
+          }
+        }
       } finally {
         await runtime.dispose().catch(() => undefined)
+      }
+
+      if (failures.length > 0) {
+        throw new AggregateError(
+          failures,
+          `The scheduled run (${event.cron}) failed.`
+        )
       }
     },
 

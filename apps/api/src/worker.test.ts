@@ -375,6 +375,50 @@ test('a layer that throws while it is built is logged and rethrown', async () =>
   }
 })
 
+test('the scheduled run expires app bodies even when the sweep fails, and then fails', async () => {
+  const failingSweep = Layer.effect(
+    SendingQueries,
+    Effect.gen(function* () {
+      const real = yield* SendingQueries
+
+      return SendingQueries.of({
+        ...real,
+        sweepUploads: () => Effect.die(new Error('The sweep broke.'))
+      })
+    })
+  ).pipe(Layer.provide(SendingQueries.layer))
+  const maintenance = Layer.mergeAll(
+    RawMailStoreMemory,
+    failingSweep,
+    TransactionalQueries.layer
+  ).pipe(Layer.provideMerge(TestDatabase))
+  const worker = createWorker({ ...testLayers, maintenance: () => maintenance })
+  const log = spyOn(console, 'log').mockImplementation(() => undefined)
+  const logError = spyOn(console, 'error').mockImplementation(() => undefined)
+
+  try {
+    const outcome = await worker
+      .scheduled({ cron: '0 3 * * *', scheduledTime: 0 }, environmentWith({}))
+      .then(
+        () => 'finished',
+        () => 'failed'
+      )
+
+    expect({
+      errors: logError.mock.calls.map((call) => call[0]),
+      logged: log.mock.calls,
+      outcome
+    }).toEqual({
+      errors: ['The scheduled run (0 3 * * *) failed to sweep abandoned uploads'],
+      logged: [['Deleted the stored bodies of 0 messages sent by apps.']],
+      outcome: 'failed'
+    })
+  } finally {
+    log.mockRestore()
+    logError.mockRestore()
+  }
+})
+
 test('the scheduled run sweeps abandoned uploads and logs how many', async () => {
   let swept: unknown = null
   const store = Layer.succeed(

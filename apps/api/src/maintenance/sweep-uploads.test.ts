@@ -80,6 +80,7 @@ test('deletes uploads that no message took for more than 24 hours, with their fi
       yield* TestClock.setTime(start)
       yield* upload('old', 25)
       yield* upload('young', 23)
+      yield* draftRow('draft-1')
       yield* upload('taken', 48, 'draft-1')
 
       const store = yield* RawMailStore
@@ -93,6 +94,52 @@ test('deletes uploads that no message took for more than 24 hours, with their fi
   expect<unknown>(result).toEqual({
     oldFile: false,
     remaining: { files: ['taken', 'young'], rows: ['taken', 'young'] },
+    swept: { deletedUploads: 1 }
+  })
+})
+
+// A draft row, so attachments that point to it are not orphans.
+function draftRow(id: string) {
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient
+
+    yield* sql`
+      INSERT INTO messages (
+        id, thread_id, mailbox_address, state, from_address, to_json, cc_json,
+        subject, text, created_at
+      ) VALUES (
+        ${id}, 'thread-1', ${hello}, 'draft', ${hello}, '[]', '[]', 'Draft', '',
+        ${new Date(start).toISOString()}
+      )
+    `
+  })
+}
+
+test('deletes the attachments of a message that no longer exists after 24 hours, and keeps those of a draft', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const store = yield* RawMailStore
+
+      yield* TestClock.setTime(start)
+      yield* draftRow('draft-1')
+      yield* upload('kept', 48, 'draft-1')
+      yield* upload('orphan', 25, 'discarded-draft')
+      yield* upload('fresh-orphan', 23, 'discarded-draft')
+
+      const swept = yield* sweepAbandonedUploads()
+      const orphanFile = yield* store.get(`attachments/${hello}/uploads/orphan`)
+
+      return {
+        orphanFile: Option.isSome(orphanFile),
+        remaining: yield* remaining,
+        swept
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    orphanFile: false,
+    remaining: { files: ['fresh-orphan', 'kept'], rows: ['fresh-orphan', 'kept'] },
     swept: { deletedUploads: 1 }
   })
 })
