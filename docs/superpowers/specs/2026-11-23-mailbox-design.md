@@ -316,6 +316,7 @@ Collected while building. Each is answered on a spare domain before the first re
 20. (Slice 3) Does an Access application on `mail.acme.dev/u/*` with a `bypass` policy (`include: [{ everyone: {} }]`) win over the app's own application on `mail.acme.dev`, so recipients reach the unsubscribe page and its one-click POST without signing in, while every other path still needs Access? Does `GET /access/apps?domain=mail.acme.dev/u/*&exact=true` find it?
 21. (Slice 3) Does `wrangler secret put RESEND_API_KEY --name mailbox` with the value on stdin (not a TTY) store the secret on the deployed Worker without a prompt, from an empty folder? Does the Worker see it as `env.RESEND_API_KEY` at once, also in the scheduled handler?
 22. `PUT /access/apps/:app` with only the writable fields and no `policies`: does Cloudflare keep the policies that are attached (the people, deploy and apps policies), and does it accept the body without `id`, `aud` and timestamps?
+23. Which claims does the Access JWT of a service token carry: is `common_name` the client id, is `email` absent or an empty string, and is there a `sub`? The Worker treats an empty `email` as none.
 
 ## Changes made while building
 

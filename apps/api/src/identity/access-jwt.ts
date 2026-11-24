@@ -371,7 +371,12 @@ export const IdentityAccessWithKeys = (
               return yield* notSignedIn
             }
 
-            const { common_name: clientId, email: claimedEmail } = claims.value
+            const { common_name: clientId } = claims.value
+            // An empty email claim counts as none: a service token.
+            const claimedEmail =
+              claims.value.email === undefined || claims.value.email.trim() === ''
+                ? undefined
+                : claims.value.email
 
             // A person's token has an email and no client id, a service
             // token the other way around. Anything else is not trusted.

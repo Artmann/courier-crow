@@ -231,6 +231,24 @@ test('the service token of an app is that sending app', async () => {
   })
 })
 
+test('a service token with an empty email claim is still that service token', async () => {
+  const claims = (common_name: string, email: string) => ({
+    aud: [settings.audience],
+    common_name,
+    email,
+    exp: nowInSeconds + 600,
+    iss: issuer
+  })
+
+  expect<unknown>([
+    await identify(await sign(claims('shop-client.access', ''))),
+    await identify(await sign(claims(settings.deployClientId, '  ')))
+  ]).toEqual([
+    { _tag: 'Success', success: { _tag: 'SendingApp', name: 'shop' } },
+    { _tag: 'Success', success: { _tag: 'DeployClient' } }
+  ])
+})
+
 test('the deploy client id wins over an app with the same client id', async () => {
   const token = await sign({
     aud: [settings.audience],
