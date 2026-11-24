@@ -1446,3 +1446,122 @@ test('a duplicate delivery also finishes the update of the message that won the 
     threads: [{ id: 'thread-first', is_archived: 0, is_read: 0 }]
   })
 })
+
+test('a send outcome that fails after its message row leaves the attachment rows of the draft', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+      const sql = yield* SqlClient
+
+      yield* repository.saveMessage(
+        draft(),
+        details({ attachments: [attachment], createdBy: chris })
+      )
+      yield* sql`UPDATE messages SET state = 'queued', queued_at = 'claim-a' WHERE id = 'draft-1'`
+      // Every write after the guarded write of the message row fails.
+      yield* sql.unsafe(`
+        CREATE TRIGGER broken_attachments BEFORE INSERT ON attachments BEGIN
+          SELECT RAISE(ABORT, 'The database went away.');
+        END
+      `)
+      yield* sql.unsafe(`
+        CREATE TRIGGER broken_parties BEFORE INSERT ON message_parties BEGIN
+          SELECT RAISE(ABORT, 'The database went away.');
+        END
+      `)
+
+      const failure = yield* Effect.flip(
+        repository.saveMessage(
+          {
+            ...draft(),
+            providerMessageId: 'provider-1',
+            sentAt: new Date(Date.UTC(2026, 0, 2)),
+            state: 'sent'
+          },
+          details({
+            attachments: [attachment],
+            claimedAt: 'claim-a',
+            createdBy: chris
+          })
+        )
+      )
+
+      return {
+        attachments: yield* sql<{ id: string; message_id: string }>`
+          SELECT id, message_id FROM attachments
+        `,
+        failed: failure._tag,
+        messages: yield* sql<{ state: string; thread_updated: number }>`
+          SELECT state, thread_updated FROM messages
+        `
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    attachments: [{ id: 'attachment-1', message_id: 'draft-1' }],
+    failed: 'SqlError',
+    messages: [{ state: 'sent', thread_updated: 0 }]
+  })
+})
+
+test('a party write that fails leaves the old or the new set of party rows, never none', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+      const sql = yield* SqlClient
+      const parties = sql<{ address: string }>`
+        SELECT address FROM message_parties ORDER BY address
+      `
+      const failure = () =>
+        repository
+          .saveMessage({ ...draft(), to: [chris] }, details({ createdBy: chris }))
+          .pipe(
+            Effect.match({
+              onFailure: (error) => error._tag,
+              onSuccess: (outcome) => outcome
+            })
+          )
+
+      yield* repository.saveMessage(draft(), details({ createdBy: chris }))
+
+      yield* sql.unsafe(`
+        CREATE TRIGGER broken_insert BEFORE INSERT ON message_parties BEGIN
+          SELECT RAISE(ABORT, 'The database went away.');
+        END
+      `)
+
+      const failedInsert = yield* failure()
+      const afterFailedInsert = yield* parties
+
+      yield* sql.unsafe('DROP TRIGGER broken_insert')
+      yield* sql.unsafe(`
+        CREATE TRIGGER broken_delete BEFORE DELETE ON message_parties BEGIN
+          SELECT RAISE(ABORT, 'The database went away.');
+        END
+      `)
+
+      const failedDelete = yield* failure()
+      const afterFailedDelete = yield* parties
+
+      yield* sql.unsafe('DROP TRIGGER broken_delete')
+      yield* repository.saveMessage({ ...draft(), to: [chris] }, details({ createdBy: chris }))
+
+      return {
+        afterFailedDelete,
+        afterFailedInsert,
+        afterSave: yield* parties,
+        failedDelete,
+        failedInsert
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    afterFailedDelete: [{ address: 'chris@example.com' }, { address: 'support@stripe.com' }],
+    afterFailedInsert: [{ address: 'support@stripe.com' }],
+    afterSave: [{ address: 'chris@example.com' }],
+    failedDelete: 'SqlError',
+    failedInsert: 'SqlError'
+  })
+})

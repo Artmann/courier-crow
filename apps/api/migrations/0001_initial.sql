@@ -276,6 +276,9 @@ CREATE TABLE messages (
   -- Precedence bulk, junk, list or auto_reply (an out-of-office reply). It
   -- does not turn a contacted address into replied.
   is_automatic INTEGER NOT NULL DEFAULT 0,
+  -- 1 for received mail whose From could not be read: from_address is the
+  -- envelope sender or unknown@unknown.invalid, which is never a contact.
+  is_fallback_sender INTEGER NOT NULL DEFAULT 0,
   thread_updated INTEGER NOT NULL DEFAULT 0,
   authentication_json TEXT,
   provider_message_id TEXT,
@@ -294,6 +297,11 @@ CREATE TABLE messages (
 -- statement-breakpoint
 
 CREATE INDEX messages_by_thread ON messages (thread_id, created_at, id);
+-- statement-breakpoint
+
+-- The messages whose save stopped after the message row. The daily run
+-- finishes them (maintenance/finish-interrupted-saves.ts).
+CREATE INDEX messages_not_thread_updated ON messages (sequence) WHERE thread_updated = 0;
 -- statement-breakpoint
 
 CREATE TABLE attachments (

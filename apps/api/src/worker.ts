@@ -21,6 +21,7 @@ import { IdentityAccess } from './identity/access-jwt'
 import { expireTransactionalBodies } from './maintenance/expire-bodies'
 import { expireSeriesBodies } from './maintenance/expire-series-bodies'
 import { finishEnrollments } from './maintenance/finish-enrollments'
+import { finishInterruptedSaves } from './maintenance/finish-interrupted-saves'
 import { sweepOrphanParties } from './maintenance/sweep-orphan-parties'
 import { sweepSeriesOrphans } from './maintenance/sweep-series-orphans'
 import { sweepAbandonedUploads } from './maintenance/sweep-uploads'
@@ -67,6 +68,7 @@ export interface Environment {
 export type MaintenanceServices =
   | Effect.Services<ReturnType<typeof expireSeriesBodies>>
   | Effect.Services<ReturnType<typeof expireTransactionalBodies>>
+  | Effect.Services<ReturnType<typeof finishInterruptedSaves>>
   | Effect.Services<ReturnType<typeof sweepAbandonedUploads>>
   | Effect.Services<ReturnType<typeof sweepOrphanParties>>
 
@@ -139,6 +141,7 @@ export const productionLayers: WorkerLayers = {
       RawMailStoreR2(environment.MAIL_STORE),
       SendingQueries.layer,
       SeriesQueries.layer,
+      ThreadRepository.layer,
       TransactionalQueries.layer
     ).pipe(Layer.provide(databaseLayer(environment))),
 
@@ -450,6 +453,14 @@ export function createWorker(layers: WorkerLayers) {
             const swept = await runtime.runPromise(sweepOrphanParties())
 
             console.log(`Removed ${swept.removedParties} contact rows of mail that was never saved.`)
+          }
+        },
+        {
+          name: 'finish the saves of mail that stopped halfway',
+          run: async () => {
+            const finished = await runtime.runPromise(finishInterruptedSaves())
+
+            console.log(`Finished the saves of ${finished.finishedSaves} messages that stopped halfway.`)
           }
         }
       ])

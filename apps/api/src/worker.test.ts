@@ -67,6 +67,7 @@ const maintenanceLayer = Layer.mergeAll(
   RawMailStoreMemory,
   SendingQueries.layer,
   SeriesQueries.layer,
+  ThreadRepository.layer,
   TransactionalQueries.layer
 ).pipe(Layer.provideMerge(TestDatabase))
 
@@ -448,6 +449,7 @@ test('the scheduled run expires app bodies even when the sweep fails, and then f
     RawMailStoreMemory,
     failingSweep,
     SeriesQueries.layer,
+    ThreadRepository.layer,
     TransactionalQueries.layer
   ).pipe(Layer.provideMerge(TestDatabase))
   const worker = createWorker({ ...testLayers, maintenance: () => maintenance })
@@ -473,7 +475,8 @@ test('the scheduled run expires app bodies even when the sweep fails, and then f
         ['Deleted the stored bodies of 0 series enrolments.'],
         ['Removed 0 left-over series steps and 0 stored files.'],
         ['Finished 0 series enrolments that had no step left.'],
-        ['Removed 0 contact rows of mail that was never saved.']
+        ['Removed 0 contact rows of mail that was never saved.'],
+        ['Finished the saves of 0 messages that stopped halfway.']
       ],
       outcome: 'failed'
     })
@@ -589,6 +592,7 @@ test('the daily run does not need the series services, and the 5-minute run does
         'The scheduled run (0 3 * * *) failed to remove what unsaved series enrolments left behind',
         'The scheduled run (0 3 * * *) failed to finish series enrolments with no step left',
         'The scheduled run (0 3 * * *) failed to remove the contact rows of mail that was never saved',
+        'The scheduled run (0 3 * * *) failed to finish the saves of mail that stopped halfway',
         'The scheduled run (*/5 * * * *) failed to send the due series mail'
       ],
       outcomes: ['failed', 'failed']
@@ -635,6 +639,7 @@ test('the scheduled run sweeps abandoned uploads and logs how many', async () =>
         DirectoryRepository.layer,
         SendingQueries.layer,
         SeriesQueries.layer,
+        ThreadRepository.layer,
         TransactionalQueries.layer,
         store
       )
@@ -657,7 +662,8 @@ test('the scheduled run sweeps abandoned uploads and logs how many', async () =>
         ['Deleted the stored bodies of 0 series enrolments.'],
         ['Removed 0 left-over series steps and 0 stored files.'],
         ['Finished 0 series enrolments that had no step left.'],
-        ['Removed 0 contact rows of mail that was never saved.']
+        ['Removed 0 contact rows of mail that was never saved.'],
+        ['Finished the saves of 0 messages that stopped halfway.']
       ],
       swept: ['attachments/hello@acme.dev/uploads/old']
     })

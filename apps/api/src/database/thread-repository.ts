@@ -28,13 +28,19 @@ import type {
 //      'duplicate'.
 //   3. Insert the thread if it is missing. It stays invisible: every read
 //      requires a message row in the thread.
-//   4. Replace the message's attachment rows, then its party rows (the
+//   4. Replace the message's attachment rows, then write its party rows (the
 //      outside addresses the contacts of a mailbox are worked out from).
-//      A party row counts (counts = 1) only when the message row exists and
-//      is sent or received; a new message's rows do not count yet. The
-//      outcome of a send (extra.claimedAt) does this after step 5 instead,
-//      once its guarded write worked: its message row exists already, and an
-//      attempt that lost its claim must write nothing.
+//      Party rows are never deleted and then inserted: the new set is
+//      written in one statement (an upsert), then the rows of the message
+//      that are not in it are deleted, so a failure leaves the old set or
+//      the new one, never none. A party row counts (counts = 1) only when
+//      the message row exists and is sent or received; a new message's rows
+//      do not count yet.
+//      The outcome of a send (extra.claimedAt) does not touch attachment
+//      rows at all: they are the claimed draft's and cannot change after the
+//      claim. It writes its party rows after step 5, once its guarded write
+//      worked: its message row exists already, and an attempt that lost its
+//      claim must write nothing.
 //   5. Write the message row (thread_updated = 0). This is the commit marker.
 //      If another message with the same mailbox and Message-ID got there
 //      first, nothing is written, the empty rows from steps 3 and 4 are
@@ -50,6 +56,13 @@ import type {
 //      delivery, runs the update. A message with thread_updated = 1 is never
 //      applied again, so a reader's later changes to the flags and the
 //      status stay.
+//
+// A sent, received or failed message that still has thread_updated = 0 an
+// hour after its time is finished by the daily scheduled run, at most 500 a
+// day (maintenance/finish-interrupted-saves.ts): it writes the party rows
+// again from the stored message row (from, to, cc) and runs step 6. That
+// repairs a save that died after step 5, the outcome of a send included,
+// which nothing retries.
 //
 // Mail rows are deleted in six places only. Purge deletes an archived
 // mailbox and all its mail, from the terminal, after a typed confirmation.
@@ -72,6 +85,10 @@ import type {
 //     thread if no message is left in it. A failure after the message row
 //     leaves only attachment or party rows, files or an empty thread that
 //     nothing points to and no reader shows.
+//
+// Besides these, a save replaces rows of its own message: the attachment
+// rows of an unclaimed save, and the party rows its new set no longer has
+// (step 4).
 //
 // Every public method fails with DatabaseTimeout after 10 seconds.
 
@@ -281,28 +298,43 @@ interface Party {
   name: string | null
 }
 
+// What the party rows of a message are worked out from: the message as it is
+// saved, or its stored row.
+interface PartySource {
+  cc: readonly EmailAddress[]
+  from: { address: EmailAddress; name: string | null }
+  isFallbackSender: boolean
+  mailbox: EmailAddress
+  state: Message['state']
+  to: readonly EmailAddress[]
+}
+
 // The addresses a message was received from or sent to, before the
-// mailboxes of this deployment are left out (the insert does that): the
+// mailboxes of this deployment are left out (the write does that): the
 // sender of received mail, the To and Cc recipients of everything else. A
 // sender that stands in for a From that could not be read is none.
-function partiesOf(
-  message: Message,
-  lists: {
-    cc: readonly EmailAddress[]
-    fromName: string | null
-    isFallbackSender: boolean
-    to: readonly EmailAddress[]
-  }
-): readonly Party[] {
-  if (message.state === 'received') {
-    return lists.isFallbackSender
+function partiesOf(source: PartySource): readonly Party[] {
+  if (source.state === 'received') {
+    return source.isFallbackSender
       ? []
-      : [{ address: message.from.address, direction: 'from', name: lists.fromName }]
+      : [{ address: source.from.address, direction: 'from', name: source.from.name }]
   }
 
-  return [...new Set([...lists.to, ...lists.cc])]
-    .filter((address) => address !== message.mailbox)
+  return [...new Set([...source.to, ...source.cc])]
+    .filter((address) => address !== source.mailbox)
     .map((address) => ({ address, direction: 'to', name: null }))
+}
+
+interface InterruptedSaveRow {
+  at: string
+  cc_json: string
+  from_address: string
+  from_name: string | null
+  id: string
+  is_fallback_sender: number
+  mailbox_address: string
+  state: Message['state']
+  to_json: string
 }
 
 function encodeCursor(lastMessageAt: string, id: string): string {
@@ -334,6 +366,18 @@ function toSearchQuery(search: string): string | null {
 }
 
 interface ThreadRepositoryShape {
+  // The sent, received and failed messages whose save stopped after the
+  // message row (thread_updated = 0) and whose time is before `before`, at
+  // most `limit`, oldest first.
+  findInterruptedSaves: (
+    before: string,
+    limit: number
+  ) => Effect.Effect<readonly MessageId[], DatabaseTimeout | SqlError>
+  // Writes the party rows of one such message again from its stored row and
+  // finishes its thread update (step 6). Safe to run twice.
+  finishInterruptedSave: (
+    id: MessageId
+  ) => Effect.Effect<void, DatabaseTimeout | SqlError>
   findThread: (
     id: ThreadId
   ) => Effect.Effect<
@@ -442,7 +486,93 @@ export class ThreadRepository extends Context.Service<
             yield* sql`UPDATE messages SET thread_updated = 1 WHERE id = ${messageId}`
           })
 
+        // Step 4's party rows. The new set is one statement whatever the
+        // number of recipients (the list is one bound JSON value), so it is
+        // written whole or not at all; only then are the rows it no longer
+        // has deleted. A row counts only while the stored message row is
+        // sent or received; finishThreadUpdate sets it again from the row.
+        const writeParties = (
+          messageId: string,
+          mailbox: string,
+          parties: readonly Party[],
+          at: string
+        ): Effect.Effect<void, SqlError> =>
+          Effect.gen(function* () {
+            const list = JSON.stringify(parties)
+
+            yield* sql`
+              INSERT INTO message_parties (
+                message_id, mailbox_address, address, name, direction,
+                sent_or_received_at, counts
+              )
+              SELECT ${messageId}, ${mailbox},
+                json_extract(value, '$.address'), json_extract(value, '$.name'),
+                json_extract(value, '$.direction'), ${at},
+                EXISTS (
+                  SELECT 1 FROM messages
+                  WHERE messages.id = ${messageId}
+                    AND messages.state = CASE json_extract(value, '$.direction')
+                      WHEN 'from' THEN 'received' ELSE 'sent' END
+                )
+              FROM json_each(${list})
+              WHERE ${isOutsideAddress(sql, sql.literal("json_extract(value, '$.address')"))}
+              ON CONFLICT (message_id, address) DO UPDATE SET
+                name = excluded.name,
+                direction = excluded.direction,
+                sent_or_received_at = excluded.sent_or_received_at,
+                counts = excluded.counts
+            `
+            yield* sql`
+              DELETE FROM message_parties
+              WHERE message_id = ${messageId}
+                AND address NOT IN (
+                  SELECT json_extract(value, '$.address') FROM json_each(${list})
+                )
+            `
+          })
+
         return ThreadRepository.of({
+          findInterruptedSaves: timed(
+            'findInterruptedSaves',
+            (before: string, limit: number) =>
+              sql<{ id: string }>`
+                SELECT id FROM messages
+                WHERE thread_updated = 0
+                  AND state IN ('failed', 'received', 'sent')
+                  AND coalesce(sent_at, created_at) < ${before}
+                ORDER BY sequence
+                LIMIT ${limit}
+              `.pipe(Effect.map((rows) => rows.map((row) => row.id as MessageId)))
+          ),
+
+          finishInterruptedSave: timed('finishInterruptedSave', (id: MessageId) =>
+            Effect.gen(function* () {
+              const rows = yield* sql<InterruptedSaveRow>`
+                SELECT id, mailbox_address, state, from_address, from_name, to_json,
+                  cc_json, is_fallback_sender, coalesce(sent_at, created_at) AS at
+                FROM messages
+                WHERE id = ${id} AND thread_updated = 0
+              `
+              const row = rows[0]
+
+              if (row === undefined) {
+                return
+              }
+
+              const parties = partiesOf({
+                cc: storedAddresses(row.cc_json),
+                from: { address: storedAddress(row.from_address), name: row.from_name },
+                isFallbackSender: row.is_fallback_sender === 1,
+                mailbox: storedAddress(row.mailbox_address),
+                state: row.state,
+                to: storedAddresses(row.to_json)
+              })
+
+              yield* writeParties(row.id, row.mailbox_address, parties, row.at)
+              yield* finishThreadUpdate(row.id)
+            })
+          ),
+
           findThread: timed('findThread', (id: ThreadId) =>
             Effect.gen(function* () {
               const threads = yield* sql<{
@@ -730,7 +860,29 @@ export class ThreadRepository extends Context.Service<
                   ON CONFLICT (id) DO NOTHING
                 `
 
-                const writeAttachmentsAndParties = Effect.gen(function* () {
+                const isFallbackSender =
+                  message.state === 'received' && extra.isFallbackSender === true
+                const writeMessageParties = writeParties(
+                  message.id,
+                  message.mailbox,
+                  partiesOf({
+                    cc: cc.value,
+                    from: { address: message.from.address, name: fromName },
+                    isFallbackSender,
+                    mailbox: message.mailbox,
+                    state: message.state,
+                    to: to.value
+                  }),
+                  sentAt ?? createdAt
+                )
+
+                // The outcome of a send writes its party rows only once the
+                // guarded write of its message row worked, so an attempt
+                // that lost its claim writes nothing. The row already exists
+                // (it was queued), so the order of step 4 is not needed. It
+                // never touches the attachment rows: they are the claimed
+                // draft's.
+                if (claimedAt === null) {
                   yield* sql`DELETE FROM attachments WHERE message_id = ${message.id}`
 
                   for (const attachment of extra.attachments) {
@@ -747,44 +899,7 @@ export class ThreadRepository extends Context.Service<
                     `
                   }
 
-                  // One statement whatever the number of recipients: the
-                  // list is one bound JSON value.
-                  const parties = partiesOf(message, {
-                    cc: cc.value,
-                    fromName,
-                    isFallbackSender: extra.isFallbackSender === true,
-                    to: to.value
-                  })
-
-                  // A row counts only while the stored message row is sent
-                  // or received; finishThreadUpdate sets it again from the
-                  // row once the row is written.
-                  yield* sql`DELETE FROM message_parties WHERE message_id = ${message.id}`
-                  yield* sql`
-                    INSERT OR IGNORE INTO message_parties (
-                      message_id, mailbox_address, address, name, direction,
-                      sent_or_received_at, counts
-                    )
-                    SELECT ${message.id}, ${message.mailbox},
-                      json_extract(value, '$.address'), json_extract(value, '$.name'),
-                      json_extract(value, '$.direction'), ${sentAt ?? createdAt},
-                      EXISTS (
-                        SELECT 1 FROM messages
-                        WHERE messages.id = ${message.id}
-                          AND messages.state = CASE json_extract(value, '$.direction')
-                            WHEN 'from' THEN 'received' ELSE 'sent' END
-                      )
-                    FROM json_each(${JSON.stringify(parties)})
-                    WHERE ${isOutsideAddress(sql, sql.literal("json_extract(value, '$.address')"))}
-                  `
-                })
-
-                // The outcome of a send rewrites its rows only once the
-                // guarded write of its message row worked, so an attempt
-                // that lost its claim writes nothing. The row already exists
-                // (it was queued), so the order of step 4 is not needed.
-                if (claimedAt === null) {
-                  yield* writeAttachmentsAndParties
+                  yield* writeMessageParties
                 }
 
                 const written = yield* sql<{ id: string }>`
@@ -792,8 +907,9 @@ export class ThreadRepository extends Context.Service<
                     id, thread_id, mailbox_address, state, rfc_message_id, in_reply_to,
                     references_json, from_address, from_name, to_json, cc_json,
                     reply_to_json, subject, text, html, raw_key, is_parsed, is_truncated,
-                    is_automatic, authentication_json, provider_message_id, failure_reason,
-                    outcome_uncertain, created_by, created_at, sent_at
+                    is_automatic, is_fallback_sender, authentication_json,
+                    provider_message_id, failure_reason, outcome_uncertain, created_by,
+                    created_at, sent_at
                   ) VALUES (
                     ${message.id}, ${message.threadId}, ${message.mailbox}, ${message.state},
                     ${extra.rfcMessageId}, ${inReplyTo},
@@ -806,6 +922,7 @@ export class ThreadRepository extends Context.Service<
                     ${message.state === 'received' ? (message.isParsed ? 1 : 0) : 1},
                     ${isTruncated ? 1 : 0},
                     ${message.state === 'received' && extra.isAutomatic === true ? 1 : 0},
+                    ${isFallbackSender ? 1 : 0},
                     ${authentication === null ? null : JSON.stringify(authentication)},
                     ${providerMessageId},
                     ${failureReason},
@@ -829,6 +946,7 @@ export class ThreadRepository extends Context.Service<
                     is_parsed = excluded.is_parsed,
                     is_truncated = excluded.is_truncated,
                     is_automatic = excluded.is_automatic,
+                    is_fallback_sender = excluded.is_fallback_sender,
                     authentication_json = excluded.authentication_json,
                     provider_message_id = excluded.provider_message_id,
                     failure_reason = excluded.failure_reason,
@@ -877,7 +995,7 @@ export class ThreadRepository extends Context.Service<
                 }
 
                 if (claimedAt !== null) {
-                  yield* writeAttachmentsAndParties
+                  yield* writeMessageParties
                 }
 
                 yield* finishThreadUpdate(message.id)
