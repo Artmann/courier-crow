@@ -36,9 +36,23 @@ function singleLine(change: CloudflareChange): string | undefined {
       return `- replace MX records pointing to ${change.records.map((record) => record.host).join(', ')}`
     case 'SetCatchAll':
       return '+ route all mail to the mailbox app'
+    case 'UpdateAccessApplication':
     case 'UpdateAccessPolicy':
       return undefined
   }
+}
+
+// The changes that belong to the app's Access setup, not to a domain.
+function isAccessChange(
+  change: CloudflareChange
+): change is Extract<
+  CloudflareChange,
+  { _tag: 'UpdateAccessApplication' | 'UpdateAccessPolicy' }
+> {
+  return (
+    change._tag === 'UpdateAccessApplication' ||
+    change._tag === 'UpdateAccessPolicy'
+  )
 }
 
 function resourceLine(resource: AppResource): string {
@@ -127,7 +141,7 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
   }
 
   for (const change of plan.cloudflare) {
-    if (change._tag !== 'UpdateAccessPolicy') {
+    if (!isAccessChange(change)) {
       for (const line of cloudflareLine(change)) {
         addLine(change.domain, line)
       }
@@ -152,7 +166,9 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
           ...change.add.map((email) => `+ allow ${email}`),
           ...change.remove.map((email) => `- stop allowing ${email}`)
         ]
-      : []
+      : change._tag === 'UpdateAccessApplication'
+        ? ['~ update Access application settings']
+        : []
   )
 
   const sections = [

@@ -124,6 +124,28 @@ test('plans to use what exists and to replace a foreign Worker', async () => {
   ])
 })
 
+test('plans to set the session cookie of an existing Access application to SameSite=Lax', async () => {
+  const withCookie = (cookie: string | null) =>
+    plan(
+      {
+        ...settledCloudflare,
+        accessApplicationCookies: { 'mail.acme.dev': cookie },
+        accessApplications: {
+          'mail.acme.dev': { audience: 'a', id: 'application-0' }
+        }
+      },
+      settledApi
+    )
+
+  expect((await withCookie(null)).cloudflare).toEqual([
+    { _tag: 'UpdateAccessApplication', applicationId: 'application-0' }
+  ])
+  expect((await withCookie('none')).cloudflare).toEqual([
+    { _tag: 'UpdateAccessApplication', applicationId: 'application-0' }
+  ])
+  expect((await withCookie('lax')).cloudflare).toEqual([])
+})
+
 const foreignWorker =
   'A Worker named mailbox already exists in this account and is not a Mailbox app. Deploying would replace it. Run deploy with --take-over to replace it, or rename that Worker.'
 

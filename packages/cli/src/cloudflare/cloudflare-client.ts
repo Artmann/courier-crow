@@ -35,6 +35,13 @@ export interface AccessApplication {
   id: string
 }
 
+// The settings of an Access application that deploy keeps as it created them.
+export interface AccessApplicationSettings {
+  id: string
+  // Null when Cloudflare has no value set.
+  sameSiteCookie: string | null
+}
+
 export interface AccessPolicy {
   decision: string
   id: string
@@ -80,6 +87,10 @@ export interface MxRecord {
 }
 
 export interface CloudflareShape {
+  // None when there is no Access application on this hostname.
+  accessApplicationSettings: (
+    hostname: string
+  ) => Effect.Effect<Option.Option<AccessApplicationSettings>, CloudflareError>
   accessPolicies: (
     application: string
   ) => Effect.Effect<readonly AccessPolicy[], CloudflareError>
@@ -141,6 +152,11 @@ export interface CloudflareShape {
     CloudflareError
   >
   setCatchAll: (zone: Zone) => Effect.Effect<void, CloudflareError>
+  // Puts the settings deploy creates the application with back in place.
+  updateAccessApplication: (
+    application: string,
+    hostname: string
+  ) => Effect.Effect<void, CloudflareError>
   updateAccessPolicy: (
     application: string,
     policy: string,
@@ -160,9 +176,12 @@ export const workerName = 'mailbox'
 export interface CloudflareFakeOptions {
   // Fails only the Access calls that read.
   accessFailure?: CloudflareError
-  accessPolicyEmails?: readonly EmailAddress[]
+  // The SameSite setting of an existing Access application, by hostname.
+  // Lax when not given.
+  accessApplicationCookies?: Readonly<Record<string, string | null>>
   // An Access application that exists already, by hostname.
   accessApplications?: Readonly<Record<string, AccessApplication>>
+  accessPolicyEmails?: readonly EmailAddress[]
   // Names of buckets and databases that exist already.
   buckets?: readonly string[]
   databases?: readonly string[]
@@ -223,6 +242,9 @@ export function CloudflareFake(
   const buckets = new Set<string>(options.buckets ?? [])
   const applications = new Map<string, AccessApplication>(
     Object.entries(options.accessApplications ?? {})
+  )
+  const cookies = new Map<string, string | null>(
+    Object.entries(options.accessApplicationCookies ?? {})
   )
   const tokens = new Map<string, ServiceTokenSummary>(
     (options.serviceTokens ?? []).map((token) => [token.id, token])
@@ -365,6 +387,23 @@ export function CloudflareFake(
   return Layer.succeed(
     Cloudflare,
     Cloudflare.of({
+      accessApplicationSettings: (hostname) =>
+        call(
+          'accessApplicationSettings',
+          hostname,
+          () =>
+            Option.map(
+              Option.fromNullishOr(applications.get(hostname)),
+              (found) => ({
+                id: found.id,
+                sameSiteCookie: cookies.has(hostname)
+                  ? (cookies.get(hostname) ?? null)
+                  : 'lax'
+              })
+            ),
+          accessFailure
+        ),
+
       accessPolicies: (application) =>
         call(
           'accessPolicies',
@@ -552,6 +591,11 @@ export function CloudflareFake(
       setCatchAll: (zone) =>
         call('setCatchAll', zone.domain, () => {
           domainState(zone.domain).catchAllPointsToWorker = true
+        }),
+
+      updateAccessApplication: (application, hostname) =>
+        call('updateAccessApplication', `${application} ${hostname}`, () => {
+          cookies.set(hostname, 'lax')
         }),
 
       updateAccessPolicy: (application, policy, input) =>

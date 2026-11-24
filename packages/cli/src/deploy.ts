@@ -190,7 +190,7 @@ export function deploy(
       return answer.trim().toLowerCase() === 'yes'
     })
 
-    const appVersion = yield* readAppVersion(options.bundleDirectory)
+    const appVersion = yield* readAppVersion(options.bundleDirectory, 'deploy')
     const planOptions = { appVersion, takeOver: options.takeOver }
     const first = yield* buildPlan(config, planOptions)
 
@@ -297,7 +297,7 @@ export function deploy(
 
     // The app: database, bucket, Access, then the Worker itself.
     if (plan.app === 'deploy') {
-      yield* checkBundle(options.bundleDirectory)
+      yield* checkBundle(options.bundleDirectory, 'deploy')
       yield* ensureIgnored(options.directory)
       yield* terminal.print('Setting up the database, bucket and Access.')
 
@@ -541,6 +541,12 @@ export function deploy(
               return yield* inZone(
                 change.domain,
                 cloudflare.disableCatchAll(yield* zoneOf(change.domain))
+              )
+
+            case 'UpdateAccessApplication':
+              return yield* cloudflare.updateAccessApplication(
+                change.applicationId,
+                hostname
               )
 
             case 'UpdateAccessPolicy':

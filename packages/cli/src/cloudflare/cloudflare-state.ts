@@ -23,6 +23,9 @@ export type CloudflareChange =
   | { _tag: 'RemoveRoutingRules'; domain: DomainName; rules: readonly RoutingRule[] }
   | { _tag: 'ReplaceMxRecords'; domain: DomainName; records: readonly MxRecord[] }
   | { _tag: 'SetCatchAll'; domain: DomainName }
+  // The Access application exists but its settings differ from the ones
+  // deploy creates it with (the SameSite=Lax session cookie).
+  | { _tag: 'UpdateAccessApplication'; applicationId: string }
   | {
       _tag: 'UpdateAccessPolicy'
       add: readonly EmailAddress[]

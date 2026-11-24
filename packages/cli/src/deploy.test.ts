@@ -75,6 +75,7 @@ test('applies a first deploy in order and leaves nothing to plan', async () => {
     'currentState',
     'domainSetup acme.dev',
     'accessPolicyEmails',
+    'accessApplicationSettings mail.acme.dev',
     // The plan looks at what the app would create or reuse.
     'findDatabase mailbox',
     'findBucket mailbox',
@@ -337,7 +338,7 @@ test('applies Cloudflare and mail changes without the app when it is current', a
 
   await Effect.runPromise(run())
 
-  expect(calls.slice(4)).toEqual([
+  expect(calls.slice(5)).toEqual([
     'findAccessApplication mail.acme.dev',
     'accessPolicies application-0',
     'updateAccessPolicy application-0 policy-seed'
@@ -617,4 +618,46 @@ test('prints the no-changes line and does not ask when the plan is empty', async
 
   expect(result.applied).toEqual(false)
   expect(lines).toEqual(['No changes. Everything matches mail.config.ts.'])
+})
+
+test('sets the session cookie of an existing Access application to SameSite=Lax', async () => {
+  const { calls, layer, run } = setup({
+    api: {
+      state: Option.some({
+        domains: desired.domains,
+        mailboxes: desired.mailboxes.map((mailbox) => ({
+          ...mailbox,
+          state: 'active' as const
+        })),
+        people: desired.people
+      }),
+      version: Option.some(appVersion)
+    },
+    cloudflare: {
+      accessApplicationCookies: { [hostname]: 'none' },
+      accessApplications: {
+        [hostname]: { audience: 'audience', id: 'application-0' }
+      },
+      accessPolicyEmails: [chris, sam],
+      domains: {
+        'acme.dev': {
+          catchAllPointsToWorker: true,
+          routingEnabled: true,
+          sendingOnboarded: true
+        }
+      }
+    }
+  })
+  const result = await Effect.runPromise(run(config, { yes: true }))
+  const again = await Effect.runPromise(
+    buildPlan(config, { appVersion, takeOver: false }).pipe(Effect.provide(layer))
+  )
+
+  expect(result.applied).toEqual(true)
+  expect(calls.filter((call) => /accessapplication/i.test(call))).toEqual([
+    'accessApplicationSettings mail.acme.dev',
+    'updateAccessApplication application-0 mail.acme.dev',
+    'accessApplicationSettings mail.acme.dev'
+  ])
+  expect(again.cloudflare).toEqual([])
 })

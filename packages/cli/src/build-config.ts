@@ -26,8 +26,12 @@ export function bundlePaths(bundle: string) {
   }
 }
 
-export const notBuiltMessage =
-  'The mailbox app has not been built yet. Run bun run build in the mailbox repository, then run deploy again.'
+// The command the person ran, named in the messages about a missing bundle.
+export type BundleCommand = 'deploy' | 'plan'
+
+export function notBuiltMessage(command: BundleCommand): string {
+  return `The mailbox app has not been built yet. Run bun run build in the mailbox repository, then run ${command} again.`
+}
 
 // In the repository the bundle sits at packages/cli/bundle, next to the API
 // sources. An installed package has no API sources.
@@ -37,18 +41,25 @@ async function isSourceCheckout(bundle: string): Promise<boolean> {
   ).exists()
 }
 
-function missingPart(bundle: string, path: string): Effect.Effect<DeployFailed> {
+function missingPart(
+  bundle: string,
+  path: string,
+  command: BundleCommand
+): Effect.Effect<DeployFailed> {
   return Effect.promise(async () =>
     (await isSourceCheckout(bundle))
-      ? new DeployFailed({ message: notBuiltMessage })
+      ? new DeployFailed({ message: notBuiltMessage(command) })
       : new DeployFailed({
-          message: `The mailbox package is incomplete (missing ${path}). Reinstall it and run deploy again.`
+          message: `The mailbox package is incomplete (missing ${path}). Reinstall it and run ${command} again.`
         })
   )
 }
 
 // Fails before anything is written when a part of the bundle is missing.
-export function checkBundle(bundle: string): Effect.Effect<void, DeployFailed> {
+export function checkBundle(
+  bundle: string,
+  command: BundleCommand
+): Effect.Effect<void, DeployFailed> {
   const paths = bundlePaths(bundle)
 
   return Effect.forEach(
@@ -61,7 +72,9 @@ export function checkBundle(bundle: string): Effect.Effect<void, DeployFailed> {
     ],
     (path) =>
       Effect.tryPromise(() => stat(path)).pipe(
-        Effect.catch(() => Effect.flatMap(missingPart(bundle, path), Effect.fail))
+        Effect.catch(() =>
+          Effect.flatMap(missingPart(bundle, path, command), Effect.fail)
+        )
       ),
     { discard: true }
   )
@@ -69,7 +82,8 @@ export function checkBundle(bundle: string): Effect.Effect<void, DeployFailed> {
 
 // The build id of the bundle, which the deployed app answers with.
 export function readAppVersion(
-  bundle: string
+  bundle: string,
+  command: BundleCommand
 ): Effect.Effect<string, DeployFailed> {
   const path = bundlePaths(bundle).version
 
@@ -88,7 +102,9 @@ export function readAppVersion(
 
     throw new Error('version.json has no version')
   }).pipe(
-    Effect.catch(() => Effect.flatMap(missingPart(bundle, path), Effect.fail))
+    Effect.catch(() =>
+      Effect.flatMap(missingPart(bundle, path, command), Effect.fail)
+    )
   )
 }
 

@@ -212,6 +212,68 @@ test('finds the Access application of the hostname with its audience', async () 
   ).toEqual(Option.some({ audience: 'audience-1', id: 'app-1' }))
 })
 
+test('reads the session cookie setting of the Access application of the hostname', async () => {
+  const layer = cloudflareWith({
+    'GET /accounts/acct/access/apps': {
+      body: {
+        result: [
+          { aud: 'other', domain: 'other.acme.dev', id: 'app-0' },
+          { aud: 'audience-1', domain: 'mail.acme.dev', id: 'app-1' },
+          {
+            aud: 'audience-2',
+            domain: 'lax.acme.dev',
+            id: 'app-2',
+            same_site_cookie_attribute: 'lax'
+          }
+        ]
+      }
+    }
+  })
+  const settings = (hostname: string) =>
+    use(layer, (cloudflare) => cloudflare.accessApplicationSettings(hostname))
+
+  expect([
+    await settings('mail.acme.dev'),
+    await settings('lax.acme.dev'),
+    await settings('none.acme.dev')
+  ]).toEqual([
+    Option.some({ id: 'app-1', sameSiteCookie: null }),
+    Option.some({ id: 'app-2', sameSiteCookie: 'lax' }),
+    Option.none()
+  ])
+})
+
+test('updates an Access application with the settings deploy creates it with', async () => {
+  const sent: Sent[] = []
+  const layer = cloudflareWith(
+    {
+      'PUT /accounts/acct/access/apps/app-1': {
+        body: { result: { aud: 'audience-1', domain: 'mail.acme.dev', id: 'app-1' } }
+      }
+    },
+    sent
+  )
+
+  await use(layer, (cloudflare) =>
+    cloudflare.updateAccessApplication('app-1', 'mail.acme.dev')
+  )
+
+  expect(sent).toEqual([
+    {
+      body: {
+        domain: 'mail.acme.dev',
+        name: 'Mailbox',
+        same_site_cookie_attribute: 'lax',
+        session_duration: '720h',
+        type: 'self_hosted'
+      },
+      method: 'PUT',
+      path: '/accounts/acct/access/apps/app-1',
+      query: ''
+    }
+  ])
+})
+
 test('says what is missing when Access is forbidden', async () => {
   const layer = cloudflareWith({
     'POST /accounts/acct/access/apps': forbidden

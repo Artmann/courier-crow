@@ -93,16 +93,20 @@ async function sourceCheckout(): Promise<string> {
 test('a missing bundle in a source checkout asks for a build', async () => {
   const bundle = await sourceCheckout()
 
-  expect(await Effect.runPromise(Effect.flip(checkBundle(bundle)))).toEqual(
+  expect(
+    await Effect.runPromise(Effect.flip(checkBundle(bundle, 'deploy')))
+  ).toEqual(
     new DeployFailed({
       message:
         'The mailbox app has not been built yet. Run bun run build in the mailbox repository, then run deploy again.'
     })
   )
-  expect(await Effect.runPromise(Effect.flip(readAppVersion(bundle)))).toEqual(
+  expect(
+    await Effect.runPromise(Effect.flip(readAppVersion(bundle, 'plan')))
+  ).toEqual(
     new DeployFailed({
       message:
-        'The mailbox app has not been built yet. Run bun run build in the mailbox repository, then run deploy again.'
+        'The mailbox app has not been built yet. Run bun run build in the mailbox repository, then run plan again.'
     })
   )
 })
@@ -110,9 +114,11 @@ test('a missing bundle in a source checkout asks for a build', async () => {
 test('a missing bundle in an installed package asks for a reinstall', async () => {
   const bundle = join(await mkdtemp(join(tmpdir(), 'mailbox-installed-')), 'bundle')
 
-  expect(await Effect.runPromise(Effect.flip(readAppVersion(bundle)))).toEqual(
+  expect(
+    await Effect.runPromise(Effect.flip(readAppVersion(bundle, 'plan')))
+  ).toEqual(
     new DeployFailed({
-      message: `The mailbox package is incomplete (missing ${join(bundle, 'version.json')}). Reinstall it and run deploy again.`
+      message: `The mailbox package is incomplete (missing ${join(bundle, 'version.json')}). Reinstall it and run plan again.`
     })
   )
 })
@@ -125,7 +131,7 @@ test('reads the app version from the bundle', async () => {
     JSON.stringify({ version: '0.0.0-0123456789ab' })
   )
 
-  expect(await Effect.runPromise(readAppVersion(bundle))).toEqual(
+  expect(await Effect.runPromise(readAppVersion(bundle, 'plan'))).toEqual(
     '0.0.0-0123456789ab'
   )
 })

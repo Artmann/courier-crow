@@ -123,7 +123,7 @@ function runPlan(command: Extract<Command, { _tag: 'Plan' }>) {
       dirname(resolve(command.configPath))
     )
 
-    const appVersion = yield* readAppVersion(bundleDirectory)
+    const appVersion = yield* readAppVersion(bundleDirectory, 'plan')
 
     const plan = yield* buildPlan(config, {
       appVersion,

@@ -46,6 +46,11 @@ const applicationForPlan = Schema.Struct({
   domain: Schema.optional(Schema.String),
   id: Schema.String
 })
+const applicationSettings = Schema.Struct({
+  domain: Schema.optional(Schema.String),
+  id: Schema.String,
+  same_site_cookie_attribute: Schema.optional(Schema.NullOr(Schema.String))
+})
 const organization = Schema.Struct({ auth_domain: Schema.String })
 const serviceToken = Schema.Struct({
   client_id: Schema.String,
@@ -66,6 +71,19 @@ function encodeRule(item: AccessRule): unknown {
     : { service_token: { token_id: item.tokenId } }
 }
 
+// A self-hosted application with a one month session. The session cookie is
+// SameSite=Lax, so another site cannot make a signed-in browser post to the
+// API with it.
+function applicationBody(hostname: string): unknown {
+  return {
+    domain: hostname,
+    name: 'Mailbox',
+    same_site_cookie_attribute: 'lax',
+    session_duration: sessionDuration,
+    type: 'self_hosted'
+  }
+}
+
 function encodePolicy(policy: AccessPolicyInput): unknown {
   return {
     decision: policy.decision,
@@ -78,6 +96,7 @@ export function accessMethods(
   api: LiveApi
 ): Pick<
   CloudflareShape,
+  | 'accessApplicationSettings'
   | 'accessPolicies'
   | 'accessPolicyEmails'
   | 'accessTeamDomain'
@@ -88,6 +107,7 @@ export function accessMethods(
   | 'findAccessApplication'
   | 'revokeAccessSessions'
   | 'serviceTokens'
+  | 'updateAccessApplication'
   | 'updateAccessPolicy'
 > {
   const accessError = accountError(
@@ -111,6 +131,22 @@ export function accessMethods(
     })
 
   return {
+    // GET /accounts/:account/access/apps?domain=<hostname>&exact=true
+    accessApplicationSettings: (hostname) =>
+      applicationsFor(applicationSettings, hostname).pipe(
+        Effect.map((applications) =>
+          Option.fromNullishOr(
+            applications.find((candidate) => candidate.domain === hostname)
+          ).pipe(
+            Option.map((found) => ({
+              id: found.id,
+              sameSiteCookie: found.same_site_cookie_attribute ?? null
+            }))
+          )
+        ),
+        Effect.mapError(accessError)
+      ),
+
     // GET /accounts/:account/access/apps/:app/policies
     accessPolicies: (applicationId) =>
       api
@@ -189,23 +225,10 @@ export function accessMethods(
         )
       ),
 
-    // POST /accounts/:account/access/apps. A self-hosted application with a
-    // one month session. The session cookie is SameSite=Lax, so another site
-    // cannot make a signed-in browser post to the API with it.
+    // POST /accounts/:account/access/apps
     createAccessApplication: (hostname) =>
       api
-        .write(
-          'POST',
-          apps,
-          {
-            domain: hostname,
-            name: 'Mailbox',
-            same_site_cookie_attribute: 'lax',
-            session_duration: sessionDuration,
-            type: 'self_hosted'
-          },
-          application
-        )
+        .write('POST', apps, applicationBody(hostname), application)
         .pipe(
           Effect.map((created) => ({ audience: created.aud, id: created.id })),
           Effect.mapError(accessError)
@@ -289,6 +312,18 @@ export function accessMethods(
           ),
           Effect.mapError(tokensError)
         ),
+
+    // PUT /accounts/:account/access/apps/:app. The API has no partial update,
+    // so the whole body deploy creates the application with is sent again.
+    updateAccessApplication: (applicationId, hostname) =>
+      api
+        .write(
+          'PUT',
+          `${apps}/${segment(applicationId)}`,
+          applicationBody(hostname),
+          Schema.Unknown
+        )
+        .pipe(Effect.asVoid, Effect.mapError(accessError)),
 
     // PUT /accounts/:account/access/apps/:app/policies/:policy
     updateAccessPolicy: (applicationId, policy, input) =>

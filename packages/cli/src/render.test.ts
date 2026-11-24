@@ -162,6 +162,30 @@ test('renders an empty plan', () => {
   ).toEqual('No changes. Everything matches mail.config.ts.')
 })
 
+test('renders a change to the Access application settings with the access changes', () => {
+  expect(
+    renderPlan(
+      {
+        app: 'unchanged',
+        cloudflare: [
+          { _tag: 'UpdateAccessPolicy', add: [sam], remove: [] },
+          { _tag: 'UpdateAccessApplication', applicationId: 'application-0' }
+        ],
+        currentPeople: [],
+        mail: [],
+        resources: []
+      },
+      config
+    )
+  ).toEqual(
+    [
+      'Access to the app',
+      '  + allow sam@example.com',
+      '  ~ update Access application settings'
+    ].join('\n')
+  )
+})
+
 test('says what --take-over replaces', () => {
   expect(
     renderPlan(

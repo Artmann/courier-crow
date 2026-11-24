@@ -141,21 +141,34 @@ export function buildPlan(
       }
     }
 
+    const withAccessMessage = Effect.mapError((error: CloudflareError) =>
+      error.kind === 'forbidden'
+        ? new CloudflareError({
+            kind: 'forbidden',
+            message: accessPermissionMessage
+          })
+        : error
+    )
+
     changes.push(
       ...accessPolicyChange(
         desired.people.map((person) => person.email),
-        yield* cloudflare.accessPolicyEmails().pipe(
-          Effect.mapError((error) =>
-            error.kind === 'forbidden'
-              ? new CloudflareError({
-                  kind: 'forbidden',
-                  message: accessPermissionMessage
-                })
-              : error
-          )
-        )
+        yield* cloudflare.accessPolicyEmails().pipe(withAccessMessage)
       )
     )
+
+    // An application created before the session cookie was set to
+    // SameSite=Lax, or changed by hand, gets the setting back.
+    const settings = yield* cloudflare
+      .accessApplicationSettings(config.app.hostname)
+      .pipe(withAccessMessage)
+
+    if (Option.isSome(settings) && settings.value.sameSiteCookie !== 'lax') {
+      changes.push({
+        _tag: 'UpdateAccessApplication',
+        applicationId: settings.value.id
+      })
+    }
 
     const deploysApp =
       Option.isNone(version) || version.value !== options.appVersion
