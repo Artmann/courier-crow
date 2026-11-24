@@ -41,6 +41,10 @@ export interface StoredMessage {
 
 export interface StoredMessageDetails {
   attachments: readonly (StoredAttachment & { storageKey: string })[]
+  // Only for the outcome of a send: the queued_at of the claim it belongs
+  // to. The save then applies only while the row is still queued with that
+  // claim, so a stalled attempt cannot overwrite a later one.
+  claimedAt?: string
   authentication: Authentication | null
   // The person who wrote an outgoing message. Null for received mail.
   createdBy: EmailAddress | null

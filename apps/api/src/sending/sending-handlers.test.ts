@@ -1662,6 +1662,56 @@ test('a message queued for more than 5 minutes can be given up, and then asks be
   expect(await context.sent()).toEqual([])
 })
 
+test('a stalled send that finishes after a give-up and a confirmed retry does not overwrite the retry', async () => {
+  const context = await setup()
+  const written = await context.writeDraft(chris, 'hello@acme.dev')
+  let isFirst = true
+  let retried: { body: Record<string, unknown>; status: number } | null = null
+
+  // While the first send waits for the provider, five minutes pass: the
+  // person gives up, retries and confirms, and the retry is sent. Then the
+  // first send's provider refuses.
+  await context.duringSend(
+    Effect.suspend(() => {
+      if (!isFirst) {
+        return Effect.void
+      }
+
+      isFirst = false
+
+      return Effect.promise(async () => {
+        await context.run(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient
+
+            yield* sql`
+              UPDATE messages SET queued_at = ${new Date(Date.now() - 6 * 60_000).toISOString()}
+              WHERE id = ${written.id}
+            `
+          })
+        )
+        await context.json(chris, 'POST', `/api/messages/${written.id}/give-up`)
+        retried = await context.json(chris, 'POST', `/api/messages/${written.id}/retry`, {
+          confirmPossibleDuplicate: true
+        })
+        await context.failWith('the first attempt was refused')
+      })
+    })
+  )
+
+  const first = await context.json(chris, 'POST', `/api/drafts/${written.id}/send`)
+
+  expect<unknown>(retried).toEqual({
+    body: expect.objectContaining({ isOutcomeUncertain: false, state: 'sent' }),
+    status: 200
+  })
+  // The first attempt gets the message as it is: sent by the retry.
+  expect(first.body).toEqual(expect.objectContaining({ state: 'sent' }))
+  expect(await context.rows()).toEqual([
+    expect.objectContaining({ failure_reason: null, state: 'sent' })
+  ])
+})
+
 test('a message queued for less than 5 minutes cannot be given up', async () => {
   const context = await setup()
   const { written } = await stuckFor(context, 4)

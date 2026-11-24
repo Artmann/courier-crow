@@ -305,12 +305,13 @@ interface ThreadRepositoryShape {
     DatabaseTimeout | SqlError
   >
   // Fails with ThreadInOtherMailbox, before writing anything, when the thread
-  // exists in another mailbox.
+  // exists in another mailbox. 'stale': extra.claimedAt was given and the row
+  // is no longer queued with that claim, so nothing was written.
   saveMessage: (
     message: Message,
     extra: StoredMessageDetails
   ) => Effect.Effect<
-    'duplicate' | 'stored',
+    'duplicate' | 'stale' | 'stored',
     DatabaseTimeout | SqlError | ThreadInOtherMailbox
   >
   setFlags: (
@@ -573,6 +574,20 @@ export class ThreadRepository extends Context.Service<
                   )
                 }
 
+                const claimedAt = extra.claimedAt ?? null
+
+                // The outcome of a send belongs to one claim. A later claim
+                // (a give-up and a retry) owns the row now.
+                const isStale = (id: string) =>
+                  sql<{ id: string }>`
+                    SELECT id FROM messages
+                    WHERE id = ${id} AND state = 'queued' AND queued_at = ${claimedAt}
+                  `.pipe(Effect.map((rows) => rows.length === 0))
+
+                if (claimedAt !== null && (yield* isStale(message.id))) {
+                  return 'stale' as const
+                }
+
                 if (extra.rfcMessageId !== null) {
                   const duplicates = yield* sql<{ id: string }>`
                     SELECT id FROM messages
@@ -699,9 +714,15 @@ export class ThreadRepository extends Context.Service<
                     created_by = excluded.created_by,
                     sent_at = excluded.sent_at,
                     thread_updated = 0
+                  WHERE ${claimedAt} IS NULL
+                    OR (messages.state = 'queued' AND messages.queued_at = ${claimedAt})
                   ON CONFLICT (mailbox_address, rfc_message_id) DO NOTHING
                   RETURNING id
                 `
+
+                if (written.length === 0 && claimedAt !== null && (yield* isStale(message.id))) {
+                  return 'stale' as const
+                }
 
                 if (written.length === 0) {
                   yield* sql`

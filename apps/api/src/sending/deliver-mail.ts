@@ -225,6 +225,9 @@ export function claimAndDeliver(input: {
       const details = {
         attachments: row.attachments,
         authentication: null,
+        // The outcome is saved only while the row is still this claim's: a
+        // give-up and a retry while this attempt stalled own it now.
+        claimedAt: queuedAt,
         createdBy: input.person.email,
         inReplyTo: row.inReplyTo,
         // Only a send that worked clears the flag: when a confirmed retry of
@@ -241,6 +244,17 @@ export function claimAndDeliver(input: {
         ...details,
         rfcMessageId: providerId ?? row.rfcMessageId
       })
+
+      // This attempt lost its claim while it waited. The row is left as the
+      // later attempt saved it.
+      if (result === 'stale') {
+        yield* Effect.logWarning(
+          'A send finished after its claim was given up. Its outcome was not saved.',
+          { id: row.id, outcome: outcome._tag }
+        )
+
+        return yield* reload(row.id)
+      }
 
       if (result === 'duplicate' && providerId !== null) {
         // Another message in this mailbox already has the provider's id. It
