@@ -434,6 +434,7 @@ function ThreadContent({
               isDraftLocked={isLocked}
               isExpanded={expanded[message.id] ?? defaultExpanded(data, message)}
               key={message.id}
+              mailbox={data.mailbox}
               message={message}
               now={now}
               onDraftDiscarded={() => {

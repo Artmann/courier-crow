@@ -1,12 +1,17 @@
 import { stuckAfterMilliseconds } from '@mailbox/core/mail-rules'
 import { Button, cn, Dialog } from '@mailbox/ui'
-import { ChevronDown, ChevronRight } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { ChevronDown, ChevronRight, UserRound } from 'lucide-react'
 import { useState } from 'react'
+import { Link } from 'react-router'
 
 import { discardDraft, giveUpMessage, retryMessage } from '../api/actions'
 import { ApiError } from '../api/client'
+import { contactQuery } from '../api/queries'
 import type { Authentication, Message, OutgoingMessage } from '../api/types'
+import { statusLabel, statusTone } from '../contacts/contact-status'
 import { formatThreadTime } from '../mailboxes/format-thread'
+import { contactPath } from '../paths'
 import { AttachmentList } from './attachment-list'
 import { DiscardDraftDialog } from './discard-draft-dialog'
 import { HtmlFrame } from './html-frame'
@@ -19,6 +24,8 @@ type MessageCardProps = {
   // Unsaved text of the thread comes first: the draft cannot be opened yet.
   isDraftLocked: boolean
   isExpanded: boolean
+  // The mailbox of the thread, whose contact the sender may be.
+  mailbox: string
   message: Message
   now: Date
   onDraftDiscarded: () => void
@@ -36,6 +43,7 @@ export function MessageCard({
   failureNotice,
   isDraftLocked,
   isExpanded,
+  mailbox,
   message,
   now,
   onDraftDiscarded,
@@ -43,6 +51,16 @@ export function MessageCard({
   onRetried,
   onToggle
 }: MessageCardProps) {
+  // The sender of received mail is a contact of the mailbox unless it is one
+  // of our own mailboxes; the API answers 404 then, and nothing is shown.
+  const senderContact = useQuery({
+    ...contactQuery(mailbox, message.from.address),
+    enabled: message.state === 'received',
+    retry: false,
+    staleTime: 60_000
+  })
+  const contact = senderContact.data?.contact
+
   if (message.state === 'draft') {
     return (
       <DraftRow
@@ -83,7 +101,20 @@ export function MessageCard({
         )}
 
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-sm font-semibold">{sender.name}</span>
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-sm font-semibold">{sender.name}</span>
+
+            {contact === undefined || contact.status === 'none' ? null : (
+              <span
+                className={cn(
+                  'shrink-0 rounded-sm px-1.5 py-0.5 text-xs font-normal',
+                  statusTone(contact.status)
+                )}
+              >
+                {statusLabel(contact.status)}
+              </span>
+            )}
+          </span>
 
           {isExpanded ? (
             <span className="truncate text-xs text-muted-foreground">
@@ -110,6 +141,17 @@ export function MessageCard({
 
       {isExpanded ? (
         <div className="flex flex-col gap-4 border-t border-border px-4 py-4">
+          {contact === undefined ? null : (
+            <Link
+              aria-label={`Contact page of ${sender.name}`}
+              className="inline-flex min-h-11 w-fit items-center gap-1 text-sm font-medium text-accent underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-accent md:min-h-0"
+              to={contactPath(mailbox, contact.address)}
+            >
+              <UserRound aria-hidden="true" className="size-4" />
+              Contact page
+            </Link>
+          )}
+
           <Details message={message} />
 
           <MessageBody

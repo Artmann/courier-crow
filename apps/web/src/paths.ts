@@ -30,6 +30,19 @@ export function mailboxPath(address: string): string {
   return `/${encodeURIComponent(address)}`
 }
 
+export function contactPath(address: string, contactAddress: string): string {
+  return `${contactsPath(address)}/${encodeURIComponent(contactAddress)}`
+}
+
+export function contactsPath(address: string): string {
+  return `${mailboxPath(address)}/contacts`
+}
+
+// Compose with the address in To.
+export function writeToPath(address: string, to: string): string {
+  return `${composePath(address)}?${new URLSearchParams({ to })}`
+}
+
 // "snippets" and "contacts" are never thread ids, which are uuids.
 export function snippetsPath(address: string): string {
   return `${mailboxPath(address)}/snippets`

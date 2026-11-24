@@ -1,5 +1,7 @@
 import { apiFetch, ApiError, reloadForSession } from './client'
 import type {
+  Contact,
+  ContactChange,
   DraftBody,
   OutgoingMessage,
   Snippet,
@@ -96,6 +98,18 @@ export function updateDraft(
   return apiFetch<OutgoingMessage>(
     `/api/drafts/${encodeURIComponent(id)}`,
     jsonRequest('PUT', body)
+  )
+}
+
+// Saves the status, the note or both. What is left out stays.
+export function updateContact(
+  address: string,
+  contactAddress: string,
+  change: ContactChange
+): Promise<Contact> {
+  return apiFetch<Contact>(
+    `/api/mailboxes/${encodeURIComponent(address)}/contacts/${encodeURIComponent(contactAddress)}`,
+    jsonRequest('PUT', change)
   )
 }
 

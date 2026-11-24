@@ -58,12 +58,14 @@ describe('MailboxSwitcher', () => {
     expect(links.map((link) => link.textContent)).toEqual([
       'billing',
       'hello3',
+      'Contacts',
       'Snippets',
       'oldArchived'
     ])
     expect(links.map((link) => link.getAttribute('aria-label'))).toEqual([
       'billing@acme.dev',
       'hello@acme.dev, 3 unread',
+      null,
       null,
       'old@acme.dev, archived'
     ])
@@ -81,13 +83,18 @@ describe('MailboxSwitcher', () => {
       />
     )
 
+    const contacts = screen.getByRole('link', { name: 'Contacts' })
     const snippets = screen.getByRole('link', { name: 'Snippets' })
 
     expect({
-      href: snippets.getAttribute('href'),
+      contacts: [contacts.getAttribute('href'), contacts.getAttribute('aria-current')],
       mailbox: screen.getByRole('link', { name: /hello@acme.dev/ }).getAttribute('aria-current'),
-      page: snippets.getAttribute('aria-current')
-    }).toEqual({ href: '/hello%40acme.dev/snippets', mailbox: null, page: 'page' })
+      snippets: [snippets.getAttribute('href'), snippets.getAttribute('aria-current')]
+    }).toEqual({
+      contacts: ['/hello%40acme.dev/contacts', null],
+      mailbox: null,
+      snippets: ['/hello%40acme.dev/snippets', 'page']
+    })
   })
 
   it('lists the apps the person views under Sent by apps, and no such group without apps', async () => {

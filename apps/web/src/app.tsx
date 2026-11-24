@@ -16,6 +16,8 @@ import invariant from 'tiny-invariant'
 import { useMe } from './api/queries'
 import type { MailboxSummary, Me } from './api/types'
 import { AppMessageView } from './apps/app-message-view'
+import { ContactPage } from './contacts/contact-page'
+import { ContactsPage } from './contacts/contacts-page'
 import { AppPage } from './apps/app-page'
 import type { AppTab } from './apps/app-page'
 import { EnrollmentView } from './apps/enrollment-view'
@@ -40,6 +42,20 @@ export function AppRoutes() {
           <Route element={<AppTabRoute tab="unsubscribed" />} path="unsubscribed" />
           <Route element={<AppMessageView />} path=":id" />
         </Route>
+
+        <Route
+          element={<MailboxPageRoute page={(mailbox) => <ContactsPage mailbox={mailbox} />} />}
+          path=":address/contacts"
+        />
+
+        <Route
+          element={
+            <MailboxPageRoute
+              page={(mailbox) => <ContactPage key={mailbox.address} mailbox={mailbox} />}
+            />
+          }
+          path=":address/contacts/:contactAddress"
+        />
 
         <Route
           element={<MailboxPageRoute page={(mailbox) => <SnippetsPage mailbox={mailbox} />} />}
@@ -126,8 +142,8 @@ function MailboxGate({
   )
 
   if (mailbox !== undefined && mailbox.address !== address) {
-    // What follows the address: /compose, /<thread id>, /snippets or
-    // nothing.
+    // What follows the address: /compose, /<thread id>, /snippets,
+    // /contacts... or nothing.
     const end = location.pathname.indexOf('/', 1)
     const rest = end === -1 ? '' : location.pathname.slice(end)
 

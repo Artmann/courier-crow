@@ -1,6 +1,7 @@
+import { emailPattern } from '@mailbox/core/mail-rules'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { useNavigate, useParams } from 'react-router'
+import { useNavigate, useParams, useSearchParams } from 'react-router'
 import invariant from 'tiny-invariant'
 
 import { useMe } from '../api/queries'
@@ -15,6 +16,7 @@ import { forgetUnsaved, readUnsaved, useUnsaved } from './unsaved-drafts'
 // pane from md up.
 export function ComposePage() {
   const { address } = useParams()
+  const [searchParameters] = useSearchParams()
   const me = useMe()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -25,6 +27,14 @@ export function ComposePage() {
 
   const currentAddress = address
   const recoveryKey = `compose:${address}`
+
+  // A contact's Write button opens compose with ?to=<address>. Only a valid
+  // address is taken, once, when the page opens.
+  const [toFromLink] = useState(() => {
+    const value = searchParameters.get('to')?.trim() ?? ''
+
+    return emailPattern.test(value) ? value : null
+  })
 
   // What was typed here when the last save failed. It opens the form again, and
   // is kept until it is saved or sent. The notice goes with it.
@@ -102,7 +112,7 @@ export function ComposePage() {
                 cc: usable?.cc ?? [],
                 subject: usable?.subject ?? '',
                 text: usable?.text ?? '',
-                to: usable?.to ?? []
+                to: usable?.to ?? (toFromLink === null ? [] : [toFromLink])
               }}
               isFromFixed={false}
               mailboxes={active}

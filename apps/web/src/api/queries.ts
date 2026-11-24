@@ -10,9 +10,12 @@ import type {
   AppLogPage,
   AppMessage,
   ContactDetails,
+  ContactFilter,
+  ContactPage,
   EnrollmentDetails,
   EnrollmentPage,
   Me,
+  OutreachToday,
   SnippetPage,
   SuppressionPage,
   Thread,
@@ -138,6 +141,69 @@ export function contactQuery(address: string, contactAddress: string) {
       ),
     queryKey: ['contact', address, contactAddress.toLowerCase()]
   }
+}
+
+export function useContact(address: string, contactAddress: string) {
+  return useQuery(contactQuery(address, contactAddress))
+}
+
+// The contacts of a mailbox, 50 a page, the latest mail first.
+export function useContacts(
+  address: string,
+  options: { filter: ContactFilter; search: string; waitingDays: number }
+) {
+  return useInfiniteQuery({
+    getNextPageParam: (page: ContactPage) => page.nextCursor ?? undefined,
+    initialPageParam: null as string | null,
+    placeholderData: keepPreviousData,
+    queryFn: ({ pageParam, signal }) => {
+      const parameters = contactParameters(options)
+
+      if (pageParam !== null) {
+        parameters.set('cursor', pageParam)
+      }
+
+      return apiFetch<ContactPage>(
+        `/api/mailboxes/${encodeURIComponent(address)}/contacts?${parameters}`,
+        { signal }
+      )
+    },
+    queryKey: ['contacts', address, options.filter, options.search, options.waitingDays]
+  })
+}
+
+// The query of a contact list or its CSV export.
+export function contactParameters(options: {
+  filter: ContactFilter
+  search: string
+  waitingDays: number
+}): URLSearchParams {
+  const parameters = new URLSearchParams({ filter: options.filter })
+
+  if (options.filter === 'waiting') {
+    parameters.set('waitingDays', String(options.waitingDays))
+  }
+
+  if (options.search !== '') {
+    parameters.set('search', options.search)
+  }
+
+  return parameters
+}
+
+// How many new addresses the mailbox wrote to today. Only compose reads it,
+// for the volume notice; a failure shows nothing.
+export function useOutreachToday(address: string) {
+  return useQuery({
+    queryFn: ({ signal }) =>
+      apiFetch<OutreachToday>(
+        `/api/mailboxes/${encodeURIComponent(address)}/outreach-today`,
+        { signal }
+      ),
+    queryKey: ['outreach-today', address],
+    retry: false,
+    staleTime: 60_000
+  })
 }
 
 export function meQuery() {

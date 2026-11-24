@@ -2,7 +2,7 @@ import { cn } from '@mailbox/ui'
 import { Link } from 'react-router'
 
 import type { AppSummary, MailboxSummary } from '../api/types'
-import { appPath, mailboxPath, snippetsPath } from '../paths'
+import { appPath, contactsPath, mailboxPath, snippetsPath } from '../paths'
 
 type MailboxGroup = {
   domain: string
@@ -78,6 +78,13 @@ export function MailboxSwitcher({
                   isCurrent={currentPage === undefined}
                   mailbox={mailbox}
                   onNavigate={onNavigate}
+                />
+
+                <MailboxPageLink
+                  isCurrent={currentPage === 'contacts'}
+                  label="Contacts"
+                  onNavigate={onNavigate}
+                  to={contactsPath(mailbox.address)}
                 />
 
                 <MailboxPageLink

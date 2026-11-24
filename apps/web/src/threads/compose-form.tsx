@@ -2,6 +2,7 @@ import {
   fillPlaceholders,
   findPlaceholders,
   firstNameOf,
+  outreachLimits,
   unfilledPlaceholderMessage
 } from '@mailbox/core/mail-rules'
 import { Button, Dialog, Input } from '@mailbox/ui'
@@ -13,7 +14,7 @@ import { Controller, useForm, useWatch } from 'react-hook-form'
 
 import { discardDraft, sendDraft, type UploadFile } from '../api/actions'
 import { ApiError } from '../api/client'
-import { contactQuery, meQuery } from '../api/queries'
+import { contactQuery, meQuery, useOutreachToday } from '../api/queries'
 import type { Attachment, OutgoingMessage, Snippet } from '../api/types'
 import { SnippetPicker } from '../snippets/snippet-picker'
 import { AttachmentPicker } from './attachment-picker'
@@ -168,6 +169,8 @@ export function ComposeForm({
   // The select keeps showing it, and nothing is sent from it.
   const currentFrom = useWatch({ control: form.control, name: 'from' })
   const currentText = useWatch({ control: form.control, name: 'text' })
+  const outreachToday = useOutreachToday(currentFrom)
+  const newAddressesToday = outreachToday.data?.newAddressesToday ?? 0
   const textField = form.register('text')
   const hasPlaceholders = findPlaceholders(currentText).length > 0
   const isFromArchived = !mailboxes.includes(currentFrom)
@@ -528,6 +531,17 @@ export function ComposeForm({
         <p className="text-sm text-red-700 dark:text-red-300">
           {currentFrom} is archived. Add it back to mail.config.ts and deploy
           before sending from it.
+        </p>
+      ) : null}
+
+      {newAddressesToday >= outreachLimits.newAddressesNotice ? (
+        <p
+          className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100"
+          role="note"
+        >
+          This mailbox has written to {newAddressesToday} new people today.
+          Cloudflare's mail sending is not meant for bulk cold mail; many of these
+          in a day can get sending suspended.
         </p>
       ) : null}
 

@@ -247,6 +247,25 @@ export type Contact = {
   wroteFirst: 'contact' | 'mailbox'
 }
 
+// all, waiting, replied or status:<status>, as the API takes it.
+export type ContactFilter = 'all' | 'replied' | 'waiting' | `status:${ContactStatus}`
+
+export type ContactPage = {
+  contacts: Contact[]
+  nextCursor: string | null
+}
+
+export type ContactChange = {
+  note?: string
+  status?: ContactStatus
+}
+
+// GET /api/mailboxes/:address/outreach-today: addresses written to for the
+// first time today (UTC).
+export type OutreachToday = {
+  newAddressesToday: number
+}
+
 export type ContactThread = {
   id: string
   isRead: boolean

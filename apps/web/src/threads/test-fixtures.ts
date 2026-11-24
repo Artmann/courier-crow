@@ -1,6 +1,7 @@
 import { act } from '@testing-library/react'
 
 import type {
+  Contact,
   Me,
   Message,
   OutgoingMessage,
@@ -25,6 +26,23 @@ type ServeOptions = {
   // does. None when left out.
   snippets?: Snippet[]
   thread?: () => Thread
+}
+
+export function contact(overrides: Partial<Contact> = {}): Contact {
+  return {
+    address: 'ada@outside.com',
+    firstContactAt: '2026-11-10T09:00:00Z',
+    lastMessageAt: '2026-11-12T09:00:00Z',
+    lastReceivedAt: '2026-11-12T09:00:00Z',
+    lastSentAt: '2026-11-10T09:00:00Z',
+    name: 'Ada Lovelace',
+    note: '',
+    receivedCount: 1,
+    sentCount: 1,
+    status: 'replied',
+    wroteFirst: 'mailbox',
+    ...overrides
+  }
 }
 
 export function meWith(
@@ -133,6 +151,15 @@ export function serveApi(options: ServeOptions = {}): Call[] {
 
     if (call.path.endsWith('/threads')) {
       return jsonResponse({ nextCursor: null, threads: [] })
+    }
+
+    // Nobody is a contact, and nobody was written to today.
+    if (call.method === 'GET' && /^\/api\/mailboxes\/[^/]+\/contacts\/[^/]+$/.test(call.path)) {
+      return jsonResponse({ message: 'No mail with this address.' }, 404)
+    }
+
+    if (call.method === 'GET' && call.path.endsWith('/outreach-today')) {
+      return jsonResponse({ newAddressesToday: 0 })
     }
 
     if (call.method === 'GET' && call.path.endsWith('/snippets')) {

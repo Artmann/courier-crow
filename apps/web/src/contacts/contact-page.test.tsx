@@ -1,0 +1,174 @@
+import { afterEach, describe, expect, it } from 'bun:test'
+import { cleanup, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { useLocation } from 'react-router'
+
+import { AppRoutes } from '../app'
+import type { ContactChange } from '../api/types'
+import { jsonResponse, renderWithProviders } from '../test-utils'
+import { contact, meWith, serveApi, writes } from '../threads/test-fixtures'
+import type { Call } from '../threads/test-fixtures'
+
+const originalFetch = globalThis.fetch
+
+afterEach(() => {
+  cleanup()
+  Reflect.set(globalThis, 'fetch', originalFetch)
+})
+
+const me = meWith([
+  { address: 'hello@acme.dev', state: 'active', unreadCount: 0 },
+  { address: 'old@acme.dev', state: 'archived', unreadCount: 0 }
+])
+
+const details = {
+  contact: contact({ note: 'Met at the fair.' }),
+  threads: [
+    { id: 't2', isRead: false, lastMessageAt: '2026-11-12T09:00:00Z', subject: 'Re: Hello' },
+    { id: 't1', isRead: true, lastMessageAt: '2026-11-10T09:00:00Z', subject: 'Hello' }
+  ]
+}
+
+function Location() {
+  const location = useLocation()
+
+  return <p data-testid="location">{`${location.pathname}${location.search}`}</p>
+}
+
+function serve(update: (change: ContactChange) => Response = (change) =>
+  jsonResponse({ ...details.contact, ...change })
+) {
+  return serveApi({
+    me,
+    respond: (call: Call) => {
+      if (/^\/api\/mailboxes\/[^/]+\/contacts\/ada@outside.com$/.test(call.path)) {
+        return call.method === 'PUT' ? update(call.body as ContactChange) : jsonResponse(details)
+      }
+
+      return undefined
+    }
+  })
+}
+
+function renderPage(route = '/hello@acme.dev/contacts/ada@outside.com') {
+  return renderWithProviders(
+    <>
+      <AppRoutes />
+      <Location />
+    </>,
+    route
+  )
+}
+
+describe('Contact page', () => {
+  it('shows the contact with counts and their threads', async () => {
+    serve()
+    renderPage()
+
+    expect(await screen.findByRole('heading', { name: 'Ada Lovelace' })).toBeTruthy()
+    expect(screen.getByText('ada@outside.com')).toBeTruthy()
+
+    const facts = screen.getByRole('list', { name: 'Facts' })
+
+    expect(
+      within(facts)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent)
+        .slice(0, 3)
+    ).toEqual(['Wrote firstWe did', 'Sent1', 'Received1'])
+
+    const threads = screen.getByRole('list', { name: 'Threads with Ada Lovelace' })
+
+    expect(
+      within(threads)
+        .getAllByRole('link')
+        .map((link) => [link.textContent?.startsWith('Re: Hello') === true || link.textContent?.startsWith('Hello') === true, link.getAttribute('href')])
+    ).toEqual([
+      [true, '/hello%40acme.dev/t2'],
+      [true, '/hello%40acme.dev/t1']
+    ])
+  })
+
+  it('saves the status when it is chosen and the note when the field is left', async () => {
+    const calls = serve()
+    const user = userEvent.setup()
+
+    renderPage()
+
+    await user.selectOptions(await screen.findByLabelText('Status'), 'interested')
+
+    const note = screen.getByLabelText('Note') as HTMLTextAreaElement
+
+    expect(note.value).toEqual('Met at the fair.')
+
+    await user.type(note, ' Call in May.')
+
+    expect(writes(calls)).toEqual(['PUT /api/mailboxes/hello@acme.dev/contacts/ada@outside.com'])
+
+    await user.tab()
+
+    await waitFor(() => {
+      expect(screen.getByRole('status', { name: 'Note status' }).textContent).toEqual('Saved')
+    })
+    expect(
+      calls.filter((call) => call.method === 'PUT').map((call) => call.body)
+    ).toEqual([{ status: 'interested' }, { note: 'Met at the fair. Call in May.' }])
+  })
+
+  it('keeps a note that could not be saved and says why', async () => {
+    serve((change) =>
+      change.note === undefined
+        ? jsonResponse({ ...details.contact, ...change })
+        : jsonResponse({ message: 'A note can be at most 2,000 characters.' }, 422)
+    )
+
+    const user = userEvent.setup()
+
+    renderPage()
+
+    const note = (await screen.findByLabelText('Note')) as HTMLTextAreaElement
+
+    await user.type(note, '!')
+    await user.tab()
+
+    await waitFor(() => {
+      expect(screen.getByRole('status', { name: 'Note status' }).textContent).toEqual(
+        'Not saved. A note can be at most 2,000 characters.'
+      )
+    })
+    expect(note.value).toEqual('Met at the fair.!')
+  })
+
+  it('writes to the contact from the mailbox with the address filled in', async () => {
+    serve()
+
+    const user = userEvent.setup()
+
+    renderPage()
+
+    await user.click(await screen.findByRole('link', { name: 'Write' }))
+
+    expect(screen.getByTestId('location').textContent).toEqual(
+      '/hello%40acme.dev/compose?to=ada%40outside.com'
+    )
+    expect(
+      await screen.findByRole('button', { name: /ada@outside\.com/ })
+    ).toBeTruthy()
+  })
+
+  it('shows a contact of an archived mailbox without changes', async () => {
+    serve()
+    renderPage('/old@acme.dev/contacts/ada@outside.com')
+
+    expect(((await screen.findByLabelText('Status')) as HTMLSelectElement).disabled).toEqual(true)
+    expect((screen.getByLabelText('Note') as HTMLTextAreaElement).readOnly).toEqual(true)
+    expect(screen.queryByRole('link', { name: 'Write' })).toBeNull()
+  })
+
+  it('says when the address has no mail with the mailbox', async () => {
+    serveApi({ me })
+    renderPage('/hello@acme.dev/contacts/nobody@outside.com')
+
+    expect((await screen.findByRole('alert')).textContent).toContain('No mail with this address.')
+  })
+})
