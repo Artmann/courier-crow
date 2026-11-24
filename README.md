@@ -373,7 +373,7 @@ A series is a few mails that go out over days to one person, for example a welco
 
 ### Set up the provider
 
-1. Create a Resend account, add your domain there and verify it, and create an API key that can send.
+1. Create a Resend account, add your domain there and verify it, and create an API key that can send. Until the domain is verified, Resend is in test mode: it answers 403 to mail for anyone but your own address, and Mailbox takes a 403 as a problem with the account, so it pauses every series until the domain is verified.
 2. Name the provider in `mail.config.ts` and give each app that sends series its settings:
 
    ```ts
@@ -521,6 +521,7 @@ When a mailbox has written to 20 or more new addresses today (UTC), compose show
 - Series: there is no bounce or complaint handling from Resend yet. A bounced address keeps getting the next steps, and a spam complaint does not unsubscribe.
 - Series: a step's content is fixed at enrolment. Cancel and enrol again with a new key to change it.
 - Unsubscribe links appear in your Cloudflare Workers logs. A link can only unsubscribe its own address.
+- Series: after you change `app.hostname`, the unsubscribe links in mail already sent point to the old hostname and stop working. Unsubscribing by mail (the `unsubscribe+…` address in the `List-Unsubscribe` header) still works.
 - Series: Resend's answers, an Access bypass application on a path, and `wrangler secret put` against the deployed Worker are not checked against the real services yet. They are on the spike list.
 - SPF, DKIM and DMARC show "Not checked" until `AUTHENTICATION_HOST` is set in the Worker config (`apps/api/wrangler.jsonc`), which needs a value only the spike can tell. After editing that file, run `bun run build` in this repository, then `bunx mailbox deploy`: deploy uploads the built bundle, not the file.
 - One Mailbox app per Cloudflare account, deployed by one person at a time.
