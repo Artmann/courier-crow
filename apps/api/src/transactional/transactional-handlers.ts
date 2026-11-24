@@ -220,10 +220,10 @@ export const TransactionalHandlers = HttpApiBuilder.group(
             Effect.provideService(RawMailStore, store)
           )
 
-          // A retry after the daily run expired the bodies has just written
-          // them again.
+          // The bodies are kept 30 days from this write. A retry after the
+          // daily run expired them has just written them again.
           if (isStored) {
-            yield* queries.markBodiesStored(id)
+            yield* queries.markBodiesStored(id, new Date(yield* now()).toISOString())
           }
 
           const outcome: Outcome = !isStored

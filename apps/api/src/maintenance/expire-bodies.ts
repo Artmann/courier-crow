@@ -35,7 +35,10 @@ export function expireTransactionalBodies() {
           return [keys.html, keys.text]
         })
       )
-      yield* queries.markBodiesExpired(expiring.map((message) => message.id))
+      yield* queries.markBodiesExpired(
+        expiring.map((message) => message.id),
+        createdBefore.toISOString()
+      )
     }
 
     return { expiredBodies: expiring.length }

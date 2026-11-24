@@ -96,8 +96,8 @@ interface TransactionalQueriesShape {
     appName: string,
     idempotencyKey: string
   ) => Effect.Effect<Option.Option<TransactionalRow>, Failure>
-  // At most `limit` rows made at or before createdBefore whose bodies are
-  // still kept, oldest first.
+  // At most `limit` rows made, and with bodies last written, at or before
+  // createdBefore whose bodies are still kept, oldest first.
   findExpiringBodies: (
     createdBefore: string,
     limit: number
@@ -118,10 +118,16 @@ interface TransactionalQueriesShape {
     { messages: readonly TransactionalRow[]; nextCursor: string | null },
     Failure
   >
-  // Marks the bodies of these rows as no longer kept.
-  markBodiesExpired: (ids: readonly string[]) => Effect.Effect<void, Failure>
-  // Marks the bodies of a row as kept again: a retry wrote them anew.
-  markBodiesStored: (id: string) => Effect.Effect<void, Failure>
+  // Marks the bodies of these rows as no longer kept, only while they are
+  // still kept and still older than createdBefore by both times, so a retry
+  // that wrote them meanwhile is not undone.
+  markBodiesExpired: (
+    ids: readonly string[],
+    createdBefore: string
+  ) => Effect.Effect<void, Failure>
+  // Marks the bodies of a row as kept, written at writtenAt: every send
+  // writes them, a retry after the daily run anew.
+  markBodiesStored: (id: string, writtenAt: string) => Effect.Effect<void, Failure>
   // Saves a failed send of a queued row. Only a send that worked clears the
   // uncertain flag: a refused retry of an uncertain message may still have
   // been sent the first time.
@@ -336,6 +342,7 @@ export class TransactionalQueries extends Context.Service<
               sql<{ from_address: string; id: string }>`
                 SELECT id, from_address FROM transactional_messages
                 WHERE body_expired = 0 AND created_at <= ${createdBefore}
+                  AND coalesce(body_written_at, created_at) <= ${createdBefore}
                 ORDER BY created_at, id
                 LIMIT ${limit}
               `.pipe(
@@ -411,21 +418,27 @@ export class TransactionalQueries extends Context.Service<
             })
           ),
 
-          markBodiesExpired: timed('markBodiesExpired', (ids: readonly string[]) =>
-            Effect.forEach(
-              chunks(ids, maxBoundIds),
-              (chunk) => sql`
-                UPDATE transactional_messages SET body_expired = 1
-                WHERE ${sql.in('id', chunk)}
-              `,
-              { discard: true }
-            )
+          markBodiesExpired: timed(
+            'markBodiesExpired',
+            (ids: readonly string[], createdBefore: string) =>
+              Effect.forEach(
+                chunks(ids, maxBoundIds),
+                (chunk) => sql`
+                  UPDATE transactional_messages SET body_expired = 1
+                  WHERE ${sql.in('id', chunk)}
+                    AND body_expired = 0
+                    AND created_at <= ${createdBefore}
+                    AND coalesce(body_written_at, created_at) <= ${createdBefore}
+                `,
+                { discard: true }
+              )
           ),
 
-          markBodiesStored: timed('markBodiesStored', (id: string) =>
+          markBodiesStored: timed('markBodiesStored', (id: string, writtenAt: string) =>
             sql`
-              UPDATE transactional_messages SET body_expired = 0
-              WHERE id = ${id} AND body_expired = 1
+              UPDATE transactional_messages
+              SET body_expired = 0, body_written_at = ${writtenAt}
+              WHERE id = ${id}
             `.pipe(Effect.asVoid)
           ),
 

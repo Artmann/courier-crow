@@ -196,7 +196,11 @@ interface SeriesQueriesShape {
     },
     Failure
   >
-  markEnrollmentBodiesExpired: (ids: readonly string[]) => Effect.Effect<void, Failure>
+  // Only rows still kept that ended at or before endedBefore are marked.
+  markEnrollmentBodiesExpired: (
+    ids: readonly string[],
+    endedBefore: string
+  ) => Effect.Effect<void, Failure>
   // Lets the address get the app's series again. The removal is logged with
   // who did it before the suppression goes. Nothing happens when the address
   // is not suppressed.
@@ -613,13 +617,17 @@ export class SeriesQueries extends Context.Service<SeriesQueries, SeriesQueriesS
 
         markEnrollmentBodiesExpired: timed(
           'markEnrollmentBodiesExpired',
-          (ids: readonly string[]) =>
+          (ids: readonly string[], endedBefore: string) =>
             Effect.forEach(
               Array.from({ length: Math.ceil(ids.length / maxBoundIds) }, (unused, index) =>
                 ids.slice(index * maxBoundIds, (index + 1) * maxBoundIds)
               ),
               (chunk) => sql`
-                UPDATE enrollments SET body_expired = 1 WHERE ${sql.in('id', chunk)}
+                UPDATE enrollments SET body_expired = 1
+                WHERE ${sql.in('id', chunk)}
+                  AND body_expired = 0
+                  AND ended_at IS NOT NULL
+                  AND ended_at <= ${endedBefore}
               `,
               { discard: true }
             )

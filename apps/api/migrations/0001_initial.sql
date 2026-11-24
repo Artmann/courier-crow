@@ -93,6 +93,10 @@ CREATE TABLE transactional_messages (
   failure_reason TEXT,
   provider_message_id TEXT,
   body_expired INTEGER NOT NULL DEFAULT 0,
+  -- When the bodies were last written: the first send, or a retry after the
+  -- daily run expired them. They are kept 30 days from then. Null means
+  -- created_at.
+  body_written_at TEXT,
   created_at TEXT NOT NULL,
   -- When a send last claimed the row. A row that stays queued for more than
   -- 5 minutes counts as failed and uncertain.

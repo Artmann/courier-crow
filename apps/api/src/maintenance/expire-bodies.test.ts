@@ -89,6 +89,53 @@ test('deletes the bodies of messages older than 30 days and keeps the rows', asy
   })
 })
 
+test('bodies written again by a retry are kept 30 days from that write', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      yield* TestClock.setTime(start)
+      yield* message('retried', 40)
+      yield* (yield* TransactionalQueries).markBodiesStored(
+        'retried',
+        new Date(start - day).toISOString()
+      )
+
+      const expired = yield* expireTransactionalBodies()
+
+      return { expired, remaining: yield* remaining }
+    })
+  )
+
+  expect(result).toEqual({
+    expired: { expiredBodies: 0 },
+    remaining: { bodies: ['retried.html', 'retried.txt'], expired: [] }
+  })
+})
+
+test('a retry that writes the bodies after the run found them is not marked expired', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const queries = yield* TransactionalQueries
+      const cutoff = new Date(start - 30 * day).toISOString()
+
+      yield* TestClock.setTime(start)
+      yield* message('raced', 40)
+
+      const found = yield* queries.findExpiringBodies(cutoff, 500)
+
+      // The retry writes the bodies and marks them kept in between.
+      yield* queries.markBodiesStored('raced', new Date(start).toISOString())
+      yield* queries.markBodiesExpired(
+        found.map((row) => row.id),
+        cutoff
+      )
+
+      return yield* remaining
+    })
+  )
+
+  expect(result.expired).toEqual([])
+})
+
 test('expires at most 500 messages in one run, and none twice', async () => {
   const result = await run(
     Effect.gen(function* () {

@@ -23,10 +23,8 @@ export function expireSeriesBodies() {
     const queries = yield* SeriesQueries
     const store = yield* RawMailStore
     const now = yield* Clock.currentTimeMillis
-    const expiring = yield* queries.findExpiringEnrollments(
-      new Date(now - keptForMilliseconds).toISOString(),
-      maxEnrollmentsPerRun
-    )
+    const endedBefore = new Date(now - keptForMilliseconds).toISOString()
+    const expiring = yield* queries.findExpiringEnrollments(endedBefore, maxEnrollmentsPerRun)
     const done: string[] = []
 
     for (const enrollment of expiring) {
@@ -41,7 +39,7 @@ export function expireSeriesBodies() {
     }
 
     if (done.length > 0) {
-      yield* queries.markEnrollmentBodiesExpired(done)
+      yield* queries.markEnrollmentBodiesExpired(done, endedBefore)
     }
 
     return { expiredEnrollments: done.length }
