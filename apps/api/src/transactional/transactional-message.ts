@@ -1,5 +1,5 @@
 import { stuckAfterMilliseconds } from '@mailbox/core'
-import type { DomainName, EmailAddress } from '@mailbox/core'
+import type { EmailAddress } from '@mailbox/core'
 import { Effect } from 'effect'
 
 import type { TransactionalRow } from '../database/transactional-queries'
@@ -19,10 +19,12 @@ export interface TransactionalContent {
   to: EmailAddress
 }
 
-// Where the HTML and the text of a message are kept. Under the domain, so
-// they can be found by domain; never under a mailbox's prefix, so purging a
-// mailbox does not touch them.
-export function bodyKeys(domain: DomainName, id: string) {
+// Where the HTML and the text of a message are kept: under the domain of its
+// sender, never under a mailbox's prefix, so purging a mailbox does not touch
+// them.
+export function bodyKeys(from: EmailAddress, id: string) {
+  const domain = from.slice(from.lastIndexOf('@') + 1)
+
   return {
     html: `transactional/${domain}/${id}.html`,
     text: `transactional/${domain}/${id}.txt`

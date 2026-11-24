@@ -54,7 +54,8 @@ function isDown<Provided, Failure>(layer: Layer.Layer<Provided, Failure>) {
 const maintenanceLayer = Layer.mergeAll(
   DirectoryRepository.layer,
   RawMailStoreMemory,
-  SendingQueries.layer
+  SendingQueries.layer,
+  TransactionalQueries.layer
 ).pipe(Layer.provideMerge(TestDatabase))
 
 const testLayers: WorkerLayers = {
@@ -404,7 +405,12 @@ test('the scheduled run sweeps abandoned uploads and logs how many', async () =>
     })
   ).pipe(
     Layer.provideMerge(
-      Layer.mergeAll(DirectoryRepository.layer, SendingQueries.layer, store)
+      Layer.mergeAll(
+        DirectoryRepository.layer,
+        SendingQueries.layer,
+        TransactionalQueries.layer,
+        store
+      )
     ),
     Layer.provideMerge(TestDatabase)
   )
@@ -418,7 +424,10 @@ test('the scheduled run sweeps abandoned uploads and logs how many', async () =>
     await worker.scheduled({ cron: '0 3 * * *', scheduledTime: 0 }, environmentWith({}))
 
     expect({ logged: log.mock.calls, swept }).toEqual({
-      logged: [['Deleted 1 abandoned uploads.']],
+      logged: [
+        ['Deleted 1 abandoned uploads.'],
+        ['Deleted the stored bodies of 0 messages sent by apps.']
+      ],
       swept: ['attachments/hello@acme.dev/uploads/old']
     })
   } finally {

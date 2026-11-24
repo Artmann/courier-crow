@@ -14,6 +14,7 @@ import { ReadingHandlers } from './reading/reading-handlers'
 import { MailSender } from './sending/mail-sender'
 import { SendingHandlers } from './sending/sending-handlers'
 import { RawMailStore } from './storage/raw-mail-store'
+import { AppLogHandlers } from './transactional/app-log-handlers'
 import { TransactionalHandlers } from './transactional/transactional-handlers'
 
 // What the handlers of every group read from.
@@ -61,6 +62,7 @@ export function makeWebHandler<Failure>(
 ) {
   const routes = HttpApiBuilder.layer(Api).pipe(
     Layer.provide(AdministrationHandlers),
+    Layer.provide(AppLogHandlers),
     Layer.provide(ReadingHandlers),
     Layer.provide(SendingHandlers),
     Layer.provide(TransactionalHandlers),

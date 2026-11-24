@@ -6,6 +6,7 @@ import { HttpApiBuilder } from 'effect/http-api'
 import { Api } from '../api'
 import { ReadingQueries } from '../database/reading-queries'
 import { ThreadRepository } from '../database/thread-repository'
+import { TransactionalQueries } from '../database/transactional-queries'
 import { answerFailures as answerFailuresOf, NotFound } from '../http-errors'
 import { safeContentType } from '../http/content-type'
 import { Identity } from '../identity/identity'
@@ -49,6 +50,7 @@ export const ReadingHandlers = HttpApiBuilder.group(
     const queries = yield* ReadingQueries
     const store = yield* RawMailStore
     const threads = yield* ThreadRepository
+    const transactional = yield* TransactionalQueries
 
     // The services are taken once, when the routes are built, so a request
     // only needs its own HttpServerRequest.
@@ -141,6 +143,7 @@ export const ReadingHandlers = HttpApiBuilder.group(
             const person = yield* requirePerson
 
             return {
+              apps: yield* transactional.appsOf(person.email),
               email: person.email,
               mailboxes: yield* queries.mailboxesOf(person.email),
               name: person.name

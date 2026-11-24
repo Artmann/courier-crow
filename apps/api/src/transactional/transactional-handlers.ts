@@ -214,7 +214,7 @@ export const TransactionalHandlers = HttpApiBuilder.group(
     ) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          const keys = bodyKeys(app.domain, id)
+          const keys = bodyKeys(content.from, id)
           const encoder = new TextEncoder()
 
           // Nothing is sent before both bodies are kept.

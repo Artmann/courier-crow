@@ -164,6 +164,38 @@ test('purges rows and objects of one mailbox only', async () => {
   })
 })
 
+test('a purge never touches the stored mail of apps, even on the same domain', async () => {
+  const keys = [
+    'transactional/acme.dev/1.html',
+    'transactional/acme.dev/1.txt'
+  ]
+  const result = await run(
+    Effect.gen(function* () {
+      const store = yield* RawMailStore
+
+      yield* setUp
+
+      for (const key of keys) {
+        yield* store.put(key, new Uint8Array([1]))
+      }
+
+      yield* purgeMailboxAndMail(billing)
+
+      const kept: string[] = []
+
+      for (const key of keys) {
+        if (Option.isSome(yield* store.get(key))) {
+          kept.push(key)
+        }
+      }
+
+      return kept
+    })
+  )
+
+  expect(result).toEqual(keys)
+})
+
 test('a second purge after success fails with MailboxNotFound', async () => {
   const error = await run(
     Effect.gen(function* () {

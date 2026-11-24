@@ -154,6 +154,7 @@ test('me lists the mailboxes of the person with unread counts, and their name', 
 
   expect(await json(chris, '/api/me')).toEqual({
     body: {
+      apps: [],
       email: 'chris@example.com',
       mailboxes: [
         { address: 'billing@acme.dev', state: 'active', unreadCount: 1 },
@@ -165,6 +166,7 @@ test('me lists the mailboxes of the person with unread counts, and their name', 
   })
   expect(await json(sam, '/api/me')).toEqual({
     body: {
+      apps: [],
       email: 'sam@example.com',
       mailboxes: [
         { address: 'hello@acme.dev', state: 'active', unreadCount: 1 }
@@ -188,6 +190,7 @@ test('me shows an archived mailbox with its state', async () => {
 
   expect(await json(chris, '/api/me')).toEqual({
     body: {
+      apps: [],
       email: 'chris@example.com',
       mailboxes: [
         { address: 'billing@acme.dev', state: 'archived', unreadCount: 1 },
@@ -434,6 +437,7 @@ test('the unread filter lists unread threads, and reading one drops it from the 
     status: 200
   })
   expect(me.body).toEqual({
+    apps: [],
     email: 'chris@example.com',
     mailboxes: [
       { address: 'billing@acme.dev', state: 'active', unreadCount: 1 },
@@ -684,7 +688,7 @@ test('a person who lost their access to every mailbox sees an empty list', async
   )
 
   expect(await json(sam, '/api/me')).toEqual({
-    body: { email: 'sam@example.com', mailboxes: [], name: 'Sam' },
+    body: { apps: [], email: 'sam@example.com', mailboxes: [], name: 'Sam' },
     status: 200
   })
 })

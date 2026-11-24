@@ -14,6 +14,7 @@ import { ThreadRepository } from './database/thread-repository'
 import { TransactionalQueries } from './database/transactional-queries'
 import { somethingWentWrongMessage } from './http-errors'
 import { IdentityAccess } from './identity/access-jwt'
+import { expireTransactionalBodies } from './maintenance/expire-bodies'
 import { sweepAbandonedUploads } from './maintenance/sweep-uploads'
 import { handleEmail } from './receiving/handle-email'
 import type { IncomingEmail, MailServices } from './receiving/handle-email'
@@ -39,9 +40,9 @@ export interface Environment {
 }
 
 // What the daily maintenance run needs.
-export type MaintenanceServices = Effect.Services<
-  ReturnType<typeof sweepAbandonedUploads>
->
+export type MaintenanceServices =
+  | Effect.Services<ReturnType<typeof expireTransactionalBodies>>
+  | Effect.Services<ReturnType<typeof sweepAbandonedUploads>>
 
 // What the Worker is made of. Tests pass their own.
 export interface WorkerLayers {
@@ -92,7 +93,8 @@ export const productionLayers: WorkerLayers = {
   maintenance: (environment) =>
     Layer.mergeAll(
       RawMailStoreR2(environment.MAIL_STORE),
-      SendingQueries.layer
+      SendingQueries.layer,
+      TransactionalQueries.layer
     ).pipe(Layer.provide(databaseLayer(environment))),
 
   web: (environment) =>
@@ -201,9 +203,15 @@ export function createWorker(layers: WorkerLayers) {
       const runtime = ManagedRuntime.make(layers.maintenance(environment))
 
       try {
-        const result = await runtime.runPromise(sweepAbandonedUploads())
+        const swept = await runtime.runPromise(sweepAbandonedUploads())
 
-        console.log(`Deleted ${result.deletedUploads} abandoned uploads.`)
+        console.log(`Deleted ${swept.deletedUploads} abandoned uploads.`)
+
+        const expired = await runtime.runPromise(expireTransactionalBodies())
+
+        console.log(
+          `Deleted the stored bodies of ${expired.expiredBodies} messages sent by apps.`
+        )
       } catch (error) {
         console.error(`The scheduled run (${event.cron}) failed`, error)
 

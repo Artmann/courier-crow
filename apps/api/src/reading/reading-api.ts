@@ -54,6 +54,8 @@ const Message = Schema.Struct({
 })
 
 export const Me = Schema.Struct({
+  // The apps whose log the person may read.
+  apps: Schema.Array(Schema.Struct({ domain: Schema.String, name: Schema.String })),
   email: Schema.String,
   mailboxes: Schema.Array(
     Schema.Struct({
