@@ -68,9 +68,10 @@ interface DirectoryRepositoryShape {
   finishPurge: (
     address: EmailAddress
   ) => Effect.Effect<boolean, DatabaseTimeout | SqlError>
-  // One statement: up to 500 attachment rows of the mailbox, or when none
-  // is left up to 500 messages, or then up to 500 threads. isEmpty when there
-  // was nothing left to delete.
+  // Up to 500 rows of the mailbox from the first of these tables that still
+  // has some: attachments, message_parties, contact_notes, messages,
+  // threads. Each table is one statement; one that is empty already costs a
+  // statement more. isEmpty when there was nothing left to delete.
   purgeChunk: (
     address: EmailAddress
   ) => Effect.Effect<
@@ -433,6 +434,20 @@ export class DirectoryRepository extends Context.Service<
 
               if (attachments.length > 0) {
                 return { deletedMessages: 0, isEmpty: false }
+              }
+
+              for (const table of ['message_parties', 'contact_notes'] as const) {
+                const deleted = yield* sql<{ mailbox_address: string }>`
+                  DELETE FROM ${sql(table)} WHERE rowid IN (
+                    SELECT rowid FROM ${sql(table)} WHERE mailbox_address = ${address}
+                    LIMIT ${purgeChunkSize}
+                  )
+                  RETURNING mailbox_address
+                `
+
+                if (deleted.length > 0) {
+                  return { deletedMessages: 0, isEmpty: false }
+                }
               }
 
               const messages = yield* sql<{ id: string }>`

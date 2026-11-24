@@ -65,8 +65,9 @@ interface SendingQueriesShape {
   // thread-repository.ts): deleteDraft, deleteAttachmentsOfDeletedMessage,
   // then the files, then deleteEmptyThread.
   //
-  // Deletes the attachment rows of a message whose row is gone, and gives
-  // their storage keys. Nothing is deleted while the message row exists.
+  // Deletes the party and attachment rows of a message whose row is gone,
+  // and gives the storage keys of the attachments. Nothing is deleted while
+  // the message row exists.
   deleteAttachmentsOfDeletedMessage: (
     id: string
   ) => Effect.Effect<readonly string[], Failure>
@@ -177,12 +178,22 @@ export class SendingQueries extends Context.Service<
           deleteAttachmentsOfDeletedMessage: timed(
             'deleteAttachmentsOfDeletedMessage',
             (id: string) =>
-              sql<{ storage_key: string }>`
-                DELETE FROM attachments
-                WHERE message_id = ${id}
-                  AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.id = ${id})
-                RETURNING storage_key
-              `.pipe(Effect.map((rows) => rows.map((row) => row.storage_key)))
+              Effect.gen(function* () {
+                yield* sql`
+                  DELETE FROM message_parties
+                  WHERE message_id = ${id}
+                    AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.id = ${id})
+                `
+
+                const rows = yield* sql<{ storage_key: string }>`
+                  DELETE FROM attachments
+                  WHERE message_id = ${id}
+                    AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.id = ${id})
+                  RETURNING storage_key
+                `
+
+                return rows.map((row) => row.storage_key)
+              })
           ),
 
           deleteDraft: timed('deleteDraft', (id: string) =>

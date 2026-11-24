@@ -1,0 +1,614 @@
+import { expect, test } from 'bun:test'
+import { EmailAddress } from '@mailbox/core'
+import type { Message, MessageId, ThreadId } from '@mailbox/core'
+import { Effect, Layer, Option, Schema } from 'effect'
+import { SqlClient } from 'effect/sql/SqlClient'
+
+import { receiveMail } from '../receiving/receive-mail'
+import { RawMailStoreMemory } from '../storage/raw-mail-store'
+import { ContactQueries } from './contact-queries'
+import type { ContactFilter, ContactSummary } from './contact-queries'
+import { DirectoryRepository } from './directory-repository'
+import { seedExampleDirectory, TestDatabase } from './test-database'
+import { ThreadRepository } from './thread-repository'
+
+const layer = Layer.mergeAll(
+  ContactQueries.layer,
+  DirectoryRepository.layer,
+  RawMailStoreMemory,
+  ThreadRepository.layer
+).pipe(Layer.provideMerge(TestDatabase))
+
+type Services = Layer.Success<typeof layer>
+
+const decodeEmail = Schema.decodeUnknownSync(EmailAddress)
+const ada = decodeEmail('ada@outside.com')
+const billing = decodeEmail('billing@acme.dev')
+const bob = decodeEmail('bob@outside.com')
+const chris = decodeEmail('chris@example.com')
+const hello = decodeEmail('hello@acme.dev')
+
+function run<Value, Failure>(
+  program: Effect.Effect<Value, Failure, Services>
+): Promise<Value> {
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* seedExampleDirectory
+
+        return yield* program
+      }).pipe(Effect.provide(layer))
+    ) as Effect.Effect<Value, Failure, never>
+  )
+}
+
+function at(day: number, hour = 9): Date {
+  return new Date(Date.UTC(2026, 10, day, hour))
+}
+
+// Mail from an outside address, stored by the real receiving code.
+function receive(options: {
+  at: Date
+  from: string
+  messageId: string
+  name?: string
+  to?: string
+}) {
+  const from =
+    options.name === undefined ? options.from : `${options.name} <${options.from}>`
+  const raw = new TextEncoder().encode(
+    [
+      `From: ${from}`,
+      `To: ${options.to ?? 'hello@acme.dev'}`,
+      'Subject: Hello',
+      `Message-ID: <${options.messageId}@outside.com>`,
+      `Date: ${options.at.toUTCString()}`,
+      'Content-Type: text/plain; charset=utf-8',
+      '',
+      'Hi.',
+      ''
+    ].join('\r\n')
+  )
+
+  return receiveMail({
+    raw,
+    receivedAt: options.at,
+    recipient: options.to ?? 'hello@acme.dev',
+    sender: options.from,
+    trustedAuthenticationHost: null
+  })
+}
+
+function outgoing(
+  id: string,
+  state: 'draft' | 'failed' | 'queued' | 'sent',
+  recipients: { cc?: readonly EmailAddress[]; to: readonly EmailAddress[] },
+  sentAt = at(1)
+): Message {
+  const content = {
+    cc: recipients.cc ?? [],
+    from: { address: hello, name: 'Hello' },
+    id: id as MessageId,
+    mailbox: hello,
+    subject: 'Hello',
+    text: 'Hi.',
+    threadId: `thread-${id}` as ThreadId,
+    to: recipients.to
+  }
+
+  switch (state) {
+    case 'draft':
+      return { ...content, state }
+
+    case 'failed':
+      return { ...content, reason: 'Refused.', state }
+
+    case 'queued':
+      return { ...content, state }
+
+    case 'sent':
+      return { ...content, providerMessageId: `<${id}@provider>`, sentAt, state }
+  }
+}
+
+// The send path saves the outcome of a send with saveMessage.
+function send(
+  id: string,
+  recipients: { cc?: readonly EmailAddress[]; to: readonly EmailAddress[] },
+  sentAt: Date,
+  state: 'draft' | 'failed' | 'queued' | 'sent' = 'sent'
+) {
+  return Effect.gen(function* () {
+    yield* (yield* ThreadRepository).saveMessage(
+      outgoing(id, state, recipients, sentAt),
+      {
+        attachments: [],
+        authentication: null,
+        createdBy: chris,
+        inReplyTo: null,
+        rawKey: null,
+        references: [],
+        rfcMessageId: state === 'sent' ? `<${id}@provider>` : null
+      }
+    )
+  })
+}
+
+const all: ContactFilter = { _tag: 'all' }
+
+function list(
+  filter: ContactFilter = all,
+  options: { cursor?: string; mailbox?: EmailAddress; search?: string } = {}
+) {
+  return Effect.gen(function* () {
+    return yield* (yield* ContactQueries).listContacts({
+      cursor: options.cursor ?? null,
+      filter,
+      mailbox: options.mailbox ?? hello,
+      search: options.search ?? null
+    })
+  })
+}
+
+function contact(
+  overrides: Partial<ContactSummary> & { address: EmailAddress }
+): ContactSummary {
+  return {
+    firstContactAt: at(1).toISOString(),
+    lastMessageAt: at(1).toISOString(),
+    lastReceivedAt: null,
+    lastSentAt: null,
+    name: null,
+    note: '',
+    receivedCount: 0,
+    sentCount: 0,
+    status: 'none',
+    wroteFirst: 'mailbox',
+    ...overrides
+  }
+}
+
+test('contacts come from received and sent mail, with who wrote first, counts and times', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      yield* receive({ at: at(1), from: 'ada@outside.com', messageId: 'a1', name: 'Ada Lovelace' })
+      yield* send('s1', { cc: [ada], to: [bob] }, at(2))
+      yield* receive({ at: at(3), from: 'bob@outside.com', messageId: 'b1', name: 'Bob' })
+      yield* receive({ at: at(4), from: 'ada@outside.com', messageId: 'a2', name: 'Ada' })
+
+      return yield* list()
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    contacts: [
+      contact({
+        address: ada,
+        firstContactAt: at(1).toISOString(),
+        lastMessageAt: at(4).toISOString(),
+        lastReceivedAt: at(4).toISOString(),
+        lastSentAt: at(2).toISOString(),
+        name: 'Ada',
+        receivedCount: 2,
+        sentCount: 1,
+        wroteFirst: 'contact'
+      }),
+      contact({
+        address: bob,
+        firstContactAt: at(2).toISOString(),
+        lastMessageAt: at(3).toISOString(),
+        lastReceivedAt: at(3).toISOString(),
+        lastSentAt: at(2).toISOString(),
+        name: 'Bob',
+        receivedCount: 1,
+        sentCount: 1,
+        wroteFirst: 'mailbox'
+      })
+    ],
+    nextCursor: null
+  })
+})
+
+test('mailboxes of this deployment, drafts, queued and failed mail make no contacts', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+
+      yield* send('s1', { cc: [billing], to: [bob, hello] }, at(2))
+      yield* send('d1', { to: [ada] }, at(2), 'draft')
+      yield* send('q1', { to: [ada] }, at(2), 'queued')
+      yield* send('f1', { to: [ada] }, at(2), 'failed')
+      yield* receive({ at: at(3), from: 'billing@acme.dev', messageId: 'm1' })
+
+      return {
+        contacts: (yield* list()).contacts.map((found) => found.address),
+        parties: yield* sql<{ address: string; direction: string; message_id: string }>`
+          SELECT message_id, address, direction FROM message_parties
+          ORDER BY message_id, address
+        `
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    contacts: [bob],
+    parties: [
+      { address: 'ada@outside.com', direction: 'to', message_id: 'd1' },
+      { address: 'ada@outside.com', direction: 'to', message_id: 'f1' },
+      { address: 'ada@outside.com', direction: 'to', message_id: 'q1' },
+      { address: 'bob@outside.com', direction: 'to', message_id: 's1' }
+    ]
+  })
+})
+
+test('saving a message again replaces its party rows', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+
+      yield* send('s1', { to: [ada] }, at(2), 'draft')
+      yield* send('s1', { to: [bob] }, at(2))
+
+      return {
+        contacts: (yield* list()).contacts.map((found) => found.address),
+        parties: yield* sql<{ address: string }>`SELECT address FROM message_parties`
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    contacts: [bob],
+    parties: [{ address: 'bob@outside.com' }]
+  })
+})
+
+test('party rows written before a save failed stay invisible, and the retry replaces them', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+
+      // The message insert fails, after the party rows.
+      yield* sql`
+        CREATE TRIGGER stop_messages BEFORE INSERT ON messages
+        BEGIN SELECT RAISE(ABORT, 'stopped'); END
+      `
+      const failure = yield* Effect.flip(send('s1', { to: [ada] }, at(2)))
+      const afterFailure = {
+        contacts: (yield* list()).contacts,
+        parties: yield* sql<{ address: string }>`SELECT address FROM message_parties`
+      }
+
+      yield* sql`DROP TRIGGER stop_messages`
+      yield* send('s1', { to: [ada] }, at(2))
+
+      return {
+        afterFailure,
+        contacts: (yield* list()).contacts.map((found) => found.address),
+        failure: failure._tag,
+        parties: yield* sql<{ address: string }>`SELECT address FROM message_parties`
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    afterFailure: { contacts: [], parties: [{ address: 'ada@outside.com' }] },
+    contacts: [ada],
+    failure: 'SqlError',
+    parties: [{ address: 'ada@outside.com' }]
+  })
+})
+
+test('mail from a contacted address makes them replied; another status is kept', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const contacts = yield* ContactQueries
+      const sql = yield* SqlClient
+
+      yield* send('s1', { to: [ada, bob] }, at(1))
+      yield* contacts.saveNote(hello, ada, { status: 'contacted' }, chris)
+      yield* contacts.saveNote(hello, bob, { status: 'interested' }, chris)
+      yield* receive({ at: at(2), from: 'ada@outside.com', messageId: 'a1' })
+      yield* receive({ at: at(2), from: 'bob@outside.com', messageId: 'b1' })
+
+      const afterReply = yield* sql<{ address: string; status: string; updated_by: string | null }>`
+        SELECT address, status, updated_by FROM contact_notes ORDER BY address
+      `
+
+      // A person sets contacted again; the same mail delivered again changes
+      // nothing.
+      yield* contacts.saveNote(hello, ada, { status: 'contacted' }, chris)
+      const again = yield* receive({ at: at(2), from: 'ada@outside.com', messageId: 'a1' })
+
+      return {
+        afterDuplicate: yield* sql<{ status: string }>`
+          SELECT status FROM contact_notes WHERE address = 'ada@outside.com'
+        `,
+        afterReply,
+        again: again._tag
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    afterDuplicate: [{ status: 'contacted' }],
+    afterReply: [
+      { address: 'ada@outside.com', status: 'replied', updated_by: null },
+      { address: 'bob@outside.com', status: 'interested', updated_by: 'chris@example.com' }
+    ],
+    again: 'AlreadyStored'
+  })
+})
+
+test('the replied step runs when a delivery finds a save that died after its message row', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const contacts = yield* ContactQueries
+      const sql = yield* SqlClient
+
+      yield* send('s1', { to: [ada] }, at(1))
+      yield* contacts.saveNote(hello, ada, { status: 'contacted' }, chris)
+
+      yield* sql`
+        CREATE TRIGGER stop_notes BEFORE UPDATE ON contact_notes
+        BEGIN SELECT RAISE(ABORT, 'stopped'); END
+      `
+      const died = yield* Effect.flip(
+        receive({ at: at(2), from: 'ada@outside.com', messageId: 'a1' })
+      )
+      yield* sql`DROP TRIGGER stop_notes`
+      const between = yield* sql<{ status: string }>`SELECT status FROM contact_notes`
+      const again = yield* receive({ at: at(2), from: 'ada@outside.com', messageId: 'a1' })
+
+      return {
+        again: again._tag,
+        between,
+        died: died._tag,
+        final: yield* sql<{ status: string }>`SELECT status FROM contact_notes`
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    again: 'AlreadyStored',
+    between: [{ status: 'contacted' }],
+    died: 'SqlError',
+    final: [{ status: 'replied' }]
+  })
+})
+
+test('saveNote changes only what it is given', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const contacts = yield* ContactQueries
+
+      yield* send('s1', { to: [ada] }, at(1))
+      yield* contacts.saveNote(hello, ada, { note: 'Met at the fair.' }, chris)
+      const first = yield* contacts.findContact(hello, ada)
+      yield* contacts.saveNote(hello, ada, { status: 'customer' }, chris)
+
+      return { first, second: yield* contacts.findContact(hello, ada) }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    first: Option.some(
+      contact({ address: ada, lastSentAt: at(1).toISOString(), note: 'Met at the fair.', sentCount: 1 })
+    ),
+    second: Option.some(
+      contact({
+        address: ada,
+        lastSentAt: at(1).toISOString(),
+        note: 'Met at the fair.',
+        sentCount: 1,
+        status: 'customer'
+      })
+    )
+  })
+})
+
+test('findContact is none for an address the mailbox has no mail with', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const contacts = yield* ContactQueries
+
+      yield* send('s1', { to: [ada] }, at(1))
+
+      return {
+        otherAddress: yield* contacts.findContact(hello, bob),
+        otherMailbox: yield* contacts.findContact(billing, ada)
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    otherAddress: Option.none(),
+    otherMailbox: Option.none()
+  })
+})
+
+test('filters: waiting for a reply, replied and by status', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const contacts = yield* ContactQueries
+      const carol = decodeEmail('carol@outside.com')
+      const dan = decodeEmail('dan@outside.com')
+
+      // Ada: we wrote on day 1, no answer. Bob: we wrote on day 1, he
+      // answered. Carol: she wrote first, we answered on day 1. Dan: we wrote
+      // on day 9, too recent.
+      yield* send('s1', { to: [ada, bob] }, at(1))
+      yield* receive({ at: at(2), from: 'bob@outside.com', messageId: 'b1' })
+      yield* receive({ at: at(1, 8), from: 'carol@outside.com', messageId: 'c1' })
+      yield* send('s2', { to: [carol] }, at(1, 10))
+      yield* send('s3', { to: [dan] }, at(9))
+      yield* contacts.saveNote(hello, dan, { status: 'interested' }, chris)
+
+      const addresses = (filter: ContactFilter) =>
+        Effect.map(list(filter), (page) => page.contacts.map((found) => found.address))
+
+      return {
+        replied: yield* addresses({ _tag: 'replied' }),
+        status: yield* addresses({ _tag: 'status', status: 'interested' }),
+        statusNone: yield* addresses({ _tag: 'status', status: 'none' }),
+        waiting: yield* addresses({
+          _tag: 'waiting',
+          lastSentBefore: at(5).toISOString()
+        })
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    replied: [bob],
+    status: [decodeEmail('dan@outside.com')],
+    statusNone: [bob, decodeEmail('carol@outside.com'), ada],
+    waiting: [decodeEmail('carol@outside.com'), ada]
+  })
+})
+
+test('search matches address and name, with % and _ as plain characters', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      yield* receive({ at: at(1), from: 'ada@outside.com', messageId: 'a1', name: 'Ada Lovelace' })
+      yield* receive({ at: at(2), from: 'bob_smith@outside.com', messageId: 'b1' })
+      yield* receive({ at: at(3), from: 'bobxsmith@outside.com', messageId: 'b2' })
+
+      const addresses = (search: string) =>
+        Effect.map(list(all, { search }), (page) => page.contacts.map((found) => found.address))
+
+      return {
+        name: yield* addresses('lovelace'),
+        percent: yield* addresses('%'),
+        underscore: yield* addresses('b_s')
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    name: [ada],
+    percent: [],
+    underscore: [decodeEmail('bob_smith@outside.com')]
+  })
+})
+
+test('listContacts pages 50 at a time, latest mail first', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const recipients = Array.from({ length: 55 }, (_, index) =>
+        decodeEmail(`person${String(index).padStart(2, '0')}@outside.com`)
+      )
+
+      for (const [index, recipient] of recipients.entries()) {
+        yield* send(`s${index}`, { to: [recipient] }, new Date(Date.UTC(2026, 10, 1, 0, index)))
+      }
+
+      const first = yield* list()
+      const second = yield* list(all, { cursor: first.nextCursor ?? '' })
+
+      return {
+        first: first.contacts.length,
+        firstAddress: first.contacts[0]?.address,
+        hasCursor: first.nextCursor !== null,
+        second: second.contacts.map((found) => found.address),
+        secondCursor: second.nextCursor
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    first: 50,
+    firstAddress: 'person54@outside.com',
+    hasCursor: true,
+    second: [
+      'person04@outside.com',
+      'person03@outside.com',
+      'person02@outside.com',
+      'person01@outside.com',
+      'person00@outside.com'
+    ],
+    secondCursor: null
+  })
+})
+
+test('threadsOf gives the threads with mail to or from the address, newest first', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      yield* send('s1', { to: [ada] }, at(1))
+      yield* send('s2', { to: [bob] }, at(2))
+      yield* receive({ at: at(3), from: 'ada@outside.com', messageId: 'a1' })
+
+      return yield* (yield* ContactQueries).threadsOf(hello, ada)
+    })
+  )
+
+  expect<unknown>(result).toEqual([
+    {
+      id: expect.any(String),
+      isRead: false,
+      lastMessageAt: at(3).toISOString(),
+      subject: 'Hello'
+    },
+    {
+      id: 'thread-s1',
+      isRead: true,
+      lastMessageAt: at(1).toISOString(),
+      subject: 'Hello'
+    }
+  ])
+})
+
+test('countNewAddressesSince counts addresses first written to by the mailbox since then', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      yield* receive({ at: at(1), from: 'ada@outside.com', messageId: 'a1' })
+      yield* send('s1', { to: [ada, bob] }, at(2, 10))
+      yield* send('s2', { to: [decodeEmail('carol@outside.com')] }, at(1))
+      yield* send('s3', { to: [decodeEmail('carol@outside.com')] }, at(2, 11))
+      yield* send('s4', { to: [decodeEmail('dan@outside.com')] }, at(2, 12), 'draft')
+
+      return yield* (yield* ContactQueries).countNewAddressesSince(
+        hello,
+        at(2, 0).toISOString()
+      )
+    })
+  )
+
+  // Bob only: Ada wrote first, Carol was written to before, Dan's mail is a
+  // draft.
+  expect(result).toEqual(1)
+})
+
+test('the backfill statement in the migration finds the parties of stored mail', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+      const source = yield* Effect.promise(() =>
+        Bun.file(new URL('../../migrations/0001_initial.sql', import.meta.url)).text()
+      )
+      const backfill = source
+        .split('-- statement-breakpoint')
+        .find((statement) => statement.includes('INSERT OR IGNORE INTO message_parties'))
+
+      yield* receive({ at: at(1), from: 'ada@outside.com', messageId: 'a1', name: 'Ada' })
+      yield* send('s1', { cc: [ada, billing], to: [bob, ada] }, at(2))
+      yield* sql`DELETE FROM message_parties`
+      yield* sql.unsafe(backfill ?? '')
+
+      return yield* sql<{
+        address: string
+        direction: string
+        mailbox_address: string
+        name: string | null
+      }>`
+        SELECT mailbox_address, address, name, direction FROM message_parties
+        ORDER BY address, direction
+      `
+    })
+  )
+
+  expect<unknown>(result).toEqual([
+    { address: 'ada@outside.com', direction: 'from', mailbox_address: 'hello@acme.dev', name: 'Ada' },
+    { address: 'ada@outside.com', direction: 'to', mailbox_address: 'hello@acme.dev', name: null },
+    { address: 'bob@outside.com', direction: 'to', mailbox_address: 'hello@acme.dev', name: null }
+  ])
+})

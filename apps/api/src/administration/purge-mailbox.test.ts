@@ -164,6 +164,48 @@ test('purges rows and objects of one mailbox only', async () => {
   })
 })
 
+test('a purge removes the party rows and contact notes of the mailbox only', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+
+      yield* setUp
+
+      for (const mailbox of [billing, hello]) {
+        yield* sql`
+          INSERT INTO contact_notes (mailbox_address, address, status, note, updated_by, updated_at)
+          VALUES (${mailbox}, 'support@stripe.com', 'contacted', 'A note', 'chris@example.com', '2026-01-01T00:00:00.000Z')
+        `
+      }
+
+      const before = yield* sql<{ mailbox_address: string }>`
+        SELECT mailbox_address FROM message_parties ORDER BY mailbox_address
+      `
+
+      yield* purgeMailboxAndMail(billing)
+
+      return {
+        before,
+        notes: yield* sql<{ mailbox_address: string }>`
+          SELECT mailbox_address FROM contact_notes ORDER BY mailbox_address
+        `,
+        parties: yield* sql<{ mailbox_address: string }>`
+          SELECT mailbox_address FROM message_parties ORDER BY mailbox_address
+        `
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    before: [
+      { mailbox_address: 'billing@acme.dev' },
+      { mailbox_address: 'hello@acme.dev' }
+    ],
+    notes: [{ mailbox_address: 'hello@acme.dev' }],
+    parties: [{ mailbox_address: 'hello@acme.dev' }]
+  })
+})
+
 test('a purge deletes at most 1000 objects per prefix in one call and is not finished while any remain', async () => {
   const result = await run(
     Effect.gen(function* () {
@@ -405,6 +447,14 @@ function storeMessages(count: number) {
           'a.txt', 'text/plain', 1, ${`attachments/billing@acme.dev/many/${number}`}
         )
       `
+      yield* sql`
+        INSERT INTO message_parties (message_id, mailbox_address, address, name, direction)
+        VALUES (${`many-${number}`}, 'billing@acme.dev', ${`person-${number}@outside.com`}, NULL, 'from')
+      `
+      yield* sql`
+        INSERT INTO contact_notes (mailbox_address, address, status, note, updated_by, updated_at)
+        VALUES ('billing@acme.dev', ${`person-${number}@outside.com`}, 'none', '', NULL, '2026-01-01T00:00:00.000Z')
+      `
     }
   })
 }
@@ -415,12 +465,16 @@ const counts = Effect.gen(function* () {
     attachments: number
     mailboxes: number
     messages: number
+    notes: number
+    parties: number
     threads: number
   }>`
     SELECT
       (SELECT count(*) FROM attachments WHERE mailbox_address = 'billing@acme.dev') AS attachments,
       (SELECT count(*) FROM mailboxes WHERE address = 'billing@acme.dev') AS mailboxes,
       (SELECT count(*) FROM messages WHERE mailbox_address = 'billing@acme.dev') AS messages,
+      (SELECT count(*) FROM contact_notes WHERE mailbox_address = 'billing@acme.dev') AS notes,
+      (SELECT count(*) FROM message_parties WHERE mailbox_address = 'billing@acme.dev') AS parties,
       (SELECT count(*) FROM threads WHERE mailbox_address = 'billing@acme.dev') AS threads
   `
 
@@ -442,7 +496,7 @@ test('a mailbox with 1200 messages is purged fully, 500 rows per statement', asy
   )
 
   expect<unknown>(result).toEqual({
-    after: { attachments: 0, mailboxes: 0, messages: 0, threads: 0 },
+    after: { attachments: 0, mailboxes: 0, messages: 0, notes: 0, parties: 0, threads: 0 },
     purged: { deletedMessages: 1200, isFinished: true }
   })
 })
@@ -466,8 +520,15 @@ test('a purge that stops after its share of the work finishes when it is run aga
   )
 
   expect<unknown>(result).toEqual({
-    after: { attachments: 0, mailboxes: 0, messages: 0, threads: 0 },
-    between: { attachments: 200, mailboxes: 1, messages: 1200, threads: 1 },
+    after: { attachments: 0, mailboxes: 0, messages: 0, notes: 0, parties: 0, threads: 0 },
+    between: {
+      attachments: 200,
+      mailboxes: 1,
+      messages: 1200,
+      notes: 1200,
+      parties: 1200,
+      threads: 1
+    },
     first: { deletedMessages: 0, isFinished: false },
     second: { deletedMessages: 1200, isFinished: true },
     state: Option.some('purging')

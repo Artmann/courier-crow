@@ -1,12 +1,16 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  characterCount,
   emailPattern,
   encodedSizeInBytes,
   findStepsProblem,
   formatDuration,
   formatSize,
+  isContactStatus,
+  notAStatusMessage,
   parseDuration,
+  snippetTooLongMessage,
   replySubject,
   sendLimits,
   seriesLimits,
@@ -215,6 +219,33 @@ describe('stripControlCharacters', () => {
       stripControlCharacters('a\u0000b\r\nc'),
       stripControlCharacters('a\tb', ' ')
     ]).toEqual(['abc', 'a b'])
+  })
+})
+
+describe('contact statuses', () => {
+  test('knows the six statuses and names them all when a value is not one', () => {
+    expect([
+      isContactStatus('not interested'),
+      isContactStatus('customer'),
+      isContactStatus('Customer'),
+      isContactStatus('lead'),
+      notAStatusMessage('lead')
+    ]).toEqual([
+      true,
+      true,
+      false,
+      false,
+      '"lead" is not a status. Use none, contacted, replied, interested, not interested or customer.'
+    ])
+  })
+})
+
+describe('snippetTooLongMessage', () => {
+  test('gives the length with a thousands separator, counted in characters', () => {
+    expect([characterCount('a😀b'), snippetTooLongMessage(12345)]).toEqual([
+      3,
+      'A snippet can be at most 10,000 characters. This one has 12,345.'
+    ])
   })
 })
 

@@ -27,36 +27,40 @@ import type {
 //      'duplicate'.
 //   3. Insert the thread if it is missing. It stays invisible: every read
 //      requires a message row in the thread.
-//   4. Replace the message's attachment rows.
+//   4. Replace the message's attachment rows, then its party rows (the
+//      outside addresses the contacts of a mailbox are worked out from).
+//      Readers only count party rows whose message row exists.
 //   5. Write the message row (thread_updated = 0). This is the commit marker.
 //      If another message with the same mailbox and Message-ID got there
 //      first, nothing is written, the empty rows from steps 3 and 4 are
 //      removed, that message's thread update is finished (see 6) and the
 //      result is 'duplicate'.
-//   6. Update the thread's last_message_at and flags from the message row,
-//      then set the message's thread_updated to 1. A message with
+//   6. Update the thread's last_message_at and flags from the message row;
+//      for received mail, turn a 'contacted' status of the sender into
+//      'replied'; then set the message's thread_updated to 1. A message with
 //      thread_updated = 0 was committed but its thread was not updated yet
 //      (the save died in between); whoever finds it, a retry or a duplicate
 //      delivery, runs the update. A message with thread_updated = 1 is never
-//      applied again, so a reader's later changes to the flags stay.
+//      applied again, so a reader's later changes to the flags and the
+//      status stay.
 //
 // Mail rows are deleted in five places only. Purge deletes an archived
 // mailbox and all its mail, from the terminal, after a typed confirmation.
 // The other four delete what was never committed as mail:
 //
-//   - The empty thread and attachment rows of a save that lost the race in
-//     step 5.
+//   - The empty thread, attachment and party rows of a save that lost the
+//     race in step 5.
 //   - The uploads a draft lets go of (SendingQueries.replaceDraftAttachments).
 //   - Uploads that no draft took for 24 hours, at most 500 a day, by the
 //     daily scheduled run (maintenance/sweep-uploads.ts).
 //   - A discarded draft (DELETE /api/drafts/:id). First the message row, only
 //     while it is a draft: that one statement is the commit point, so a send
 //     that claims the draft later finds nothing, and a send that claimed it
-//     first leaves the discard nothing to delete. Then the attachment rows of
-//     the deleted message, then their stored files, then the thread if no
-//     message is left in it. A failure after the message row leaves only
-//     attachment rows, files or an empty thread that nothing points to and no
-//     reader shows.
+//     first leaves the discard nothing to delete. Then the attachment and
+//     party rows of the deleted message, then the stored files, then the
+//     thread if no message is left in it. A failure after the message row
+//     leaves only attachment or party rows, files or an empty thread that
+//     nothing points to and no reader shows.
 //
 // Every public method fails with DatabaseTimeout after 10 seconds.
 
@@ -258,6 +262,28 @@ function limitItems<Item>(
   }
 }
 
+interface Party {
+  address: EmailAddress
+  direction: 'from' | 'to'
+  name: string | null
+}
+
+// The addresses a message was received from or sent to, before the
+// mailboxes of this deployment are left out (the insert does that): the
+// sender of received mail, the To and Cc recipients of everything else.
+function partiesOf(
+  message: Message,
+  lists: { cc: readonly EmailAddress[]; fromName: string | null; to: readonly EmailAddress[] }
+): readonly Party[] {
+  if (message.state === 'received') {
+    return [{ address: message.from.address, direction: 'from', name: lists.fromName }]
+  }
+
+  return [...new Set([...lists.to, ...lists.cc])]
+    .filter((address) => address !== message.mailbox)
+    .map((address) => ({ address, direction: 'to', name: null }))
+}
+
 function encodeCursor(lastMessageAt: string, id: string): string {
   return btoa(JSON.stringify([lastMessageAt, id]))
 }
@@ -331,11 +357,15 @@ export class ThreadRepository extends Context.Service<
         // row, unless that was done already. Safe to run twice. A draft
         // changes nothing: it does not move the thread to the top or reopen
         // it for everyone. A new message's draft has a thread of its own,
-        // created with the draft's time, so the writer finds it.
+        // created with the draft's time, so the writer finds it. Received
+        // mail from an address whose status is 'contacted' makes it
+        // 'replied'; any other status a person set stays.
         const finishThreadUpdate = (
           messageId: string
         ): Effect.Effect<void, SqlError> =>
           Effect.gen(function* () {
+            const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+
             yield* sql`
               UPDATE threads SET
                 last_message_at = CASE WHEN (
@@ -355,6 +385,18 @@ export class ThreadRepository extends Context.Service<
                 )
                 AND mailbox_address = (
                   SELECT mailbox_address FROM messages WHERE id = ${messageId}
+                )
+            `
+            yield* sql`
+              UPDATE contact_notes SET
+                status = 'replied', updated_by = NULL, updated_at = ${now}
+              WHERE status = 'contacted'
+                AND mailbox_address = (
+                  SELECT mailbox_address FROM messages
+                  WHERE id = ${messageId} AND thread_updated = 0 AND state = 'received'
+                )
+                AND address = (
+                  SELECT from_address FROM messages WHERE id = ${messageId}
                 )
             `
             yield* sql`UPDATE messages SET thread_updated = 1 WHERE id = ${messageId}`
@@ -664,6 +706,26 @@ export class ThreadRepository extends Context.Service<
                   `
                 }
 
+                // One statement whatever the number of recipients: the list
+                // is one bound JSON value.
+                const parties = partiesOf(message, {
+                  cc: cc.value,
+                  fromName,
+                  to: to.value
+                })
+
+                yield* sql`DELETE FROM message_parties WHERE message_id = ${message.id}`
+                yield* sql`
+                  INSERT OR IGNORE INTO message_parties (
+                    message_id, mailbox_address, address, name, direction
+                  )
+                  SELECT ${message.id}, ${message.mailbox},
+                    json_extract(value, '$.address'), json_extract(value, '$.name'),
+                    json_extract(value, '$.direction')
+                  FROM json_each(${JSON.stringify(parties)})
+                  WHERE json_extract(value, '$.address') NOT IN (SELECT address FROM mailboxes)
+                `
+
                 const written = yield* sql<{ id: string }>`
                   INSERT INTO messages (
                     id, thread_id, mailbox_address, state, rfc_message_id, in_reply_to,
@@ -724,6 +786,11 @@ export class ThreadRepository extends Context.Service<
                 if (written.length === 0) {
                   yield* sql`
                     DELETE FROM attachments
+                    WHERE message_id = ${message.id}
+                      AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.id = ${message.id})
+                  `
+                  yield* sql`
+                    DELETE FROM message_parties
                     WHERE message_id = ${message.id}
                       AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.id = ${message.id})
                   `

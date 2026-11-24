@@ -1473,8 +1473,15 @@ test('discarding a new message removes the draft, its attachments and its thread
           (SELECT count(*) FROM attachments WHERE id = ${id}) +
           (SELECT count(*) FROM threads WHERE id = ${written.threadId}) AS total
       `
+      const parties = yield* sql<{ count: number }>`
+        SELECT count(*) AS count FROM message_parties WHERE message_id = ${written.id}
+      `
 
-      return { object: stored._tag, rows: rows[0]?.total }
+      return {
+        object: stored._tag,
+        parties: parties[0]?.count,
+        rows: rows[0]?.total
+      }
     })
   )
 
@@ -1488,7 +1495,7 @@ test('discarding a new message removes the draft, its attachments and its thread
     after: [],
     before: [written.threadId],
     body: '',
-    counts: { object: 'None', rows: 0 },
+    counts: { object: 'None', parties: 0, rows: 0 },
     status: 204
   })
   expect(await json(chris, 'GET', `/api/threads/${written.threadId}`)).toEqual({

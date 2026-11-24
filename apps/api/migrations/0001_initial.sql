@@ -341,3 +341,59 @@ CREATE TRIGGER messages_search_delete AFTER DELETE ON messages
 BEGIN
   DELETE FROM messages_search WHERE rowid = old.sequence;
 END;
+-- statement-breakpoint
+
+-- The outside addresses of a message: the sender of a received message
+-- ('from'), the To and Cc recipients of an outgoing one ('to'). An address
+-- that is a mailbox of this deployment is not an outside address. saveMessage
+-- writes these rows before the message row and replaces them when it saves
+-- the message again, so a row only counts once its message exists, and only
+-- while that message is sent or received. The contacts of a mailbox are
+-- worked out from them.
+CREATE TABLE message_parties (
+  message_id TEXT NOT NULL,
+  mailbox_address TEXT NOT NULL,
+  address TEXT NOT NULL,
+  -- The display name the message gave. Only received mail has one.
+  name TEXT,
+  direction TEXT NOT NULL CHECK (direction IN ('from', 'to')),
+  PRIMARY KEY (message_id, address)
+);
+-- statement-breakpoint
+
+CREATE INDEX message_parties_by_contact ON message_parties (mailbox_address, address);
+-- statement-breakpoint
+
+-- The parties of mail stored before this table existed. On a new database
+-- there is no mail yet and this inserts nothing.
+INSERT OR IGNORE INTO message_parties (message_id, mailbox_address, address, name, direction)
+SELECT id, mailbox_address, from_address, from_name, 'from'
+FROM messages
+WHERE state = 'received'
+  AND from_address NOT IN (SELECT address FROM mailboxes)
+UNION
+SELECT messages.id, messages.mailbox_address, recipient.value, NULL, 'to'
+FROM messages, json_each(messages.to_json) AS recipient
+WHERE messages.state <> 'received'
+  AND recipient.value NOT IN (SELECT address FROM mailboxes)
+UNION
+SELECT messages.id, messages.mailbox_address, recipient.value, NULL, 'to'
+FROM messages, json_each(messages.cc_json) AS recipient
+WHERE messages.state <> 'received'
+  AND recipient.value NOT IN (SELECT address FROM mailboxes);
+-- statement-breakpoint
+
+-- What the people of a mailbox noted about one outside address. No row means
+-- status 'none' and an empty note. updated_by is null when the status was
+-- changed automatically (contacted becomes replied when they write back).
+CREATE TABLE contact_notes (
+  mailbox_address TEXT NOT NULL,
+  address TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (
+    status IN ('contacted', 'customer', 'interested', 'none', 'not interested', 'replied')
+  ),
+  note TEXT NOT NULL DEFAULT '',
+  updated_by TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (mailbox_address, address)
+);

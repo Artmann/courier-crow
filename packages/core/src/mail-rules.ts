@@ -199,6 +199,63 @@ export function tooLargeMessage(sizeInBytes: number): string {
   return `This message is ${Math.ceil(sizeInBytes / mebibyte)} MiB. The limit is ${sendLimits.sizeInBytes / mebibyte} MiB. Remove an attachment or share a link instead.`
 }
 
+// Outreach: contacts worked out from a mailbox's mail, with a status and a
+// note, and saved snippets of text.
+
+export const contactStatuses = [
+  'none',
+  'contacted',
+  'replied',
+  'interested',
+  'not interested',
+  'customer'
+] as const
+
+export type ContactStatus = (typeof contactStatuses)[number]
+
+export const outreachLimits = {
+  // Contacts in one CSV export.
+  exportRows: 10_000,
+  // From this many new addresses a day, compose shows the volume notice.
+  newAddressesNotice: 20,
+  noteLength: 2000,
+  snippetNameLength: 60,
+  snippetTextLength: 10_000
+} as const
+
+export const outreachMessages = {
+  exportTooLarge:
+    'This list has more than 10,000 contacts. Narrow it with a filter or search and export again.',
+  noteTooLong: 'A note can be at most 2,000 characters.',
+  snippetNameMissing: 'Give the snippet a name.',
+  snippetNameTooLong: 'A snippet name can be at most 60 characters.'
+} as const
+
+export function contactNotFoundMessage(address: string): string {
+  return `${address} has not written to or been written from this mailbox.`
+}
+
+export function isContactStatus(value: string): value is ContactStatus {
+  return (contactStatuses as readonly string[]).includes(value)
+}
+
+export function notAStatusMessage(value: string): string {
+  return `"${value}" is not a status. Use none, contacted, replied, interested, not interested or customer.`
+}
+
+export function snippetNameTakenMessage(name: string): string {
+  return `A snippet named "${name}" already exists in this mailbox. Pick another name.`
+}
+
+export function snippetTooLongMessage(length: number): string {
+  return `A snippet can be at most 10,000 characters. This one has ${length.toLocaleString('en-US')}.`
+}
+
+// Counts characters, not UTF-16 units, as the limits above do.
+export function characterCount(value: string): number {
+  return [...value].length
+}
+
 function trimmed(value: number): string {
   return String(Math.round(value * 10) / 10)
 }

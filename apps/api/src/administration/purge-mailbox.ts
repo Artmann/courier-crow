@@ -11,9 +11,9 @@ import {
 import { RawMailStore } from '../storage/raw-mail-store'
 import type { StorageError } from '../storage/raw-mail-store'
 
-// How many delete statements one call runs before it answers. At 500 rows a
-// statement that is 10,000 messages; a larger mailbox takes more calls, and
-// the CLI makes them until the purge is finished.
+// How many chunks of at most 500 rows one call deletes before it answers
+// (attachments, party rows and contact notes go before the messages). A larger mailbox takes more calls, and the CLI makes them until
+// the purge is finished.
 const defaultMaxStatements = 20
 
 // How many stored objects of one prefix one call deletes.
