@@ -364,6 +364,71 @@ test('an unsubscribe application with exactly the path in its destinations and d
   ])
 })
 
+test('an open unsubscribe page whose application covers more than the path loses its bypass, and deploy fails', async () => {
+  const { calls, inspect, run } = setup({
+    api: {
+      seriesProviderKey: true,
+      state: Option.some(deployedState(withSeries)),
+      version: Option.some(appVersion)
+    },
+    cloudflare: {
+      ...settled,
+      accessApplicationFields: {
+        [unsubscribeDomain]: { self_hosted_domains: [unsubscribeDomain, `${hostname}/api/*`] }
+      },
+      accessApplications: {
+        ...settled.accessApplications,
+        [unsubscribeDomain]: { audience: 'audience-u', id: 'application-u' }
+      },
+      unsubscribePolicyApplicationIds: ['application-u']
+    },
+    logTerminal: true
+  })
+
+  const error = await Effect.runPromise(Effect.flip(run(withSeries)))
+
+  expect({
+    bypass: inspect.policies?.filter((policy) => policy.decision === 'bypass'),
+    message: error.message,
+    plan: calls.find((line) => line.startsWith('Access to the app\n'))
+  }).toEqual({
+    bypass: [],
+    message:
+      'The unsubscribe page application covered more than /u/. Its open-to-everyone rule was removed. Run deploy again to recreate it.',
+    plan: [
+      'Access to the app',
+      `  - remove the open-to-everyone rule of the unsubscribe page at ${hostname}/u/ (its application covers ${unsubscribeDomain}, ${hostname}/api/*)`
+    ].join('\n')
+  })
+})
+
+test('an open unsubscribe page whose application covers exactly the path is left alone', async () => {
+  const { calls, run } = setup({
+    api: {
+      seriesProviderKey: true,
+      state: Option.some(deployedState(withSeries)),
+      version: Option.some(appVersion)
+    },
+    cloudflare: {
+      ...settled,
+      accessApplications: {
+        ...settled.accessApplications,
+        [unsubscribeDomain]: { audience: 'audience-u', id: 'application-u' }
+      },
+      unsubscribePolicyApplicationIds: ['application-u']
+    },
+    logTerminal: true
+  })
+
+  const result = await Effect.runPromise(run(withSeries))
+
+  expect({
+    applied: result.applied,
+    deleted: calls.filter((line) => line.startsWith('deleteAccessPolicy')),
+    noChanges: calls.includes('No changes. Everything matches mail.config.ts.')
+  }).toEqual({ applied: false, deleted: [], noChanges: true })
+})
+
 test('an unsubscribe application removed in Cloudflare while deploying says to run deploy again', async () => {
   let removeApplication = () => undefined as void
   const { inspect, run } = setup({

@@ -38,6 +38,7 @@ function singleLine(change: CloudflareChange): string | undefined {
       return '+ route all mail to the mailbox app'
     case 'CloseUnsubscribePage':
     case 'OpenUnsubscribePage':
+    case 'RemoveUnsubscribeBypass':
     case 'UpdateAccessApplication':
     case 'UpdateAccessPolicy':
       return undefined
@@ -53,6 +54,7 @@ function isAccessChange(
     _tag:
       | 'CloseUnsubscribePage'
       | 'OpenUnsubscribePage'
+      | 'RemoveUnsubscribeBypass'
       | 'UpdateAccessApplication'
       | 'UpdateAccessPolicy'
   }
@@ -60,6 +62,7 @@ function isAccessChange(
   return (
     change._tag === 'CloseUnsubscribePage' ||
     change._tag === 'OpenUnsubscribePage' ||
+    change._tag === 'RemoveUnsubscribeBypass' ||
     change._tag === 'UpdateAccessApplication' ||
     change._tag === 'UpdateAccessPolicy'
   )
@@ -323,6 +326,11 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
         return [`- close the unsubscribe page at ${change.hostname}/u/`]
       case 'OpenUnsubscribePage':
         return [`+ open the unsubscribe page at ${change.hostname}/u/ to everyone`]
+      // The coverage comes from Cloudflare, so it is made printable.
+      case 'RemoveUnsubscribeBypass':
+        return [
+          `- remove the open-to-everyone rule of the unsubscribe page at ${change.hostname}/u/ (its application covers ${printable(change.coverage)})`
+        ]
       case 'UpdateAccessApplication':
         return [
           `~ set the Access sign-in cookie to SameSite=Lax (now ${

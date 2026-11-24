@@ -41,6 +41,16 @@ export type CloudflareChange =
   | { _tag: 'OpenUnsubscribePage'; applicationId: string | null; hostname: string }
   // No app has series any more: the application goes.
   | { _tag: 'CloseUnsubscribePage'; applicationId: string; hostname: string }
+  // The unsubscribe page is open to everyone, but its application covers
+  // more than <hostname>/u/* (coverage says what): the bypass policy goes,
+  // and deploy fails.
+  | {
+      _tag: 'RemoveUnsubscribeBypass'
+      applicationId: string
+      coverage: string
+      hostname: string
+      policyId: string
+    }
 
 export class DeployBlocked extends Schema.TaggedError<DeployBlocked>()(
   'DeployBlocked',

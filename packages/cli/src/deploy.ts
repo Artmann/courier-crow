@@ -56,6 +56,9 @@ export function seriesKeyMissingMessage(app: string): string {
 export const unsubscribeApplicationRemovedMessage =
   'The unsubscribe page application was removed in Cloudflare while deploying. Run deploy again.'
 
+export const unsubscribeBypassRemovedMessage =
+  'The unsubscribe page application covered more than /u/. Its open-to-everyone rule was removed. Run deploy again to recreate it.'
+
 export const credentialsRecreatedMessage =
   'Deploy credentials were recreated, so the plan was computed again:'
 
@@ -672,6 +675,15 @@ export function deploy(
               return yield* skipGone(
                 cloudflare.deleteAccessApplication(change.applicationId)
               )
+
+            // The page is open to more than /u/: the bypass goes at once,
+            // and the deploy stops there.
+            case 'RemoveUnsubscribeBypass':
+              yield* skipGone(
+                cloudflare.deleteAccessPolicy(change.applicationId, change.policyId)
+              )
+
+              return yield* new DeployFailed({ message: unsubscribeBypassRemovedMessage })
 
             case 'UpdateAccessPolicy':
               // First-run setup, or the step above, did this already.

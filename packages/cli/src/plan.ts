@@ -11,6 +11,8 @@ import { Effect, Option } from 'effect'
 import {
   Cloudflare,
   CloudflareError,
+  coversExactly,
+  describeCoverage,
   unsubscribeDomain,
   unsubscribePolicyName,
   workerName
@@ -313,14 +315,46 @@ export function buildPlan(
         }
       }
 
-      if (wantsUnsubscribePage) {
-        const isOpen = Option.isSome(page)
-          ? (yield* cloudflare.accessPolicies(page.value.id).pipe(withAccessMessage)).some(
+      // The bypass policy that opens the page to everyone, when it has one.
+      const bypassOf = (applicationId: string) =>
+        cloudflare.accessPolicies(applicationId).pipe(
+          withAccessMessage,
+          Effect.map((policies) =>
+            policies.find(
               (policy) => policy.decision === 'bypass' && policy.name === unsubscribePolicyName
             )
-          : false
+          )
+        )
 
-        if (!isOpen) {
+      // An open page is checked again on every deploy: the bypass opens
+      // whatever the application covers, so when that is more than
+      // <hostname>/u/* the bypass goes.
+      const checkOpenPage = (applicationId: string, policyId: string) =>
+        Effect.gen(function* () {
+          const coverage = yield* cloudflare
+            .accessApplicationCoverage(applicationId)
+            .pipe(withAccessMessage)
+
+          if (
+            Option.isSome(coverage) &&
+            !coversExactly(coverage.value, unsubscribeDomain(config.app.hostname))
+          ) {
+            changes.push({
+              _tag: 'RemoveUnsubscribeBypass',
+              applicationId,
+              coverage: describeCoverage(coverage.value),
+              hostname: config.app.hostname,
+              policyId
+            })
+          }
+        })
+
+      if (wantsUnsubscribePage) {
+        const bypass = Option.isSome(page) ? yield* bypassOf(page.value.id) : undefined
+
+        if (Option.isSome(page) && bypass !== undefined) {
+          yield* checkOpenPage(page.value.id, bypass.id)
+        } else {
           changes.push({
             _tag: 'OpenUnsubscribePage',
             applicationId: Option.isSome(page) ? page.value.id : null,
@@ -329,6 +363,12 @@ export function buildPlan(
         }
       } else if (Option.isSome(page) && neededUntil !== null) {
         keepUnsubscribePageUntil = neededUntil
+
+        const bypass = yield* bypassOf(page.value.id)
+
+        if (bypass !== undefined) {
+          yield* checkOpenPage(page.value.id, bypass.id)
+        }
       } else if (Option.isSome(page)) {
         changes.push({
           _tag: 'CloseUnsubscribePage',
