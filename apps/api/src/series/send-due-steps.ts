@@ -122,13 +122,14 @@ export function sendDueSteps(options: {
     }
 
     // A pause ends when its cause is gone: a missing key once there is one.
-    // Other pauses end with the first send that works (record, below).
+    // Other pauses end with the first send that works (record, below), or
+    // when no step of an active enrolment is left to send.
     let seriesPause = yield* queries.seriesPause()
 
     if (
       Option.isSome(seriesPause) &&
-      seriesPause.value.reason === missingKeyReason &&
-      sender.isReady
+      ((seriesPause.value.reason === missingKeyReason && sender.isReady) ||
+        !(yield* queries.hasScheduledSteps()))
     ) {
       yield* queries.clearSeriesPause(yield* isoNow())
       seriesPause = Option.none()

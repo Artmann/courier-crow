@@ -754,6 +754,26 @@ test('the missing-key pause ends on the first run with a key, even with nothing 
   expect(await pause(world)).toEqual(null)
 })
 
+test('a pause ends at the start of a run when no step of an active enrolment is left to send', async () => {
+  const world = await setupSeries()
+  const { createdAt } = await enrolled(world)
+
+  await world.failWith('API key is invalid', 'blocked')
+  await runAt(world, createdAt + minute)
+  expect(await pause(world)).toEqual({ reason: 'API key is invalid', since: expect.any(String) })
+
+  // The only enrolment is cancelled while series are paused.
+  await world.json(shop, 'DELETE', '/api/series/enrollments/onboarding-kim')
+
+  expect(await runAt(world, createdAt + 2 * minute)).toEqual({
+    failed: 0,
+    postponed: 0,
+    sent: 0,
+    skipped: 0
+  })
+  expect(await pause(world)).toEqual(null)
+})
+
 test('steps due during a long pause go out after it instead of being skipped as too late', async () => {
   for (const kind of ['blocked', 'missing key'] as const) {
     const world = await setupSeries()
