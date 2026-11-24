@@ -116,7 +116,7 @@ const result = await mail.send({
 - Log for people: `GET /api/apps` (apps the person may view) and `GET /api/apps/:name/messages?cursor&state&search` (50 per page, newest first, search on recipient and subject), `GET /api/apps/:name/messages/:id` (row plus the stored HTML and text if still kept).
 - Admin: `CurrentState` and `Change` gain apps: `AddApp`, `RemoveApp`, `SetAppSenders`, `SetAppViewers`, `SetAppClient` (which service-token client id the app uses).
 - Retention: the daily scheduled handler deletes stored bodies older than 30 days and marks the row's body as expired. Rows are kept.
-- Removing an app from config deletes its client id (it can no longer send) and keeps its log readable to its last viewers until they are removed.
+- Removing an app from config deletes its client id (it can no longer send). Removing an app keeps its log rows; they are visible again if the app is added back under the same name.
 
 ### CLI (`packages/cli`)
 

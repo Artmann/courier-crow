@@ -308,6 +308,57 @@ test('more than 5000 changes are refused and none is applied', async () => {
   })
 })
 
+test('the deploy command adds an app, gives it a client id, and removes it', async () => {
+  const { json } = await setup(true)
+  const shop = {
+    clientId: 'client-shop',
+    domain: 'acme.dev',
+    name: 'shop',
+    senders: ['no-reply@acme.dev'],
+    viewers: ['chris@example.com']
+  }
+
+  expect(
+    await json(deploy, 'POST', '/api/admin/changes', {
+      changes: [
+        { _tag: 'AddApp', domain: 'acme.dev', name: 'shop' },
+        { _tag: 'SetAppSenders', name: 'shop', senders: ['no-reply@acme.dev'] },
+        { _tag: 'SetAppViewers', name: 'shop', viewers: ['chris@example.com'] },
+        { _tag: 'SetAppClient', clientId: 'client-shop', name: 'shop' }
+      ]
+    })
+  ).toEqual({ body: null, status: 204 })
+  expect(await json(deploy, 'GET', '/api/admin/state')).toEqual({
+    body: { ...exampleState, apps: [shop] },
+    status: 200
+  })
+
+  await json(deploy, 'POST', '/api/admin/changes', {
+    changes: [{ _tag: 'RemoveApp', name: 'shop' }]
+  })
+
+  expect(await json(deploy, 'GET', '/api/admin/state')).toEqual({
+    body: exampleState,
+    status: 200
+  })
+})
+
+test('an app name that is not valid is refused', async () => {
+  const { json } = await setup(true)
+
+  expect(
+    await json(deploy, 'POST', '/api/admin/changes', {
+      changes: [{ _tag: 'AddApp', domain: 'acme.dev', name: 'Shop!' }]
+    })
+  ).toEqual({
+    body: {
+      message:
+        'The change list is not valid. Update the mailbox CLI and API to the same version.'
+    },
+    status: 422
+  })
+})
+
 test('the version is dev when the Worker runs unbundled', async () => {
   const { json } = await setup()
 

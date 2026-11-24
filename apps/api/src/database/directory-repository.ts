@@ -95,16 +95,55 @@ export class DirectoryRepository extends Context.Service<
       Effect.gen(function* () {
         const sql = yield* SqlClient
 
+        // Makes the rows of one app's list match the wanted values: missing
+        // rows first, then the ones no longer wanted, so a value that stays
+        // is never missing in between. One row per statement keeps every
+        // statement within D1's limit on bound values.
+        const replaceAppList = (options: {
+          appName: string
+          column: 'address' | 'person_email'
+          table: 'app_senders' | 'app_viewers'
+          values: readonly string[]
+        }): Effect.Effect<void, SqlError> =>
+          Effect.gen(function* () {
+            const { appName, column, table, values } = options
+            const wanted = new Set(values)
+
+            yield* Effect.forEach(
+              wanted,
+              (value) => sql`
+                INSERT INTO ${sql(table)} (app_name, ${sql(column)})
+                SELECT ${appName}, ${value}
+                WHERE EXISTS (SELECT 1 FROM apps WHERE name = ${appName})
+                ON CONFLICT DO NOTHING
+              `,
+              { discard: true }
+            )
+
+            const rows = yield* sql<{ value: string }>`
+              SELECT ${sql(column)} AS value FROM ${sql(table)}
+              WHERE app_name = ${appName}
+            `
+
+            yield* Effect.forEach(
+              rows.filter((row) => !wanted.has(row.value)),
+              (row) => sql`
+                DELETE FROM ${sql(table)}
+                WHERE app_name = ${appName} AND ${sql(column)} = ${row.value}
+              `,
+              { discard: true }
+            )
+          })
+
         const applyChange = (change: Change): Effect.Effect<void, SqlError> => {
           switch (change._tag) {
+            // An app that is there already moves to the domain and keeps its
+            // client id, senders and viewers.
             case 'AddApp':
-            case 'RemoveApp':
-            case 'SetAppClient':
-            case 'SetAppSenders':
-            case 'SetAppViewers':
-              return Effect.die(
-                new Error('This version of the API does not store apps yet.')
-              )
+              return sql`
+                INSERT INTO apps (name, domain) VALUES (${change.name}, ${change.domain})
+                ON CONFLICT (name) DO UPDATE SET domain = excluded.domain
+              `.pipe(Effect.asVoid)
 
             case 'AddDomain':
               return sql`
@@ -137,6 +176,15 @@ export class DirectoryRepository extends Context.Service<
                 ON CONFLICT DO NOTHING
               `.pipe(Effect.asVoid)
 
+            // The app row goes last, so a run that stops still lists the app
+            // and the next run finishes. Its log rows are kept.
+            case 'RemoveApp':
+              return Effect.gen(function* () {
+                yield* sql`DELETE FROM app_senders WHERE app_name = ${change.name}`
+                yield* sql`DELETE FROM app_viewers WHERE app_name = ${change.name}`
+                yield* sql`DELETE FROM apps WHERE name = ${change.name}`
+              })
+
             case 'RemoveDomain':
               return sql`DELETE FROM domains WHERE name = ${change.domain}`.pipe(
                 Effect.asVoid
@@ -145,6 +193,7 @@ export class DirectoryRepository extends Context.Service<
             case 'RemovePerson':
               return Effect.gen(function* () {
                 yield* sql`DELETE FROM mailbox_access WHERE person_email = ${change.email}`
+                yield* sql`DELETE FROM app_viewers WHERE person_email = ${change.email}`
                 yield* sql`DELETE FROM people WHERE email = ${change.email}`
               })
 
@@ -166,6 +215,27 @@ export class DirectoryRepository extends Context.Service<
                 DELETE FROM mailbox_access
                 WHERE mailbox_address = ${change.mailbox} AND person_email = ${change.person}
               `.pipe(Effect.asVoid)
+
+            case 'SetAppClient':
+              return sql`
+                UPDATE apps SET client_id = ${change.clientId} WHERE name = ${change.name}
+              `.pipe(Effect.asVoid)
+
+            case 'SetAppSenders':
+              return replaceAppList({
+                appName: change.name,
+                column: 'address',
+                table: 'app_senders',
+                values: change.senders
+              })
+
+            case 'SetAppViewers':
+              return replaceAppList({
+                appName: change.name,
+                column: 'person_email',
+                table: 'app_viewers',
+                values: change.viewers
+              })
           }
         }
 
@@ -217,9 +287,34 @@ export class DirectoryRepository extends Context.Service<
               const people = yield* sql<{ email: string; name: string }>`
                 SELECT email, name FROM people ORDER BY email
               `
+              const apps = yield* sql<{
+                client_id: string | null
+                domain: string
+                name: string
+              }>`SELECT name, domain, client_id FROM apps ORDER BY name`
+              const senders = yield* sql<{ address: string; app_name: string }>`
+                SELECT app_name, address FROM app_senders ORDER BY app_name, address
+              `
+              const viewers = yield* sql<{
+                app_name: string
+                person_email: string
+              }>`
+                SELECT app_name, person_email FROM app_viewers
+                ORDER BY app_name, person_email
+              `
 
               return decodeCurrentState({
-                apps: [],
+                apps: apps.map((app) => ({
+                  clientId: app.client_id,
+                  domain: app.domain,
+                  name: app.name,
+                  senders: senders
+                    .filter((row) => row.app_name === app.name)
+                    .map((row) => row.address),
+                  viewers: viewers
+                    .filter((row) => row.app_name === app.name)
+                    .map((row) => row.person_email)
+                })),
                 domains: domains.map((row) => row.name),
                 mailboxes: mailboxes.map((mailbox) => ({
                   address: mailbox.address,

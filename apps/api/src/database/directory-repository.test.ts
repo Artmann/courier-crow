@@ -277,3 +277,154 @@ test('purging an archived mailbox removes its rows', async () => {
     }
   })
 })
+
+const noReply = decodeEmail('no-reply@acme.dev')
+const receipts = decodeEmail('receipts@acme.dev')
+const sam = decodeEmail('sam@example.com')
+
+const appChanges: readonly Change[] = [
+  { _tag: 'AddApp', domain: acme, name: 'shop' },
+  { _tag: 'AddApp', domain: acme, name: 'blog' },
+  { _tag: 'SetAppSenders', name: 'shop', senders: [receipts, noReply] },
+  { _tag: 'SetAppViewers', name: 'shop', viewers: [sam, chris] },
+  { _tag: 'SetAppSenders', name: 'blog', senders: [noReply] },
+  { _tag: 'SetAppClient', clientId: 'client-shop', name: 'shop' }
+]
+
+const appState = [
+  {
+    clientId: null,
+    domain: 'acme.dev',
+    name: 'blog',
+    senders: ['no-reply@acme.dev'],
+    viewers: []
+  },
+  {
+    clientId: 'client-shop',
+    domain: 'acme.dev',
+    name: 'shop',
+    senders: ['no-reply@acme.dev', 'receipts@acme.dev'],
+    viewers: ['chris@example.com', 'sam@example.com']
+  }
+]
+
+test('apps are stored with their senders, viewers and client id, and twice is the same as once', async () => {
+  const states = await run(
+    Effect.gen(function* () {
+      const repository = yield* DirectoryRepository
+
+      yield* seedExampleDirectory
+      yield* repository.applyChanges(appChanges)
+      const first = yield* repository.currentState()
+      yield* repository.applyChanges(appChanges)
+      const second = yield* repository.currentState()
+
+      return { first, second }
+    })
+  )
+
+  expect<unknown>(states).toEqual({
+    first: { ...exampleState, apps: appState },
+    second: { ...exampleState, apps: appState }
+  })
+})
+
+test('setting senders and viewers replaces the lists, and an app added again moves domain and keeps its client id', async () => {
+  const other = decodeDomain('other.dev')
+
+  const state = await run(
+    Effect.gen(function* () {
+      const repository = yield* DirectoryRepository
+
+      yield* seedExampleDirectory
+      yield* repository.applyChanges([
+        ...appChanges,
+        { _tag: 'AddDomain', domain: other },
+        { _tag: 'AddApp', domain: other, name: 'shop' },
+        {
+          _tag: 'SetAppSenders',
+          name: 'shop',
+          senders: [decodeEmail('hi@other.dev')]
+        },
+        { _tag: 'SetAppViewers', name: 'shop', viewers: [] },
+        { _tag: 'SetAppViewers', name: 'missing', viewers: [chris] },
+        { _tag: 'SetAppSenders', name: 'missing', senders: [noReply] },
+        { _tag: 'SetAppClient', clientId: 'client-missing', name: 'missing' }
+      ])
+
+      return yield* repository.currentState()
+    })
+  )
+
+  expect<unknown>(state.apps).toEqual([
+    appState[0],
+    {
+      clientId: 'client-shop',
+      domain: 'other.dev',
+      name: 'shop',
+      senders: ['hi@other.dev'],
+      viewers: []
+    }
+  ])
+})
+
+test('removing an app deletes its senders and viewers and keeps its log', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const repository = yield* DirectoryRepository
+      const sql = yield* SqlClient
+
+      yield* seedExampleDirectory
+      yield* repository.applyChanges(appChanges)
+      yield* sql`
+        INSERT INTO transactional_messages (
+          id, app_name, idempotency_key, content_hash, from_address,
+          to_address, subject, template_name, state, created_at, queued_at
+        ) VALUES (
+          'message-1', 'shop', 'key-1', 'hash', 'no-reply@acme.dev',
+          'kim@example.com', 'Welcome', 'welcome', 'sent',
+          '2026-11-24T10:00:00.000Z', '2026-11-24T10:00:00.000Z'
+        )
+      `
+      yield* repository.applyChanges([{ _tag: 'RemoveApp', name: 'shop' }])
+      yield* repository.applyChanges([{ _tag: 'RemoveApp', name: 'shop' }])
+
+      const senders = yield* sql`SELECT * FROM app_senders WHERE app_name = 'shop'`
+      const viewers = yield* sql`SELECT * FROM app_viewers WHERE app_name = 'shop'`
+      const log = yield* sql<{ id: string }>`SELECT id FROM transactional_messages`
+
+      return {
+        apps: (yield* repository.currentState()).apps,
+        log,
+        senders,
+        viewers
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    apps: [appState[0]],
+    log: [{ id: 'message-1' }],
+    senders: [],
+    viewers: []
+  })
+})
+
+test('removing a person takes them off the viewers of every app', async () => {
+  const apps = await run(
+    Effect.gen(function* () {
+      const repository = yield* DirectoryRepository
+
+      yield* seedExampleDirectory
+      yield* repository.applyChanges(appChanges)
+      yield* repository.applyChanges([{ _tag: 'RemovePerson', email: sam }])
+
+      return (yield* repository.currentState()).apps
+    })
+  )
+
+  expect<unknown>(apps).toEqual([
+    appState[0],
+    { ...appState[1], viewers: ['chris@example.com'] }
+  ])
+})

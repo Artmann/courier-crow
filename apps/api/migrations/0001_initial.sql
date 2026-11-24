@@ -32,6 +32,71 @@ CREATE TABLE mailbox_access (
 CREATE INDEX mailbox_access_by_person ON mailbox_access (person_email);
 -- statement-breakpoint
 
+-- Apps that send transactional mail. client_id is the client id of the app's
+-- Access service token; null until deploy has created it.
+CREATE TABLE apps (
+  name TEXT PRIMARY KEY,
+  domain TEXT NOT NULL,
+  client_id TEXT UNIQUE
+);
+-- statement-breakpoint
+
+CREATE TABLE app_senders (
+  app_name TEXT NOT NULL,
+  address TEXT NOT NULL,
+  PRIMARY KEY (app_name, address)
+);
+-- statement-breakpoint
+
+CREATE TABLE app_viewers (
+  app_name TEXT NOT NULL,
+  person_email TEXT NOT NULL,
+  PRIMARY KEY (app_name, person_email)
+);
+-- statement-breakpoint
+
+CREATE INDEX app_viewers_by_person ON app_viewers (person_email);
+-- statement-breakpoint
+
+-- One row per message an app sent. Rows outlive their app: removing an app
+-- keeps them, and they are visible again if the app is added back under the
+-- same name. The HTML and text are in R2 until body_expired is 1.
+CREATE TABLE transactional_messages (
+  id TEXT PRIMARY KEY,
+  app_name TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  -- SHA-256 of from, to, reply-to, subject, HTML, text and template name, so
+  -- a key used again for a different message is refused.
+  content_hash TEXT NOT NULL,
+  from_address TEXT NOT NULL,
+  to_address TEXT NOT NULL,
+  reply_to TEXT,
+  subject TEXT NOT NULL,
+  template_name TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('failed', 'queued', 'sent')),
+  -- 1 when a send failed in a way that does not show whether the provider
+  -- accepted the mail. A retry with the same key needs allowDuplicate.
+  outcome_uncertain INTEGER NOT NULL DEFAULT 0,
+  failure_reason TEXT,
+  provider_message_id TEXT,
+  body_expired INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  -- When a send last claimed the row. A row that stays queued for more than
+  -- 5 minutes counts as failed and uncertain.
+  queued_at TEXT NOT NULL,
+  sent_at TEXT,
+  UNIQUE (app_name, idempotency_key)
+);
+-- statement-breakpoint
+
+CREATE INDEX transactional_messages_by_app ON transactional_messages (app_name, created_at DESC, id);
+-- statement-breakpoint
+
+-- The rows whose bodies the daily sweep still has to expire, oldest first.
+CREATE INDEX transactional_messages_by_age ON transactional_messages (created_at)
+WHERE body_expired = 0;
+-- statement-breakpoint
+
 CREATE TABLE threads (
   id TEXT PRIMARY KEY,
   mailbox_address TEXT NOT NULL,
