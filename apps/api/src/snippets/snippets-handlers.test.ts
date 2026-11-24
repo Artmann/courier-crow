@@ -39,7 +39,8 @@ test('a snippet is added, listed, changed and deleted', async () => {
   const listed = await json(sam, 'GET', base)
   const changed = await json(sam, 'PUT', `${base}/${id}`, {
     name: 'Opener',
-    text: 'Hello {{name}}.'
+    text: 'Hello {{name}}.',
+    updatedAt: (added.body as { updatedAt: string }).updatedAt
   })
   const deleted = await json(chris, 'DELETE', `${base}/${id}`)
   const deletedAgain = await json(chris, 'DELETE', `${base}/${id}`)
@@ -113,14 +114,18 @@ test('a name is needed, unique in the mailbox and at most 60 characters; the tex
 
   await json(chris, 'POST', base, { name: 'Intro', text: 'Hi' })
   const other = await json(chris, 'POST', base, { name: 'Other', text: 'Hi' })
-  const otherId = (other.body as { id: string }).id
+  const { id: otherId, updatedAt } = other.body as { id: string; updatedAt: string }
 
   expect({
     empty: await json(chris, 'POST', base, { name: '   ', text: 'Hi' }),
     longName: await json(chris, 'POST', base, { name: 'n'.repeat(61), text: 'Hi' }),
     longText: await json(chris, 'POST', base, { name: 'Long', text: 'x'.repeat(10_001) }),
     otherMailbox: (await json(chris, 'POST', '/api/mailboxes/billing@acme.dev/snippets', { name: 'Intro', text: 'Hi' })).status,
-    renamedOntoTaken: await json(chris, 'PUT', `${base}/${otherId}`, { name: 'Intro', text: 'Hi' }),
+    renamedOntoTaken: await json(chris, 'PUT', `${base}/${otherId}`, {
+      name: 'Intro',
+      text: 'Hi',
+      updatedAt
+    }),
     taken: await json(chris, 'POST', base, { name: 'Intro', text: 'Hello' })
   }).toEqual({
     empty: { body: { message: 'Give the snippet a name.' }, status: 422 },
@@ -147,7 +152,7 @@ test('a snippet name is taken whatever its case and its runs of spaces', async (
 
   await json(chris, 'POST', base, { name: 'Follow up', text: 'Hi' })
   const other = await json(chris, 'POST', base, { name: 'Other', text: 'Hi' })
-  const otherId = (other.body as { id: string }).id
+  const { id: otherId, updatedAt } = other.body as { id: string; updatedAt: string }
   const spaced = await json(chris, 'POST', base, { name: 'Last  \t try', text: 'Hi' })
 
   expect({
@@ -155,7 +160,8 @@ test('a snippet name is taken whatever its case and its runs of spaces', async (
     otherSpaces: await json(chris, 'POST', base, { name: 'follow    up', text: 'Hello' }),
     renamedOntoTaken: await json(chris, 'PUT', `${base}/${otherId}`, {
       name: 'Follow Up',
-      text: 'Hi'
+      text: 'Hi',
+      updatedAt
     }),
     spacedName: (spaced.body as { name: string }).name
   }).toEqual({
@@ -194,7 +200,8 @@ test('a snippet of another mailbox cannot be changed or deleted through this one
   expect({
     changed: await json(chris, 'PUT', `/api/mailboxes/hello@acme.dev/snippets/${id}`, {
       name: 'Mine',
-      text: 'Hi'
+      text: 'Hi',
+      updatedAt: (added.body as { updatedAt: string }).updatedAt
     }),
     kept: (await json(chris, 'GET', '/api/mailboxes/billing@acme.dev/snippets')).body
   }).toEqual({
@@ -214,7 +221,11 @@ test('people without access to the mailbox can neither read nor write its snippe
 
   expect({
     added: await json(sam, 'POST', '/api/mailboxes/billing@acme.dev/snippets', { name: 'X', text: 'Y' }),
-    changed: await json(sam, 'PUT', `/api/mailboxes/billing@acme.dev/snippets/${id}`, { name: 'X', text: 'Y' }),
+    changed: await json(sam, 'PUT', `/api/mailboxes/billing@acme.dev/snippets/${id}`, {
+      name: 'X',
+      text: 'Y',
+      updatedAt: '2026-01-01T00:00:00.000Z'
+    }),
     deleted: await json(sam, 'DELETE', `/api/mailboxes/billing@acme.dev/snippets/${id}`),
     listed: await json(sam, 'GET', '/api/mailboxes/billing@acme.dev/snippets'),
     stranger: (await json(stranger, 'GET', '/api/mailboxes/billing@acme.dev/snippets')).status
@@ -244,10 +255,44 @@ test('the snippets of an archived mailbox can be read but not changed', async ()
 
   expect({
     added: await json(chris, 'POST', base, { name: 'New', text: 'Hi' }),
-    changed: await json(chris, 'PUT', `${base}/${id}`, { name: 'New', text: 'Hi' }),
+    changed: await json(chris, 'PUT', `${base}/${id}`, {
+      name: 'New',
+      text: 'Hi',
+      updatedAt: (added.body as { updatedAt: string }).updatedAt
+    }),
     deleted: await json(chris, 'DELETE', `${base}/${id}`),
     listed: (await json(chris, 'GET', base)).status
   }).toEqual({ added: archived, changed: archived, deleted: archived, listed: 200 })
+})
+
+test('a change over a version the writer did not see is refused with 409 and changes nothing', async () => {
+  const { json } = await setupOutreach()
+  const base = '/api/mailboxes/hello@acme.dev/snippets'
+  const added = await json(chris, 'POST', base, { name: 'Intro', text: 'Hi' })
+  const { id, updatedAt } = added.body as { id: string; updatedAt: string }
+
+  // Sam changes it first (a moment later, so the time differs); Chris still
+  // has the version he opened.
+  await Bun.sleep(2)
+  await json(sam, 'PUT', `${base}/${id}`, { name: 'Intro', text: 'Hello', updatedAt })
+
+  const stale = await json(chris, 'PUT', `${base}/${id}`, { name: 'Intro', text: 'Hey', updatedAt })
+
+  expect({
+    stale,
+    text: ((await json(chris, 'GET', base)).body as { snippets: { text: string }[] }).snippets.map(
+      (found) => found.text
+    )
+  }).toEqual({
+    stale: {
+      body: {
+        message:
+          'Someone else changed this while you were editing. Reload to see their version, then make your change again.'
+      },
+      status: 409
+    },
+    text: ['Hello']
+  })
 })
 
 test('purge removes the snippets of the mailbox only', async () => {

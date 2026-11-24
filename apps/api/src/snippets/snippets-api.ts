@@ -46,10 +46,12 @@ export class SnippetsApi extends HttpApiGroup.make('snippets').add(
     success: Snippet
   }),
 
+  // updatedAt: the snippet's updatedAt as the writer last read it. When
+  // someone else changed it since, the answer is 409 and nothing changes.
   HttpApiEndpoint.put('updateSnippet', '/api/mailboxes/:address/snippets/:id', {
     error: errors,
     params: { address: Schema.String, id: Schema.String },
-    payload: SnippetBody,
+    payload: Schema.Struct({ ...SnippetBody.fields, updatedAt: Schema.String }),
     success: Snippet
   }),
 

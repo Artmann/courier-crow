@@ -148,7 +148,8 @@ describe('unsaved drafts', () => {
       contact: 'ada@outside.com',
       mailbox: 'hello@acme.dev',
       message: 'Your session expired while you were writing.',
-      note: 'Call in May.'
+      note: 'Call in May.',
+      noteUpdatedAt: '2026-11-20T10:00:00.000Z'
     }
 
     rememberUnsavedNote('x', note)

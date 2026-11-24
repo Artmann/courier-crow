@@ -13,12 +13,13 @@ import { HttpApiBuilder } from 'effect/http-api'
 
 import { Api } from '../api'
 import { ContactQueries } from '../database/contact-queries'
-import type { ContactFilter } from '../database/contact-queries'
+import type { ContactChange, ContactFilter } from '../database/contact-queries'
 import { DirectoryRepository } from '../database/directory-repository'
 import { ReadingQueries } from '../database/reading-queries'
 import { normalizedAddress } from '../database/stored-address'
 import {
   answerFailures as answerFailuresOf,
+  Conflict,
   NotFound,
   Unprocessable
 } from '../http-errors'
@@ -241,17 +242,33 @@ export const ContactsHandlers = HttpApiBuilder.group(
               )
             }
 
-            const contact = yield* findContact(mailbox, params.contactAddress)
+            if (payload.note !== undefined && payload.noteUpdatedAt === undefined) {
+              return yield* Effect.fail(
+                new Unprocessable({ message: outreachMessages.noteWithoutTime })
+              )
+            }
 
-            yield* contacts.saveNote(
-              mailbox,
-              contact.address,
-              {
-                ...(payload.note === undefined ? {} : { note: payload.note }),
-                ...(status === undefined ? {} : { status })
-              },
-              person.email
-            )
+            const contact = yield* findContact(mailbox, params.contactAddress)
+            const change: ContactChange | null =
+              payload.note !== undefined
+                ? {
+                    note: payload.note,
+                    noteUpdatedAt: payload.noteUpdatedAt ?? null,
+                    ...(status === undefined ? {} : { status })
+                  }
+                : status === undefined
+                  ? null
+                  : { status }
+
+            if (
+              change !== null &&
+              (yield* contacts.saveNote(mailbox, contact.address, change, person.email)) ===
+                'changed'
+            ) {
+              return yield* Effect.fail(
+                new Conflict({ message: outreachMessages.changedWhileEditing })
+              )
+            }
 
             return yield* findContact(mailbox, contact.address)
           })

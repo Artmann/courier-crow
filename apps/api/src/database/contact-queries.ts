@@ -30,11 +30,19 @@ export interface ContactSummary {
   // The latest display name their mail gave. Null when it gave none.
   name: string | null
   note: string
+  // When the note was last written; null while it never was. A note is
+  // saved only over this version.
+  noteUpdatedAt: string | null
   receivedCount: number
   sentCount: number
   status: ContactStatus
   wroteFirst: 'contact' | 'mailbox'
 }
+
+// A note always comes with the noteUpdatedAt its writer saw.
+export type ContactChange =
+  | { note: string; noteUpdatedAt: string | null; status?: ContactStatus }
+  | { note?: undefined; status: ContactStatus }
 
 export interface ContactThread {
   id: ThreadId
@@ -67,6 +75,7 @@ interface ContactRow {
   last_sent_at: string | null
   name: string | null
   note: string
+  note_updated_at: string | null
   received_count: number
   sent_count: number
   status: ContactStatus
@@ -84,6 +93,7 @@ function toContact(row: ContactRow): ContactSummary {
     lastSentAt: row.last_sent_at,
     name: row.name,
     note: row.note,
+    noteUpdatedAt: row.note_updated_at,
     receivedCount: row.received_count,
     sentCount: row.sent_count,
     status: row.status,
@@ -169,7 +179,8 @@ function selectContacts(
     summaries AS (
       SELECT contacts.*,
         coalesce(contact_notes.status, 'none') AS status,
-        coalesce(contact_notes.note, '') AS note
+        coalesce(contact_notes.note, '') AS note,
+        contact_notes.note_updated_at AS note_updated_at
       FROM contacts
       LEFT JOIN contact_notes ON contact_notes.mailbox_address = ${options.mailbox}
         AND contact_notes.address = contacts.address
@@ -266,13 +277,15 @@ interface ContactQueriesShape {
     { contacts: readonly ContactSummary[]; nextCursor: string | null },
     Failure
   >
-  // Writes the status, the note or both. What is not given stays.
+  // Writes the note, the status or both. What is not given stays. 'changed'
+  // when the note is no longer the version the writer saw (noteUpdatedAt);
+  // nothing is written then.
   saveNote: (
     mailbox: EmailAddress,
     address: EmailAddress,
-    change: { note?: string; status?: ContactStatus },
+    change: ContactChange,
     person: EmailAddress
-  ) => Effect.Effect<void, Failure>
+  ) => Effect.Effect<'changed' | 'saved', Failure>
   // Removes the party rows of messages that were never saved, once their
   // time is before `before`: at most `limit` of them. Gives how many.
   removeOrphanParties: (before: string, limit: number) => Effect.Effect<number, Failure>
@@ -347,27 +360,51 @@ export class ContactQueries extends Context.Service<
             (
               mailbox: EmailAddress,
               address: EmailAddress,
-              change: { note?: string; status?: ContactStatus },
+              change: ContactChange,
               person: EmailAddress
             ) =>
               Effect.gen(function* () {
                 const now = new Date(yield* Clock.currentTimeMillis).toISOString()
-                const note = change.note ?? null
-                const status = change.status ?? null
 
-                yield* sql`
-                  INSERT INTO contact_notes (
-                    mailbox_address, address, status, note, updated_by, updated_at
-                  ) VALUES (
-                    ${mailbox}, ${address}, ${status ?? 'none'}, ${note ?? ''},
-                    ${person}, ${now}
-                  )
-                  ON CONFLICT (mailbox_address, address) DO UPDATE SET
-                    status = coalesce(${status}, contact_notes.status),
-                    note = coalesce(${note}, contact_notes.note),
-                    updated_by = excluded.updated_by,
-                    updated_at = excluded.updated_at
-                `
+                // One statement: written only while the note is still the
+                // version the writer saw.
+                if (change.note !== undefined) {
+                  const written = yield* sql<{ address: string }>`
+                    INSERT INTO contact_notes (
+                      mailbox_address, address, status, note, note_updated_at,
+                      updated_by, updated_at
+                    ) VALUES (
+                      ${mailbox}, ${address}, 'none', ${change.note}, ${now}, ${person}, ${now}
+                    )
+                    ON CONFLICT (mailbox_address, address) DO UPDATE SET
+                      note = excluded.note,
+                      note_updated_at = excluded.note_updated_at,
+                      updated_by = excluded.updated_by,
+                      updated_at = excluded.updated_at
+                    WHERE contact_notes.note_updated_at IS ${change.noteUpdatedAt}
+                    RETURNING address
+                  `
+
+                  if (written.length === 0) {
+                    return 'changed' as const
+                  }
+                }
+
+                if (change.status !== undefined) {
+                  yield* sql`
+                    INSERT INTO contact_notes (
+                      mailbox_address, address, status, note, updated_by, updated_at
+                    ) VALUES (
+                      ${mailbox}, ${address}, ${change.status}, '', ${person}, ${now}
+                    )
+                    ON CONFLICT (mailbox_address, address) DO UPDATE SET
+                      status = excluded.status,
+                      updated_by = excluded.updated_by,
+                      updated_at = excluded.updated_at
+                  `
+                }
+
+                return 'saved' as const
               })
           ),
 

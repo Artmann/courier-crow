@@ -112,6 +112,38 @@ describe('Snippets page', () => {
     expect(writes(calls)).toEqual(['PUT /api/mailboxes/hello@acme.dev/snippets/s1'])
   })
 
+  it('sends the version it opened and keeps the text when someone else changed the snippet', async () => {
+    const changed =
+      'Someone else changed this while you were editing. Reload to see their version, then make your change again.'
+    const calls = serve((call) =>
+      call.method === 'PUT' ? jsonResponse({ message: changed }, 409) : undefined
+    )
+    const user = userEvent.setup()
+
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Edit Intro' }))
+
+    const form = screen.getByRole('form', { name: 'Edit Intro' })
+    const text = within(form).getByLabelText('Text') as HTMLTextAreaElement
+
+    await user.clear(text)
+    await user.type(text, 'My words')
+    await user.click(within(form).getByRole('button', { name: 'Save' }))
+
+    expect({
+      alert: (await within(form).findByRole('alert')).textContent,
+      sent: calls.filter((call) => call.method === 'PUT').map((call) => call.body),
+      text: (within(screen.getByRole('form', { name: 'Edit Intro' })).getByLabelText(
+        'Text'
+      ) as HTMLTextAreaElement).value
+    }).toEqual({
+      alert: changed,
+      sent: [{ name: 'Intro', text: 'My words', updatedAt: '2026-11-20T10:00:00Z' }],
+      text: 'My words'
+    })
+  })
+
   it('deletes a snippet only after the question', async () => {
     const calls = serve((call) =>
       call.method === 'DELETE' ? new Response(null, { status: 204 }) : undefined

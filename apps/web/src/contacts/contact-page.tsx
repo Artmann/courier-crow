@@ -231,7 +231,8 @@ function NoteField({
     isReadOnly,
     mailbox,
     onSaved,
-    stored: contact.note
+    stored: contact.note,
+    storedAt: contact.noteUpdatedAt
   })
 
   return (

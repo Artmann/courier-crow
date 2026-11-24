@@ -153,8 +153,15 @@ export const SnippetsHandlers = HttpApiBuilder.group(
               ...snippet,
               id: params.id,
               mailbox,
-              person: person.email
+              person: person.email,
+              seen: payload.updatedAt
             })
+
+            if (result === 'changed') {
+              return yield* Effect.fail(
+                new Conflict({ message: outreachMessages.changedWhileEditing })
+              )
+            }
 
             if (result === 'nameTaken') {
               return yield* Effect.fail(

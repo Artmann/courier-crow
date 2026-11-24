@@ -37,6 +37,7 @@ export function contact(overrides: Partial<Contact> = {}): Contact {
     lastSentAt: '2026-11-10T09:00:00Z',
     name: 'Ada Lovelace',
     note: '',
+    noteUpdatedAt: null,
     receivedCount: 1,
     sentCount: 1,
     status: 'replied',

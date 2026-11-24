@@ -160,6 +160,7 @@ function contact(
     lastSentAt: null,
     name: null,
     note: '',
+    noteUpdatedAt: null,
     receivedCount: 0,
     sentCount: 0,
     status: 'none',
@@ -482,28 +483,61 @@ test('saveNote changes only what it is given', async () => {
       const contacts = yield* ContactQueries
 
       yield* send('s1', { to: [ada] }, at(1))
-      yield* contacts.saveNote(hello, ada, { note: 'Met at the fair.' }, chris)
+      yield* contacts.saveNote(hello, ada, { note: 'Met at the fair.', noteUpdatedAt: null }, chris)
       const first = yield* contacts.findContact(hello, ada)
       yield* contacts.saveNote(hello, ada, { status: 'customer' }, chris)
 
       return { first, second: yield* contacts.findContact(hello, ada) }
     })
   )
+  const noteUpdatedAt = Option.getOrThrow(result.first).noteUpdatedAt
 
   expect<unknown>(result).toEqual({
     first: Option.some(
-      contact({ address: ada, lastSentAt: at(1).toISOString(), note: 'Met at the fair.', sentCount: 1 })
+      contact({
+        address: ada,
+        lastSentAt: at(1).toISOString(),
+        note: 'Met at the fair.',
+        noteUpdatedAt: expect.any(String),
+        sentCount: 1
+      })
     ),
+    // A status change leaves the time of the note alone.
     second: Option.some(
       contact({
         address: ada,
         lastSentAt: at(1).toISOString(),
         note: 'Met at the fair.',
+        noteUpdatedAt,
         sentCount: 1,
         status: 'customer'
       })
     )
   })
+})
+
+test('saveNote writes a note only over the version the writer saw', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const contacts = yield* ContactQueries
+
+      yield* send('s1', { to: [ada] }, at(1))
+
+      const first = yield* contacts.saveNote(hello, ada, { note: 'Mine', noteUpdatedAt: null }, chris)
+      const seen = Option.getOrThrow(yield* contacts.findContact(hello, ada)).noteUpdatedAt
+      const stale = yield* contacts.saveNote(hello, ada, { note: 'Theirs', noteUpdatedAt: null }, chris)
+      const current = yield* contacts.saveNote(hello, ada, { note: 'Mine again', noteUpdatedAt: seen }, chris)
+
+      return {
+        current,
+        first,
+        note: Option.getOrThrow(yield* contacts.findContact(hello, ada)).note,
+        stale
+      }
+    })
+  )
+
+  expect(result).toEqual({ current: 'saved', first: 'saved', note: 'Mine again', stale: 'changed' })
 })
 
 test('findContact is none for an address the mailbox has no mail with', async () => {

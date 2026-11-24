@@ -3,6 +3,7 @@ import { Schema } from 'effect'
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from 'effect/http-api'
 
 import {
+  Conflict,
   Forbidden,
   NotFound,
   NotSignedIn,
@@ -10,7 +11,7 @@ import {
   Unprocessable
 } from '../http-errors'
 
-const errors = [NotSignedIn, Forbidden, NotFound, Unprocessable, SomethingWentWrong]
+const errors = [NotSignedIn, Forbidden, NotFound, Conflict, Unprocessable, SomethingWentWrong]
 
 export const Contact = Schema.Struct({
   address: Schema.String,
@@ -20,6 +21,9 @@ export const Contact = Schema.Struct({
   lastSentAt: Schema.NullOr(Schema.String),
   name: Schema.NullOr(Schema.String),
   note: Schema.String,
+  // When the note was last written; null while it never was. A PUT of the
+  // note sends it back.
+  noteUpdatedAt: Schema.NullOr(Schema.String),
   receivedCount: Schema.Number,
   sentCount: Schema.Number,
   status: Schema.Literals(contactStatuses),
@@ -73,12 +77,15 @@ export class ContactsApi extends HttpApiGroup.make('contacts').add(
     })
   }),
 
-  // What is left out stays as it is.
+  // What is left out stays as it is. A note comes with the noteUpdatedAt of
+  // the contact as the writer last read it; when someone else wrote the note
+  // since, the answer is 409 and nothing changes.
   HttpApiEndpoint.put('updateContact', '/api/mailboxes/:address/contacts/:contactAddress', {
     error: errors,
     params: { address: Schema.String, contactAddress: Schema.String },
     payload: Schema.Struct({
       note: Schema.optional(Schema.String),
+      noteUpdatedAt: Schema.optional(Schema.NullOr(Schema.String)),
       status: Schema.optional(Schema.String)
     }),
     success: Contact

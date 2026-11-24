@@ -218,6 +218,9 @@ export type SnippetBody = {
   text: string
 }
 
+// A change of a snippet goes with the updatedAt it was opened with.
+export type SnippetChange = SnippetBody & { updatedAt: string }
+
 export type SnippetPage = {
   nextCursor: string | null
   snippets: Snippet[]
@@ -241,6 +244,9 @@ export type Contact = {
   lastSentAt: string | null
   name: string | null
   note: string
+  // When the note was last written; null while it never was. A save of the
+  // note sends back the one it saw.
+  noteUpdatedAt: string | null
   receivedCount: number
   sentCount: number
   status: ContactStatus
@@ -255,10 +261,10 @@ export type ContactPage = {
   nextCursor: string | null
 }
 
-export type ContactChange = {
-  note?: string
-  status?: ContactStatus
-}
+// A note goes with the noteUpdatedAt of the contact as it was last read.
+export type ContactChange =
+  | { note: string; noteUpdatedAt: string | null }
+  | { status: ContactStatus }
 
 // GET /api/mailboxes/:address/outreach-today: addresses written to for the
 // first time today (UTC).

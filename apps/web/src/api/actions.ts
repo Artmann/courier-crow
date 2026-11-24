@@ -7,6 +7,7 @@ import type {
   OutgoingMessage,
   Snippet,
   SnippetBody,
+  SnippetChange,
   ThreadFlags
 } from './types'
 
@@ -130,7 +131,7 @@ export function updateContact(
 export function updateSnippet(
   address: string,
   id: string,
-  body: SnippetBody
+  body: SnippetChange
 ): Promise<Snippet> {
   return apiFetch<Snippet>(
     `/api/mailboxes/${encodeURIComponent(address)}/snippets/${encodeURIComponent(id)}`,

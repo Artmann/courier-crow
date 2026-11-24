@@ -229,9 +229,14 @@ export const outreachLimits = {
 } as const
 
 export const outreachMessages = {
+  // A snippet or a note was saved over a version the writer did not see.
+  changedWhileEditing:
+    'Someone else changed this while you were editing. Reload to see their version, then make your change again.',
   exportTooLarge:
     'This list has more than 10,000 contacts. Narrow it with a filter or search and export again.',
   noteTooLong: 'A note can be at most 2,000 characters.',
+  noteWithoutTime:
+    'Send noteUpdatedAt with the note: the noteUpdatedAt of the contact as you last read it.',
   snippetNameMissing: 'Give the snippet a name.',
   snippetNameTooLong: 'A snippet name can be at most 60 characters.'
 } as const

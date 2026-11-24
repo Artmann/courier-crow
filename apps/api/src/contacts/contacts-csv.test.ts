@@ -47,6 +47,7 @@ function contact(address: string, overrides: Partial<ContactSummary> = {}): Cont
     lastSentAt: '2026-11-02T09:00:00.000Z',
     name: null,
     note: '',
+    noteUpdatedAt: null,
     receivedCount: 1,
     sentCount: 2,
     status: 'none',

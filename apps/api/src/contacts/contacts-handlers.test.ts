@@ -84,6 +84,7 @@ test('contacts are listed with their summary, filtered and searched', async () =
           lastSentAt: null,
           name: 'Carol',
           note: '',
+          noteUpdatedAt: null,
           receivedCount: 1,
           sentCount: 0,
           status: 'none',
@@ -97,6 +98,7 @@ test('contacts are listed with their summary, filtered and searched', async () =
           lastSentAt: expect.any(String),
           name: 'Bob Stone',
           note: '',
+          noteUpdatedAt: null,
           receivedCount: 1,
           sentCount: 1,
           status: 'none',
@@ -110,6 +112,7 @@ test('contacts are listed with their summary, filtered and searched', async () =
           lastSentAt: expect.any(String),
           name: null,
           note: '',
+          noteUpdatedAt: null,
           receivedCount: 0,
           sentCount: 1,
           status: 'contacted',
@@ -181,6 +184,7 @@ test('a contact is shown with their threads, newest first', async () => {
         lastSentAt: expect.any(String),
         name: 'Ada',
         note: '',
+        noteUpdatedAt: null,
         receivedCount: 1,
         sentCount: 1,
         status: 'none',
@@ -205,15 +209,16 @@ test('the status and the note are saved apart, and checked', async () => {
 
   await sentAt(run, 's1', ['ada@outside.com'], daysAgo(3))
 
-  const noted = await json(chris, 'PUT', path, { note: 'Met at the fair.' })
+  const noted = await json(chris, 'PUT', path, { note: 'Met at the fair.', noteUpdatedAt: null })
   const statused = await json(sam, 'PUT', path, { status: 'not interested' })
 
   expect({
-    longNote: await json(chris, 'PUT', path, { note: 'x'.repeat(2001) }),
+    longNote: await json(chris, 'PUT', path, { note: 'x'.repeat(2001), noteUpdatedAt: null }),
     noted: (noted.body as { note: string; status: string }),
     statused: (statused.body as { note: string; status: string }),
     unknown: await json(chris, 'PUT', '/api/mailboxes/hello@acme.dev/contacts/nobody@outside.com', {
-      note: 'Hi'
+      note: 'Hi',
+      noteUpdatedAt: null
     }),
     wrongStatus: await json(chris, 'PUT', path, { status: 'lead' })
   }).toEqual({
@@ -227,6 +232,46 @@ test('the status and the note are saved apart, and checked', async () => {
     wrongStatus: {
       body: {
         message: '"lead" is not a status. Use none, contacted, replied, interested, not interested or customer.'
+      },
+      status: 422
+    }
+  })
+})
+
+test('a note written over a version the writer did not see is refused with 409', async () => {
+  const { json, run } = await setupOutreach()
+  const path = '/api/mailboxes/hello@acme.dev/contacts/ada@outside.com'
+
+  await sentAt(run, 's1', ['ada@outside.com'], daysAgo(3))
+
+  // Chris and Sam both open the contact before anything was noted.
+  const chrisSaved = await json(chris, 'PUT', path, { note: 'Chris was here.', noteUpdatedAt: null })
+  const samSaved = await json(sam, 'PUT', path, { note: 'Sam was here.', noteUpdatedAt: null })
+  const chrisAgain = await json(chris, 'PUT', path, {
+    note: 'Chris again.',
+    noteUpdatedAt: (chrisSaved.body as { noteUpdatedAt: string }).noteUpdatedAt
+  })
+  const withoutTime = await json(chris, 'PUT', path, { note: 'No time.' })
+
+  expect({
+    chrisAgain: chrisAgain.body,
+    note: ((await json(sam, 'GET', path)).body as { contact: { note: string } }).contact.note,
+    samSaved,
+    withoutTime
+  }).toEqual({
+    chrisAgain: expect.objectContaining({ note: 'Chris again.' }),
+    note: 'Chris again.',
+    samSaved: {
+      body: {
+        message:
+          'Someone else changed this while you were editing. Reload to see their version, then make your change again.'
+      },
+      status: 409
+    },
+    withoutTime: {
+      body: {
+        message:
+          'Send noteUpdatedAt with the note: the noteUpdatedAt of the contact as you last read it.'
       },
       status: 422
     }
@@ -288,6 +333,7 @@ test('the CSV export has the filtered contacts, escaped, as a download', async (
   await sentAt(run, 's1', ['ada@outside.com'], daysAgo(3))
   await json(chris, 'PUT', '/api/mailboxes/hello@acme.dev/contacts/eve@outside.com', {
     note: '+1, call back',
+    noteUpdatedAt: null,
     status: 'interested'
   })
 

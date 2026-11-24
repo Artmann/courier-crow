@@ -26,6 +26,8 @@ export type UnsavedNote = {
   // Why the save failed, as the API or the network said it.
   message: string
   note: string
+  // The version of the note the text was written over.
+  noteUpdatedAt: string | null
 }
 
 type Entry = { draft: UnsavedDraft; kind: 'draft' } | { kind: 'note'; note: UnsavedNote }
@@ -76,19 +78,23 @@ function readEntry(value: unknown): { entry: Entry; key: string } | null {
   const fields = value as Record<string, unknown>
 
   if (fields['kind'] === 'note') {
-    const { contact, key, mailbox, message, note } = fields
+    const { contact, key, mailbox, message, note, noteUpdatedAt } = fields
 
     if (
       typeof contact !== 'string' ||
       typeof key !== 'string' ||
       typeof mailbox !== 'string' ||
       typeof message !== 'string' ||
-      typeof note !== 'string'
+      typeof note !== 'string' ||
+      (noteUpdatedAt !== null && typeof noteUpdatedAt !== 'string')
     ) {
       return null
     }
 
-    return { entry: { kind: 'note', note: { contact, mailbox, message, note } }, key }
+    return {
+      entry: { kind: 'note', note: { contact, mailbox, message, note, noteUpdatedAt } },
+      key
+    }
   }
 
   const { cc, draftId, from, isConflict, key, message, replyToMessageId, subject, text, to } =
@@ -210,7 +216,13 @@ export function rememberUnsaved(key: string, draft: UnsavedDraft) {
 export function rememberUnsavedNote(key: string, note: UnsavedNote) {
   store(key, {
     kind: 'note',
-    note: { contact: note.contact, mailbox: note.mailbox, message: note.message, note: note.note }
+    note: {
+      contact: note.contact,
+      mailbox: note.mailbox,
+      message: note.message,
+      note: note.note,
+      noteUpdatedAt: note.noteUpdatedAt
+    }
   })
 }
 

@@ -101,13 +101,16 @@ interface SnippetQueriesShape {
     { nextCursor: string | null; snippets: readonly Snippet[] },
     Failure
   >
+  // seen: the updatedAt the writer last read. 'changed' when the snippet is
+  // a later version now; nothing is written then.
   updateSnippet: (snippet: {
     id: string
     mailbox: EmailAddress
     name: string
     person: EmailAddress
+    seen: string
     text: string
-  }) => Effect.Effect<'nameTaken' | 'notFound' | 'updated', Failure>
+  }) => Effect.Effect<'changed' | 'nameTaken' | 'notFound' | 'updated', Failure>
 }
 
 export class SnippetQueries extends Context.Service<
@@ -218,6 +221,7 @@ export class SnippetQueries extends Context.Service<
               mailbox: EmailAddress
               name: string
               person: EmailAddress
+              seen: string
               text: string
             }) =>
               Effect.gen(function* () {
@@ -233,7 +237,8 @@ export class SnippetQueries extends Context.Service<
                 }
 
                 // Another rename may take the name between the check and
-                // this update; the unique index refuses it then.
+                // this update; the unique index refuses it then. The update
+                // also needs the snippet to be the version the writer saw.
                 const updated = yield* sql<{ id: string }>`
                   UPDATE OR IGNORE snippets SET
                     name = ${snippet.name},
@@ -241,6 +246,7 @@ export class SnippetQueries extends Context.Service<
                     updated_by = ${snippet.person},
                     updated_at = ${yield* now}
                   WHERE id = ${snippet.id} AND mailbox_address = ${snippet.mailbox}
+                    AND updated_at = ${snippet.seen}
                   RETURNING id
                 `
 
@@ -248,12 +254,19 @@ export class SnippetQueries extends Context.Service<
                   return 'updated' as const
                 }
 
-                const exists = yield* sql<{ id: string }>`
-                  SELECT id FROM snippets
+                const found = yield* sql<{ updated_at: string }>`
+                  SELECT updated_at FROM snippets
                   WHERE id = ${snippet.id} AND mailbox_address = ${snippet.mailbox}
                 `
+                const current = found[0]
 
-                return exists.length > 0 ? ('nameTaken' as const) : ('notFound' as const)
+                if (current === undefined) {
+                  return 'notFound' as const
+                }
+
+                return current.updated_at === snippet.seen
+                  ? ('nameTaken' as const)
+                  : ('changed' as const)
               })
           )
         })

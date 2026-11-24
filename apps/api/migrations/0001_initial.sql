@@ -409,6 +409,9 @@ CREATE TABLE contact_notes (
     status IN ('contacted', 'customer', 'interested', 'none', 'not interested', 'replied')
   ),
   note TEXT NOT NULL DEFAULT '',
+  -- When the note was last written; null while it never was. A note is
+  -- written only over the version the writer saw.
+  note_updated_at TEXT,
   updated_by TEXT,
   updated_at TEXT NOT NULL,
   PRIMARY KEY (mailbox_address, address)

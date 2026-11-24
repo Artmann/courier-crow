@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { updateContact } from '../api/actions'
-import { isSessionReloading, onBeforeSessionReload } from '../api/client'
+import { ApiError, isSessionReloading, onBeforeSessionReload } from '../api/client'
 import type { Contact } from '../api/types'
 import type { SaverStatus } from '../threads/draft-saver'
 import {
@@ -24,8 +24,9 @@ type UseNoteSessionOptions = {
   isReadOnly: boolean
   mailbox: string
   onSaved: (contact: Contact) => void
-  // The note as it is stored.
+  // The note as it is stored, and when it was written.
   stored: string
+  storedAt: string | null
 }
 
 // Keeps the note of a contact safe the way a draft is kept: it saves a short
@@ -38,7 +39,8 @@ export function useNoteSession({
   isReadOnly,
   mailbox,
   onSaved,
-  stored
+  stored,
+  storedAt
 }: UseNoteSessionOptions) {
   const recoveryKey = noteRecoveryKey(mailbox, contact)
   const [recovered] = useState(() => (isReadOnly ? undefined : readUnsavedNote(recoveryKey)))
@@ -48,6 +50,10 @@ export function useNoteSession({
     message: null,
     value: 'idle'
   })
+  // The version of the note the text in the field is written over: kept
+  // text keeps the one it was written over, so it never overwrites a change
+  // made since without a word.
+  const seen = useRef(recovered === undefined ? storedAt : recovered.noteUpdatedAt)
   const [saver] = useState(
     () =>
       new NoteSaver({
@@ -62,7 +68,23 @@ export function useNoteSession({
           }
         },
         save: async (text) => {
-          onSaved(await updateContact(mailbox, contact, { note: text }))
+          try {
+            const updated = await updateContact(mailbox, contact, {
+              note: text,
+              noteUpdatedAt: seen.current
+            })
+
+            seen.current = updated.noteUpdatedAt
+            onSaved(updated)
+          } catch (error) {
+            // Someone else changed the note: the text stays in the field,
+            // but it is not kept for later, so a reload shows their version.
+            if (error instanceof ApiError && error.status === 409) {
+              forgetUnsaved(recoveryKey)
+            }
+
+            throw error
+          }
         }
       })
   )
@@ -76,7 +98,13 @@ export function useNoteSession({
     }
 
     function keep(message: string) {
-      rememberUnsavedNote(recoveryKey, { contact, mailbox, message, note: saver.note })
+      rememberUnsavedNote(recoveryKey, {
+        contact,
+        mailbox,
+        message,
+        note: saver.note,
+        noteUpdatedAt: seen.current
+      })
     }
 
     // An expired session reloads the page, and the page does not ask to stay:
@@ -107,6 +135,10 @@ export function useNoteSession({
       // The last save. If it fails the text is kept, and the page offers it
       // again.
       saver.disposeAndFlush().catch((error: unknown) => {
+        if (error instanceof ApiError && error.status === 409) {
+          return
+        }
+
         keep(error instanceof Error ? error.message : 'The note could not be saved. Try again.')
       })
     }

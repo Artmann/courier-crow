@@ -69,6 +69,7 @@ The owner asked to build without design questions, so every choice below is my c
 | Contact not found | `<address> has not written to or been written from this mailbox.` |
 | Unfilled placeholder on send | `This message still contains {{firstName}}. Send it anyway?` |
 | Export too large | `This list has more than 10,000 contacts. Narrow it with a filter or search and export again.` |
+| Snippet or note changed by someone else since it was opened (409; the `PUT` sends the `updatedAt` of the snippet, or the `noteUpdatedAt` of the contact, it last read) | `Someone else changed this while you were editing. Reload to see their version, then make your change again.` |
 
 ## Verification
 

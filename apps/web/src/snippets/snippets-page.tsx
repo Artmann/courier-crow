@@ -222,7 +222,7 @@ function SnippetForm({
     mutationFn: (body: SnippetBody) =>
       snippet === undefined
         ? createSnippet(address, body)
-        : updateSnippet(address, snippet.id, body),
+        : updateSnippet(address, snippet.id, { ...body, updatedAt: snippet.updatedAt }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['snippets', address] })
       onDone()

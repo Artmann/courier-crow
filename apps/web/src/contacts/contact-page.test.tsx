@@ -31,8 +31,11 @@ const me = meWith([
   { address: 'old@acme.dev', state: 'archived', unreadCount: 0 }
 ])
 
+// When the note was written, as the page read it.
+const seenNote = '2026-11-20T10:00:00.000Z'
+
 const details = {
-  contact: contact({ note: 'Met at the fair.' }),
+  contact: contact({ note: 'Met at the fair.', noteUpdatedAt: seenNote }),
   threads: [
     { id: 't2', isRead: false, lastMessageAt: '2026-11-12T09:00:00Z', subject: 'Re: Hello' },
     { id: 't1', isRead: true, lastMessageAt: '2026-11-10T09:00:00Z', subject: 'Hello' }
@@ -123,12 +126,12 @@ describe('Contact page', () => {
     })
     expect(
       calls.filter((call) => call.method === 'PUT').map((call) => call.body)
-    ).toEqual([{ status: 'interested' }, { note: 'Met at the fair. Call in May.' }])
+    ).toEqual([{ status: 'interested' }, { note: 'Met at the fair. Call in May.', noteUpdatedAt: seenNote }])
   })
 
   it('keeps a note that could not be saved and says why', async () => {
     serve((change) =>
-      change.note === undefined
+      !('note' in change)
         ? jsonResponse({ ...details.contact, ...change })
         : jsonResponse({ message: 'A note can be at most 2,000 characters.' }, 422)
     )
@@ -165,14 +168,14 @@ describe('Contact page', () => {
 
     await waitFor(() => {
       expect(calls.filter((call) => call.method === 'PUT').map((call) => call.body)).toEqual([
-        { note: 'Met at the fair. Call in May.' }
+        { note: 'Met at the fair. Call in May.', noteUpdatedAt: seenNote }
       ])
     })
   })
 
   it('keeps note text whose last save failed and offers it when the contact opens again', async () => {
     serve((change) =>
-      change.note === undefined
+      !('note' in change)
         ? jsonResponse({ ...details.contact, ...change })
         : jsonResponse({ message: 'The server is busy. Try again in a minute.' }, 503)
     )
@@ -211,7 +214,7 @@ describe('Contact page', () => {
     expect({
       alert: screen.queryByRole('alert'),
       saved: calls.filter((call) => call.method === 'PUT').map((call) => call.body)
-    }).toEqual({ alert: null, saved: [{ note: 'Met at the fair. Call in May.' }] })
+    }).toEqual({ alert: null, saved: [{ note: 'Met at the fair. Call in May.', noteUpdatedAt: seenNote }] })
   })
 
   it('keeps the note when an expired session reloads the page, and offers it after the reload', async () => {
@@ -260,8 +263,50 @@ describe('Contact page', () => {
 
     await waitFor(() => {
       expect(calls.filter((call) => call.method === 'PUT').map((call) => call.body)).toEqual([
-        { note: 'Met at the fair. Call in May.' }
+        { note: 'Met at the fair. Call in May.', noteUpdatedAt: seenNote }
       ])
+    })
+  })
+
+  it('sends the version of the note it saw, and keeps the text when someone else changed it', async () => {
+    const changed =
+      'Someone else changed this while you were editing. Reload to see their version, then make your change again.'
+    let saves = 0
+    const calls = serve((change) => {
+      saves += 1
+
+      return saves === 1
+        ? jsonResponse({ ...details.contact, ...change, noteUpdatedAt: '2026-11-24T10:00:00.000Z' })
+        : jsonResponse({ message: changed }, 409)
+    })
+    const user = userEvent.setup()
+
+    renderPage()
+
+    const note = (await screen.findByLabelText('Note')) as HTMLTextAreaElement
+
+    await user.type(note, ' One.')
+    await user.tab()
+    await waitFor(() => {
+      expect(screen.getByRole('status', { name: 'Note status' }).textContent).toEqual('Saved')
+    })
+    await user.type(note, ' Two.')
+    await user.tab()
+
+    await waitFor(() => {
+      expect(screen.getByRole('status', { name: 'Note status' }).textContent).toEqual(
+        `Not saved. ${changed}`
+      )
+    })
+    expect({
+      sent: calls.filter((call) => call.method === 'PUT').map((call) => call.body),
+      value: note.value
+    }).toEqual({
+      sent: [
+        { note: 'Met at the fair. One.', noteUpdatedAt: '2026-11-20T10:00:00.000Z' },
+        { note: 'Met at the fair. One. Two.', noteUpdatedAt: '2026-11-24T10:00:00.000Z' }
+      ],
+      value: 'Met at the fair. One. Two.'
     })
   })
 
