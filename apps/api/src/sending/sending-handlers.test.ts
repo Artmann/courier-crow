@@ -18,6 +18,7 @@ import { ReadingQueries } from '../database/reading-queries'
 import { SendingQueries } from '../database/sending-queries'
 import { seedExampleDirectory, TestDatabase } from '../database/test-database'
 import { ThreadRepository } from '../database/thread-repository'
+import { TransactionalQueries } from '../database/transactional-queries'
 import type { Caller } from '../identity/identity'
 import { receiveMail } from '../receiving/receive-mail'
 import { RawMailStore, RawMailStoreMemory } from '../storage/raw-mail-store'
@@ -40,7 +41,8 @@ const baseLayer = Layer.mergeAll(
   RawMailStoreMemory,
   ReadingQueries.layer,
   SendingQueries.layer,
-  ThreadRepository.layer
+  ThreadRepository.layer,
+  TransactionalQueries.layer
 ).pipe(Layer.provideMerge(TestDatabase))
 
 type Base = Layer.Success<typeof baseLayer>

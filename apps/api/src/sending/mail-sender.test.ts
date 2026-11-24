@@ -92,6 +92,43 @@ test('the binding gets the message as the builder describes it', async () => {
   ])
 })
 
+test('an app message goes with its HTML, its Reply-To and the bare sender address', async () => {
+  const received: unknown[] = []
+
+  await sendWith(
+    fakeBinding((message) => {
+      received.push(message)
+
+      return Promise.resolve({ messageId: 'abc@acme.dev' })
+    }),
+    {
+      attachments: [],
+      cc: [],
+      from: { address: decodeEmail('no-reply@acme.dev'), name: '' },
+      html: '<p>Hi</p>',
+      inReplyTo: null,
+      references: [],
+      replyTo: decodeEmail('hello@acme.dev'),
+      subject: 'Hello',
+      text: '',
+      to: [decodeEmail('sam@lee.co')]
+    }
+  )
+
+  expect(received).toEqual([
+    {
+      attachments: [],
+      cc: [],
+      from: 'no-reply@acme.dev',
+      headers: {},
+      html: '<p>Hi</p>',
+      replyTo: 'hello@acme.dev',
+      subject: 'Hello',
+      to: ['sam@lee.co']
+    }
+  ])
+})
+
 test('a new message has no threading headers and never sets Message-ID', async () => {
   const received: Record<string, unknown>[] = []
 

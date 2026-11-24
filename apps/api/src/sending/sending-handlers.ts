@@ -8,6 +8,7 @@ import {
   sendLimits,
   sentSizeInBytes,
   stripControlCharacters,
+  stuckAfterMilliseconds,
   tooLargeMessage
 } from '@mailbox/core'
 import type { Draft, MessageId, ThreadId } from '@mailbox/core'
@@ -43,8 +44,6 @@ import {
 } from './outgoing-message'
 
 const maxFilenameLength = 255
-// A message queued this long has a send that never finished.
-const stuckAfterMilliseconds = 5 * 60_000
 
 const attachmentMissing =
   'One of the attachments could not be found. Upload it again.'

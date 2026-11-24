@@ -15,6 +15,27 @@ interface NoticeInput {
   to: readonly string[]
 }
 
+// How the one who sent the message sends it again: a person with Retry in a
+// mailbox, an app by sending with the same idempotency key.
+type SentBy = 'app' | 'person'
+
+const advice = {
+  app: {
+    dailyLimit:
+      "Cloudflare's daily sending limit for this account is reached. Send it again tomorrow with the same idempotencyKey, or ask Cloudflare to raise the limit.",
+    rateLimit:
+      'Cloudflare is limiting how fast this account can send. Wait a minute and send it again with the same idempotencyKey.',
+    refused: 'Send it again with the same idempotencyKey to retry.',
+    uncertain: 'Check with the recipient before sending it again with allowDuplicate.'
+  },
+  person: {
+    dailyLimit: dailyLimitMessage,
+    rateLimit: rateLimitMessage,
+    refused: 'It is saved under Failed. Open it and choose Retry.',
+    uncertain: 'Check with the recipient before sending it again.'
+  }
+} as const
+
 // "sam@lee.co", or "sam@lee.co and 2 more".
 function recipientLabel(message: NoticeInput): string {
   const everyone = [...message.to, ...message.cc]
@@ -25,26 +46,32 @@ function recipientLabel(message: NoticeInput): string {
     : `${everyone[0]} and ${others} more`
 }
 
-// What to tell the person about a message that failed. Null for the others.
-// The send and retry answers and the thread view all use this one text.
-export function failureNotice(message: NoticeInput): string | null {
+// What to tell the sender about a message that failed. Null for the others.
+// The send and retry answers, the thread view and an app's log all use this
+// one text.
+export function failureNotice(
+  message: NoticeInput,
+  sentBy: SentBy = 'person'
+): string | null {
   if (message.state !== 'failed') {
     return null
   }
 
+  const texts = advice[sentBy]
+
   if (message.isOutcomeUncertain) {
-    return `We could not confirm that the message to ${recipientLabel(message)} was sent. Check with the recipient before sending it again.`
+    return `We could not confirm that the message to ${recipientLabel(message)} was sent. ${texts.uncertain}`
   }
 
   const reason = message.failureReason ?? 'the reason is unknown'
 
   if (reason === dailyLimitReason) {
-    return dailyLimitMessage
+    return texts.dailyLimit
   }
 
   if (reason === rateLimitReason) {
-    return rateLimitMessage
+    return texts.rateLimit
   }
 
-  return `The message to ${recipientLabel(message)} was not sent: ${reason}. It is saved under Failed. Open it and choose Retry.`
+  return `The message to ${recipientLabel(message)} was not sent: ${reason}. ${texts.refused}`
 }

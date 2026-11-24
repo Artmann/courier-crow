@@ -9,9 +9,13 @@ export interface OutgoingMail {
     filename: string
   }[]
   cc: readonly EmailAddress[]
+  // An empty name sends the bare address.
   from: { address: EmailAddress; name: string }
+  // Only mail sent by apps has HTML. People's mail is plain text.
+  html?: string
   inReplyTo: string | null
   references: readonly string[]
+  replyTo?: EmailAddress
   subject: string
   text: string
   to: readonly EmailAddress[]
@@ -233,10 +237,18 @@ export const MailSenderCloudflare = (
               ...(mail.to.length === 0
                 ? { cc: [...mail.cc] }
                 : { cc: [...mail.cc], to: [...mail.to] }),
-              from: { email: mail.from.address, name: mail.from.name },
+              from:
+                mail.from.name === ''
+                  ? mail.from.address
+                  : { email: mail.from.address, name: mail.from.name },
               headers: threadingHeaders(mail),
+              ...(mail.html === undefined ? {} : { html: mail.html }),
+              ...(mail.replyTo === undefined ? {} : { replyTo: mail.replyTo }),
               subject: mail.subject,
-              text: mail.text
+              // The binding wants HTML or text. Empty text goes as none.
+              ...(mail.text === '' && mail.html !== undefined
+                ? {}
+                : { text: mail.text })
             }),
           catch: classify
         }).pipe(

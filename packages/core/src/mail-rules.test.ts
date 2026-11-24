@@ -14,6 +14,7 @@ describe('sendLimits', () => {
   test('are the limits of the sending service and the store', () => {
     expect(sendLimits).toEqual({
       attachmentCount: 32,
+      htmlBytes: 500_000,
       recipientCount: 50,
       sizeInBytes: 25 * 1024 * 1024,
       subjectLength: 1000,

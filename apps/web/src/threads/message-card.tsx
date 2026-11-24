@@ -1,3 +1,4 @@
+import { stuckAfterMilliseconds } from '@mailbox/core/mail-rules'
 import { Button, cn, Dialog } from '@mailbox/ui'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { useState } from 'react'
@@ -447,10 +448,8 @@ function FailedActions({
   )
 }
 
-// A send that has not finished after this long most likely never will. The
-// API refuses to give up on a message any sooner.
-const stuckAfterMilliseconds = 5 * 60_000
-
+// A send that has not finished after stuckAfterMilliseconds most likely never
+// will. The API refuses to give up on a message any sooner.
 function isSendingTooLong(message: Message, now: Date): boolean {
   if (message.queuedAt === undefined || message.queuedAt === null) {
     return false

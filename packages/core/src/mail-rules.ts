@@ -8,11 +8,17 @@ export const mebibyte = 1024 * 1024
 // message. sizeInBytes is the size as sent: attachments count base64-encoded.
 export const sendLimits = {
   attachmentCount: 32,
+  // The HTML of a message an app sends.
+  htmlBytes: 500_000,
   recipientCount: 50,
   sizeInBytes: 25 * mebibyte,
   subjectLength: 1000,
   textBytes: 500_000
 } as const
+
+// A send that has been queued this long never finished. It counts as failed,
+// and as possibly sent.
+export const stuckAfterMilliseconds = 5 * 60_000
 
 // An address as the API and the web app accept it: something, an @, and a
 // domain with a dot, without spaces.

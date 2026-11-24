@@ -8,11 +8,13 @@ import { DirectoryRepository } from './database/directory-repository'
 import { ReadingQueries } from './database/reading-queries'
 import { SendingQueries } from './database/sending-queries'
 import { ThreadRepository } from './database/thread-repository'
+import { TransactionalQueries } from './database/transactional-queries'
 import { Identity } from './identity/identity'
 import { ReadingHandlers } from './reading/reading-handlers'
 import { MailSender } from './sending/mail-sender'
 import { SendingHandlers } from './sending/sending-handlers'
 import { RawMailStore } from './storage/raw-mail-store'
+import { TransactionalHandlers } from './transactional/transactional-handlers'
 
 // What the handlers of every group read from.
 export type ApiServices =
@@ -23,6 +25,7 @@ export type ApiServices =
   | ReadingQueries
   | SendingQueries
   | ThreadRepository
+  | TransactionalQueries
 
 export const badRequestMessage =
   'That request is not valid. Check the address and try again.'
@@ -60,6 +63,7 @@ export function makeWebHandler<Failure>(
     Layer.provide(AdministrationHandlers),
     Layer.provide(ReadingHandlers),
     Layer.provide(SendingHandlers),
+    Layer.provide(TransactionalHandlers),
     Layer.provide(services)
   )
 

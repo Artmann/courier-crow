@@ -11,6 +11,7 @@ import { DirectoryRepository } from './database/directory-repository'
 import { ReadingQueries } from './database/reading-queries'
 import { SendingQueries } from './database/sending-queries'
 import { ThreadRepository } from './database/thread-repository'
+import { TransactionalQueries } from './database/transactional-queries'
 import { somethingWentWrongMessage } from './http-errors'
 import { IdentityAccess } from './identity/access-jwt'
 import { sweepAbandonedUploads } from './maintenance/sweep-uploads'
@@ -106,7 +107,8 @@ export const productionLayers: WorkerLayers = {
       RawMailStoreR2(environment.MAIL_STORE),
       ReadingQueries.layer,
       SendingQueries.layer,
-      ThreadRepository.layer
+      ThreadRepository.layer,
+      TransactionalQueries.layer
     ).pipe(Layer.provide(databaseLayer(environment)))
 }
 
