@@ -150,6 +150,11 @@ export interface MxRecord {
 }
 
 export interface CloudflareShape {
+  // The domain an Access application has, as Cloudflare reads it back. None
+  // when it has none or is gone.
+  accessApplicationDomain: (
+    application: string
+  ) => Effect.Effect<Option.Option<string>, CloudflareError>
   // None when there is no Access application on this hostname.
   accessApplicationSettings: (
     hostname: string
@@ -284,6 +289,9 @@ export interface CloudflareFakeOptions {
   teamDomain?: string
   // Applications that have the bypass policy "Mailbox unsubscribe" already.
   unsubscribePolicyApplicationIds?: readonly string[]
+  // The domain Cloudflare gives an unsubscribe application it creates.
+  // <hostname>/u/* when not given.
+  createdUnsubscribeDomain?: string
   // Names of Workers that exist already.
   workers?: readonly string[]
 }
@@ -548,6 +556,17 @@ export function CloudflareFake(
   return Layer.succeed(
     Cloudflare,
     Cloudflare.of({
+      accessApplicationDomain: (application) =>
+        call(
+          'accessApplicationDomain',
+          application,
+          () =>
+            Option.fromNullishOr(
+              [...applications.entries()].find(([, found]) => found.id === application)?.[0]
+            ),
+          accessFailure
+        ),
+
       accessApplicationSettings: (hostname) =>
         call(
           'accessApplicationSettings',
@@ -662,7 +681,7 @@ export function CloudflareFake(
             id: nextId('application')
           }
 
-          applications.set(unsubscribeDomain(hostname), created)
+          applications.set(options.createdUnsubscribeDomain ?? unsubscribeDomain(hostname), created)
 
           return created
         }),

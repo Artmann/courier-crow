@@ -204,6 +204,9 @@ test('creates the unsubscribe application on the path, lets everyone through it,
   const layer = cloudflareWith(
     {
       'DELETE /accounts/acct/access/apps/app-u': { body: { result: { id: 'app-u' } } },
+      'GET /accounts/acct/access/apps/app-u': {
+        body: { result: { domain: 'mail.acme.dev/u/*', id: 'app-u' } }
+      },
       'POST /accounts/acct/access/apps': {
         body: { result: { aud: 'audience-u', domain: 'mail.acme.dev/u/*', id: 'app-u' } }
       },
@@ -211,6 +214,11 @@ test('creates the unsubscribe application on the path, lets everyone through it,
     },
     sent
   )
+
+  const domain = await use(layer, (cloudflare) => cloudflare.accessApplicationDomain('app-u'))
+
+  expect(domain).toEqual(Option.some('mail.acme.dev/u/*'))
+  sent.length = 0
 
   await use(layer, (cloudflare) =>
     Effect.gen(function* () {

@@ -8,6 +8,7 @@ import { checkBundle, readAppVersion, writeBuildConfig } from './build-config'
 import {
   Cloudflare,
   CloudflareError,
+  unsubscribeDomain,
   unsubscribePolicyName
 } from './cloudflare/cloudflare-client'
 import type { Zone } from './cloudflare/cloudflare-client'
@@ -622,9 +623,24 @@ export function deploy(
             // stops in between leaves an application that lets nobody in;
             // the next plan sees it and adds the policy.
             case 'OpenUnsubscribePage': {
+              const isNew = change.applicationId === null
               const applicationId =
                 change.applicationId ??
                 (yield* cloudflare.createUnsubscribeApplication(change.hostname)).id
+              const domain = yield* cloudflare.accessApplicationDomain(applicationId)
+              const got = Option.getOrElse(domain, () => 'no domain')
+
+              // The bypass policy opens whatever the application covers, so
+              // it goes only on an application for exactly <hostname>/u/*.
+              if (got !== unsubscribeDomain(change.hostname)) {
+                if (isNew) {
+                  yield* skipGone(cloudflare.deleteAccessApplication(applicationId))
+                }
+
+                return yield* new DeployFailed({
+                  message: `Cloudflare did not create the unsubscribe page as a path-only application (got ${printable(got)}). Nothing was opened. This needs a fix in mailbox; series can still unsubscribe by mail.`
+                })
+              }
 
               return yield* cloudflare.createAccessPolicy(applicationId, {
                 decision: 'bypass',

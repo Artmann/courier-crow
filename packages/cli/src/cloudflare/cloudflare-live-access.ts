@@ -116,6 +116,7 @@ export function accessMethods(
   api: LiveApi
 ): Pick<
   CloudflareShape,
+  | 'accessApplicationDomain'
   | 'accessApplicationSettings'
   | 'accessPolicies'
   | 'accessPolicyEmails'
@@ -159,6 +160,19 @@ export function accessMethods(
       .pipe(Effect.map((page) => page.result))
 
   return {
+    // GET /accounts/:account/access/apps/:app
+    accessApplicationDomain: (applicationId) =>
+      readApplication(applicationId).pipe(
+        Effect.map((record) =>
+          typeof record['domain'] === 'string' ? Option.some(record['domain']) : Option.none()
+        ),
+        Effect.catchIf(
+          (error) => error.kind === 'notFound',
+          () => Effect.succeed(Option.none<string>())
+        ),
+        Effect.mapError(accessError)
+      ),
+
     // GET /accounts/:account/access/apps?domain=<hostname>&exact=true, then
     // GET /accounts/:account/access/apps/:app for its settings.
     accessApplicationSettings: (hostname) =>

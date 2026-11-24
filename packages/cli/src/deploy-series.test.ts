@@ -234,6 +234,25 @@ test('an unsubscribe application without its bypass policy gets the policy, not 
   ).toEqual(['createAccessPolicy application-u Mailbox unsubscribe'])
 })
 
+test('an unsubscribe application Cloudflare made for more than the path is deleted, and nothing is opened', async () => {
+  const { calls, inspect, run } = setup({
+    api: {
+      seriesProviderKey: true,
+      state: Option.some(deployedState(withShop)),
+      version: Option.some(appVersion)
+    },
+    cloudflare: { ...settled, createdUnsubscribeDomain: `${hostname}/*` }
+  })
+  const error = await Effect.runPromise(Effect.flip(run(withSeries)))
+
+  expect(error.message).toEqual(
+    `Cloudflare did not create the unsubscribe page as a path-only application (got ${hostname}/*). Nothing was opened. This needs a fix in mailbox; series can still unsubscribe by mail.`
+  )
+  expect(inspect.applications?.has(`${hostname}/*`)).toEqual(false)
+  expect(inspect.policies?.some((policy) => policy.name === 'Mailbox unsubscribe')).toEqual(false)
+  expect(calls.filter((line) => line.startsWith('createAccessPolicy'))).toEqual([])
+})
+
 test('a deployment without series never looks for the unsubscribe application', async () => {
   const { calls, run } = setup({
     api: { state: Option.some(deployedState(withShop)), version: Option.some(appVersion) },
