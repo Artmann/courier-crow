@@ -243,6 +243,13 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
     }
   }
 
+  for (const address of plan.purgingMailboxes ?? []) {
+    addLine(
+      domainOf(address),
+      `! ${address} is being purged. Run mailbox purge ${address} again to finish.`
+    )
+  }
+
   const peopleLines: string[] = []
 
   for (const change of plan.mail) {

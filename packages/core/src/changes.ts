@@ -159,14 +159,15 @@ export function planChanges(
       domain: mailbox.domain
     }))
 
-  // A mailbox that is being purged is planned as a restore too, so deploy
-  // shows the API's answer: it cannot be restored until the purge finishes.
-  const restoreMailboxes = desired.mailboxes
-    .filter((mailbox) => {
-      const state = currentMailboxes.get(mailbox.address)?.state
+  // A mailbox that is being purged gets no changes at all: the CLI shows it
+  // and blocks a deploy that has it in the config until the purge finishes.
+  const isPurging = (address: EmailAddress) =>
+    currentMailboxes.get(address)?.state === 'purging'
 
-      return state === 'archived' || state === 'purging'
-    })
+  const restoreMailboxes = desired.mailboxes
+    .filter(
+      (mailbox) => currentMailboxes.get(mailbox.address)?.state === 'archived'
+    )
     .map((mailbox) => ({
       _tag: 'RestoreMailbox' as const,
       address: mailbox.address
@@ -176,6 +177,10 @@ export function planChanges(
   // mailbox keeps the access of people who are still in the config, so its
   // mail stays readable; only removing a person takes access away.
   const grantAccess = desired.mailboxes.flatMap((mailbox) => {
+    if (isPurging(mailbox.address)) {
+      return []
+    }
+
     const existing = new Set<string>(
       currentMailboxes.get(mailbox.address)?.people ?? []
     )
@@ -191,6 +196,10 @@ export function planChanges(
 
   const revokeCandidates = [
     ...desired.mailboxes.flatMap((mailbox) => {
+      if (isPurging(mailbox.address)) {
+        return []
+      }
+
       const wanted = new Set<string>(mailbox.people)
 
       return (currentMailboxes.get(mailbox.address)?.people ?? [])

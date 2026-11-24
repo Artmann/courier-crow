@@ -459,10 +459,11 @@ test('restores an archived mailbox with a changed people list', () => {
   ])
 })
 
-test('plans a restore for a mailbox that is being purged and is in the config again, and nothing when it is not', () => {
+test('plans nothing for a mailbox that is being purged, whether it is in the config or not', () => {
   const current = currentFrom(desired, {
     mailboxes: currentFrom(desired).mailboxes.map((mailbox) => ({
       ...mailbox,
+      people: mailbox.address === 'hello@acme.dev' ? [] : mailbox.people,
       state:
         mailbox.address === 'hello@acme.dev'
           ? ('purging' as const)
@@ -476,9 +477,7 @@ test('plans a restore for a mailbox that is being purged and is in the config ag
     )
   }
 
-  expect<unknown>(planChanges(desired, current)).toEqual([
-    { _tag: 'RestoreMailbox', address: 'hello@acme.dev' }
-  ])
+  expect<unknown>(planChanges(desired, current)).toEqual([])
   expect<unknown>(planChanges(withoutHello, current)).toEqual([])
 })
 

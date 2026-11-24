@@ -22,7 +22,11 @@ import {
   setPeoplePolicy
 } from './cloudflare/first-run'
 import { MailboxApi, MailboxApiError } from './mailbox-api'
-import { buildPlan, missingPermissionMessage } from './plan'
+import {
+  buildPlan,
+  missingPermissionMessage,
+  purgingInConfigMessage
+} from './plan'
 import type { DeployPlan } from './plan'
 import { accountPermissions } from './permissions'
 import { printable } from './printable'
@@ -99,6 +103,21 @@ function batches(changes: readonly Change[]): Change[][] {
   }
 
   return result
+}
+
+// A mailbox in the config that is being purged can neither be restored nor
+// finished by a deploy. Nothing is changed until the person decides.
+function blockPurgingInConfig(plan: DeployPlan, config: MailConfig) {
+  const wanted = new Set<string>(
+    desiredState(config).mailboxes.map((mailbox) => mailbox.address)
+  )
+  const blocked = (plan.purgingMailboxes ?? []).find((address) =>
+    wanted.has(address)
+  )
+
+  return blocked === undefined
+    ? Effect.void
+    : Effect.fail(new DeployBlocked({ message: purgingInConfigMessage(blocked) }))
 }
 
 // Changes that take mail access away.
@@ -208,6 +227,7 @@ export function deploy(
     const first = yield* buildPlan(config, planOptions)
 
     yield* terminal.print(renderPlan(first, config))
+    yield* blockPurgingInConfig(first, config)
 
     if (isEmpty(first)) {
       return { applied: false, plan: first, warnings }
@@ -354,6 +374,7 @@ export function deploy(
 
         yield* terminal.print(credentialsRecreatedMessage)
         yield* terminal.print(renderPlan(plan, config))
+        yield* blockPurgingInConfig(plan, config)
 
         if (!(yield* confirmed)) {
           yield* terminal.print(

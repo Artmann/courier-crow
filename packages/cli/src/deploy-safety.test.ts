@@ -942,6 +942,82 @@ test('prints the plan before the first change', async () => {
   expect(printed).toBeLessThan(firstWrite)
 })
 
+// --- 20. a mailbox that is being purged ---------------------------------------
+
+function withPurging(address: string): CurrentState {
+  return {
+    ...deployed,
+    mailboxes: [
+      ...deployed.mailboxes.map((mailbox) =>
+        mailbox.address === address
+          ? { ...mailbox, people: [], state: 'purging' as const }
+          : mailbox
+      ),
+      ...(deployed.mailboxes.some((mailbox) => mailbox.address === address)
+        ? []
+        : [
+            {
+              address: Schema.decodeUnknownSync(EmailAddress)(address),
+              domain,
+              people: [],
+              state: 'purging' as const
+            }
+          ])
+    ]
+  }
+}
+
+const settled = {
+  accessApplications: { [hostname]: { audience: 'a', id: 'application-0' } },
+  accessPolicyEmails: [chris, sam],
+  domains: settledDomains
+}
+
+test('shows a mailbox that is being purged and plans nothing for it', async () => {
+  const { calls, run } = world({
+    api: { state: Option.some(withPurging('old@acme.dev')), version: Option.some(appVersion) },
+    cloudflare: settled,
+    logTerminal: true
+  })
+  const result = await Effect.runPromise(run(config))
+
+  expect(result.plan.mail).toEqual([])
+  expect(calls.find((line) => line.startsWith('acme.dev'))).toEqual(
+    'acme.dev\n  ! old@acme.dev is being purged. Run mailbox purge old@acme.dev again to finish.'
+  )
+  expect(calls.some((line) => line.startsWith('applyChanges'))).toEqual(false)
+})
+
+test('blocks a deploy before any change when a mailbox in the config is being purged', async () => {
+  const { calls, run } = world({
+    api: {
+      state: Option.some({
+        ...withPurging('hello@acme.dev'),
+        people: [...deployed.people, { email: old, name: 'Old' }]
+      }),
+      version: Option.some(appVersion)
+    },
+    cloudflare: settled,
+    logTerminal: true
+  })
+  const error = await Effect.runPromise(Effect.flip(run(config)))
+
+  expect(error).toEqual(
+    new DeployBlocked({
+      message:
+        'hello@acme.dev is in mail.config.ts but is being purged. Finish the purge with mailbox purge hello@acme.dev, or remove it from the config.'
+    })
+  )
+  expect(
+    calls.filter(
+      (line) =>
+        line.startsWith('applyChanges') ||
+        line.startsWith('revokeAccessSessions') ||
+        line.startsWith('update')
+    )
+  ).toEqual([])
+})
+
 test('names the zone permissions when deleting a routing rule is forbidden', async () => {
   const { run } = world({
     cloudflare: {

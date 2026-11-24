@@ -44,8 +44,15 @@ export interface DeployPlan {
   // People the app has now, so a removal can show the name.
   currentPeople: readonly { email: EmailAddress; name: string }[]
   mail: readonly Change[]
+  // Mailboxes that `mailbox purge` started deleting and has not finished.
+  // Absent when there are none.
+  purgingMailboxes?: readonly EmailAddress[]
   // Empty unless the app is deployed.
   resources: readonly AppResource[]
+}
+
+export function purgingInConfigMessage(address: EmailAddress): string {
+  return `${address} is in mail.config.ts but is being purged. Finish the purge with mailbox purge ${address}, or remove it from the config.`
 }
 
 const emptyState: CurrentState = {
@@ -249,8 +256,12 @@ export function buildPlan(
     }
 
     const desiredApps = new Set(desired.apps.map((app) => app.name))
+    const purging = current.mailboxes
+      .filter((mailbox) => mailbox.state === 'purging')
+      .map((mailbox) => mailbox.address)
 
     return {
+      ...(purging.length === 0 ? {} : { purgingMailboxes: purging }),
       app: deploysApp ? 'deploy' : 'unchanged',
       appsWithoutCredentials: current.apps
         .filter((app) => app.clientId === null && desiredApps.has(app.name))
