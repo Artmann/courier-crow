@@ -219,7 +219,11 @@ function conditionsOf(sql: SqlClient, query: Omit<ContactQuery, 'cursor'>): Frag
 
 // One page of a contact list (and one more row, to know whether there is a
 // next page). Exported for the test of its query plan.
-export function listContactsStatement(sql: SqlClient, query: ContactQuery) {
+export function listContactsStatement(
+  sql: SqlClient,
+  query: ContactQuery,
+  size: number = pageSize
+) {
   const conditions = conditionsOf(sql, query)
   const cursor = query.cursor === null ? Option.none() : readCursor(query.cursor)
 
@@ -235,7 +239,7 @@ export function listContactsStatement(sql: SqlClient, query: ContactQuery) {
   return selectContacts(sql, {
     address: null,
     conditions,
-    limit: pageSize + 1,
+    limit: size + 1,
     mailbox: query.mailbox
   })
 }
@@ -247,17 +251,18 @@ interface ContactQueriesShape {
     mailbox: EmailAddress,
     since: string
   ) => Effect.Effect<number, Failure>
-  // The contacts of a query without paging, at most `limit` of them.
-  exportContacts: (
+  // How many contacts a query has, counted up to `limit`.
+  countContacts: (
     query: Omit<ContactQuery, 'cursor'>,
     limit: number
-  ) => Effect.Effect<readonly ContactSummary[], Failure>
+  ) => Effect.Effect<number, Failure>
   findContact: (
     mailbox: EmailAddress,
     address: EmailAddress
   ) => Effect.Effect<Option.Option<ContactSummary>, Failure>
-  // 50 a page, the latest mail first.
-  listContacts: (query: ContactQuery) => Effect.Effect<
+  // 50 a page unless `size` says otherwise (the export reads 500), the latest
+  // mail first.
+  listContacts: (query: ContactQuery, size?: number) => Effect.Effect<
     { contacts: readonly ContactSummary[]; nextCursor: string | null },
     Failure
   >
@@ -300,15 +305,17 @@ export class ContactQueries extends Context.Service<
               `.pipe(Effect.map((rows) => rows[0]?.count ?? 0))
           ),
 
-          exportContacts: timed(
-            'exportContacts',
+          countContacts: timed(
+            'countContacts',
             (query: Omit<ContactQuery, 'cursor'>, limit: number) =>
-              selectContacts(sql, {
-                address: null,
-                conditions: conditionsOf(sql, query),
-                limit,
-                mailbox: query.mailbox
-              }).pipe(Effect.map((rows) => rows.map(toContact)))
+              sql<{ count: number }>`
+                SELECT count(*) AS count FROM (${selectContacts(sql, {
+                  address: null,
+                  conditions: conditionsOf(sql, query),
+                  limit,
+                  mailbox: query.mailbox
+                })})
+              `.pipe(Effect.map((rows) => rows[0]?.count ?? 0))
           ),
 
           findContact: timed(
@@ -319,16 +326,16 @@ export class ContactQueries extends Context.Service<
               )
           ),
 
-          listContacts: timed('listContacts', (query: ContactQuery) =>
+          listContacts: timed('listContacts', (query: ContactQuery, size: number = pageSize) =>
             Effect.gen(function* () {
-              const rows = yield* listContactsStatement(sql, query)
-              const page = rows.slice(0, pageSize)
+              const rows = yield* listContactsStatement(sql, query, size)
+              const page = rows.slice(0, size)
               const last = page.at(-1)
 
               return {
                 contacts: page.map(toContact),
                 nextCursor:
-                  rows.length > pageSize && last !== undefined
+                  rows.length > size && last !== undefined
                     ? encodeCursor(last.last_message_at, last.address)
                     : null
               }

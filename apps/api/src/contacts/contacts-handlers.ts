@@ -25,9 +25,11 @@ import {
 import { Identity } from '../identity/identity'
 import { requireAccess, requireActive, requirePerson } from '../identity/require-access'
 import { contentDisposition } from '../reading/reading-handlers'
-import { contactsCsv } from './contacts-csv'
+import { contactsCsvStream } from './contacts-csv'
 
 const day = 24 * 60 * 60 * 1000
+// The export reads this many contacts at a time.
+const exportPageSize = 500
 const defaultWaitingDays = 5
 const maxWaitingDays = 365
 
@@ -155,22 +157,34 @@ export const ContactsHandlers = HttpApiBuilder.group(
         answerFailures(
           Effect.gen(function* () {
             const { mailbox } = yield* openMailbox(params.address)
-            const found = yield* contacts.exportContacts(
-              {
-                filter: yield* readFilter(query),
-                mailbox,
-                search: readSearch(query.search)
-              },
-              outreachLimits.exportRows + 1
-            )
+            const exported = {
+              filter: yield* readFilter(query),
+              mailbox,
+              search: readSearch(query.search)
+            }
+            const count = yield* contacts.countContacts(exported, outreachLimits.exportRows + 1)
 
-            if (found.length > outreachLimits.exportRows) {
+            if (count > outreachLimits.exportRows) {
               return yield* Effect.fail(
                 new Unprocessable({ message: outreachMessages.exportTooLarge })
               )
             }
 
-            return HttpServerResponse.raw(contactsCsv(found), {
+            // Pages are read as the download goes. One that fails ends the
+            // download early; the browser shows it as failed.
+            const body = contactsCsvStream(
+              (cursor) =>
+                Effect.runPromise(
+                  contacts.listContacts({ ...exported, cursor }, exportPageSize).pipe(
+                    Effect.tapCause((cause) =>
+                      Effect.logWarning('A page of a contacts export could not be read.', cause)
+                    )
+                  )
+                ),
+              { maxRows: outreachLimits.exportRows }
+            )
+
+            return HttpServerResponse.raw(body, {
               contentType: 'text/csv; charset=utf-8',
               headers: {
                 'cache-control': 'private, no-store',

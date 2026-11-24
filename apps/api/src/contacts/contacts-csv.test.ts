@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test'
 import type { EmailAddress } from '@mailbox/core'
 
-import { contactsCsv, csvCell } from './contacts-csv'
+import type { ContactSummary } from '../database/contact-queries'
+import { contactsCsvStream, csvCell } from './contacts-csv'
 
 test('csvCell quotes what RFC 4180 needs quoted and escapes formula starts', () => {
   expect([
@@ -37,22 +38,44 @@ test('csvCell quotes what RFC 4180 needs quoted and escapes formula starts', () 
   ])
 })
 
-test('contactsCsv is UTF-8 with a byte order mark, a header row and CRLF line ends', async () => {
-  const bytes = contactsCsv([
-    {
-      address: 'zoe@outside.com' as EmailAddress,
-      firstContactAt: '2026-11-01T09:00:00.000Z',
-      lastMessageAt: '2026-11-02T09:00:00.000Z',
-      lastReceivedAt: '2026-11-01T09:00:00.000Z',
-      lastSentAt: '2026-11-02T09:00:00.000Z',
-      name: 'Zoë Ünal',
-      note: 'Met at "the fair", liked it',
-      receivedCount: 1,
-      sentCount: 2,
-      status: 'not interested',
-      wroteFirst: 'contact'
-    }
-  ])
+function contact(address: string, overrides: Partial<ContactSummary> = {}): ContactSummary {
+  return {
+    address: address as EmailAddress,
+    firstContactAt: '2026-11-01T09:00:00.000Z',
+    lastMessageAt: '2026-11-02T09:00:00.000Z',
+    lastReceivedAt: '2026-11-01T09:00:00.000Z',
+    lastSentAt: '2026-11-02T09:00:00.000Z',
+    name: null,
+    note: '',
+    receivedCount: 1,
+    sentCount: 2,
+    status: 'none',
+    wroteFirst: 'contact',
+    ...overrides
+  }
+}
+
+async function readAll(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+  return new Uint8Array(await new Response(stream).arrayBuffer())
+}
+
+test('the CSV is UTF-8 with a byte order mark, a header row and CRLF line ends', async () => {
+  const bytes = await readAll(
+    contactsCsvStream(
+      () =>
+        Promise.resolve({
+          contacts: [
+            contact('zoe@outside.com', {
+              name: 'Zoë Ünal',
+              note: 'Met at "the fair", liked it',
+              status: 'not interested'
+            })
+          ],
+          nextCursor: null
+        }),
+      { maxRows: 10 }
+    )
+  )
 
   expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf])
   expect(new TextDecoder().decode(bytes.slice(3))).toEqual(
@@ -62,4 +85,55 @@ test('contactsCsv is UTF-8 with a byte order mark, a header row and CRLF line en
       ''
     ].join('\r\n')
   )
+})
+
+test('the CSV reads one page at a time, only when the reader wants more, and stops at the limit', async () => {
+  const cursors: (string | null)[] = []
+  const pages: Record<string, { contacts: ContactSummary[]; nextCursor: string | null }> = {
+    first: {
+      contacts: [contact('a@outside.com'), contact('b@outside.com')],
+      nextCursor: 'second'
+    },
+    second: {
+      contacts: [contact('c@outside.com'), contact('d@outside.com')],
+      nextCursor: 'third'
+    },
+    third: { contacts: [contact('e@outside.com')], nextCursor: null }
+  }
+  const stream = contactsCsvStream(
+    (cursor) => {
+      cursors.push(cursor)
+
+      return Promise.resolve(pages[cursor ?? 'first'] ?? { contacts: [], nextCursor: null })
+    },
+    { maxRows: 3 }
+  )
+  const reader = stream.getReader()
+  const decoder = new TextDecoder()
+
+  await reader.read()
+
+  const afterHeader = [...cursors]
+  const firstPage = decoder.decode((await reader.read()).value)
+  const afterFirstPage = [...cursors]
+  const rest: string[] = []
+
+  for (;;) {
+    const { done, value } = await reader.read()
+
+    if (done) {
+      break
+    }
+
+    rest.push(decoder.decode(value))
+  }
+
+  expect({ afterFirstPage, afterHeader, cursors, firstPage, rest }).toEqual({
+    afterFirstPage: [null],
+    afterHeader: [],
+    cursors: [null, 'second'],
+    firstPage: expect.stringMatching(/^a@outside\.com,.*\r\nb@outside\.com,.*\r\n$/),
+    // The limit cuts the second page after one row, and nothing more is read.
+    rest: [expect.stringMatching(/^c@outside\.com,.*\r\n$/)]
+  })
 })

@@ -325,6 +325,41 @@ test('the CSV export has the filtered contacts, escaped, as a download', async (
   })
 })
 
+test('an export over several pages has every contact once, the latest mail first', async () => {
+  const { request, sql } = await setupOutreach()
+
+  // 1,201 received messages from different addresses, a minute apart.
+  await sql((client) => client`
+    WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 1201)
+    INSERT INTO message_parties (
+      message_id, mailbox_address, address, name, direction, sent_or_received_at, counts
+    )
+    SELECT 'm' || n, 'hello@acme.dev', 'p' || n || '@outside.com', NULL, 'from',
+      strftime('%Y-%m-%dT%H:%M:%fZ', '2026-01-01', '+' || n || ' minutes'), 1
+    FROM numbers
+  `)
+
+  const response = await request(chris, 'GET', '/api/mailboxes/hello@acme.dev/contacts.csv')
+  const lines = new TextDecoder()
+    .decode(new Uint8Array(await response.arrayBuffer()).slice(3))
+    .split('\r\n')
+  const addresses = lines.slice(1, -1).map((line) => line.split(',')[0])
+
+  expect({
+    count: addresses.length,
+    distinct: new Set(addresses).size,
+    first: addresses[0],
+    last: addresses.at(-1),
+    status: response.status
+  }).toEqual({
+    count: 1201,
+    distinct: 1201,
+    first: 'p1201@outside.com',
+    last: 'p1@outside.com',
+    status: 200
+  })
+})
+
 test('an export of more than 10,000 contacts is refused', async () => {
   const { request, sql } = await setupOutreach()
 
