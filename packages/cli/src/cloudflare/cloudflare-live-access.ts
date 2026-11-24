@@ -1,7 +1,11 @@
 import { EmailAddress } from '@mailbox/core'
 import { Effect, Option, Schema } from 'effect'
 
-import { CloudflareError, unsubscribeDomain } from './cloudflare-client'
+import {
+  applicationUpdateBody,
+  CloudflareError,
+  unsubscribeDomain
+} from './cloudflare-client'
 import type {
   AccessPolicyInput,
   AccessRule,
@@ -366,8 +370,9 @@ export function accessMethods(
         ),
 
     // GET, then PUT /accounts/:account/access/apps/:app. The API has no
-    // partial update, so the application is read and sent back whole, with
-    // only the session cookie changed. Settings changed by hand stay.
+    // partial update, so the application is read and its writable fields
+    // are sent back, with only the session cookie changed. Settings changed
+    // by hand stay. Policies are not sent; they stay attached.
     updateAccessApplication: (applicationId) =>
       Effect.gen(function* () {
         const record = yield* readApplication(applicationId)
@@ -375,7 +380,7 @@ export function accessMethods(
         yield* api.write(
           'PUT',
           `${apps}/${segment(applicationId)}`,
-          { ...record, same_site_cookie_attribute: 'lax' },
+          applicationUpdateBody(record),
           Schema.Unknown
         )
       }).pipe(Effect.mapError(accessError)),

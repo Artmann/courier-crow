@@ -315,6 +315,7 @@ Collected while building. Each is answered on a spare domain before the first re
 19. (Slice 3) Resend's real answers to `POST https://api.resend.com/emails`: the success body (`{ id }`), the error body (`{ statusCode, name, message }`), and which status a quota, a rate limit, an unverified domain and an invalid key give. The sender treats 4xx as definite, 429 as definite with the limit's reason, 5xx and network errors as uncertain. Does Resend send the `List-Unsubscribe` and `List-Unsubscribe-Post` headers we pass unchanged? What is its default rate limit per second (the scheduler pauses 600 ms between sends)?
 20. (Slice 3) Does an Access application on `mail.acme.dev/u/*` with a `bypass` policy (`include: [{ everyone: {} }]`) win over the app's own application on `mail.acme.dev`, so recipients reach the unsubscribe page and its one-click POST without signing in, while every other path still needs Access? Does `GET /access/apps?domain=mail.acme.dev/u/*&exact=true` find it?
 21. (Slice 3) Does `wrangler secret put RESEND_API_KEY --name mailbox` with the value on stdin (not a TTY) store the secret on the deployed Worker without a prompt, from an empty folder? Does the Worker see it as `env.RESEND_API_KEY` at once, also in the scheduled handler?
+22. `PUT /access/apps/:app` with only the writable fields and no `policies`: does Cloudflare keep the policies that are attached (the people, deploy and apps policies), and does it accept the body without `id`, `aud` and timestamps?
 
 ## Changes made while building
 

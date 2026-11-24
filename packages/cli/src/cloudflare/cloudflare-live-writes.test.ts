@@ -3,7 +3,11 @@ import { Effect, Layer, Option, Schema } from 'effect'
 import { HttpClient, HttpClientResponse } from 'effect/http'
 import { expect, test } from 'bun:test'
 
-import { Cloudflare, CloudflareError } from './cloudflare-client'
+import {
+  Cloudflare,
+  CloudflareError,
+  writableApplicationFields
+} from './cloudflare-client'
 import type { Zone } from './cloudflare-client'
 import { CloudflareLive, paidPlanMessage } from './cloudflare-live'
 
@@ -239,6 +243,12 @@ test('creates the unsubscribe application on the path, lets everyone through it,
     ],
     ['DELETE', '/accounts/acct/access/apps/app-u', undefined]
   ])
+  // The create body uses only fields the API lists as writable.
+  expect(
+    Object.keys(sent[0]?.body as object).every((field) =>
+      (writableApplicationFields as readonly string[]).includes(field)
+    )
+  ).toEqual(true)
 })
 
 test('finds the Access application of the hostname with its audience', async () => {
@@ -296,17 +306,33 @@ test('reads the session cookie setting of the Access application of the hostname
   ])
 })
 
-test('sets the cookie of an Access application to Lax and sends back everything else as it was read', async () => {
+test('sets the cookie of an Access application to Lax and sends back only the writable fields it read', async () => {
   const sent: Sent[] = []
-  const stored = {
+  const writable = {
     allowed_idps: ['idp-1'],
-    aud: 'audience-1',
+    app_launcher_visible: false,
+    auto_redirect_to_identity: true,
+    cors_headers: { allow_all_origins: true },
+    custom_deny_message: 'No',
     domain: 'mail.acme.dev',
-    id: 'app-1',
+    http_only_cookie_attribute: true,
     name: 'Mail (renamed by hand)',
-    same_site_cookie_attribute: 'none',
+    self_hosted_domains: ['mail.acme.dev'],
     session_duration: '24h',
+    skip_interstitial: true,
+    tags: ['mail'],
     type: 'self_hosted'
+  }
+  const stored = {
+    ...writable,
+    aud: 'audience-1',
+    created_at: '2026-01-01T00:00:00Z',
+    id: 'app-1',
+    policies: [{ decision: 'allow', id: 'policy-1', include: [], name: 'Mailbox people' }],
+    same_site_cookie_attribute: 'none',
+    some_future_field: 'x',
+    uid: 'app-1',
+    updated_at: '2026-01-02T00:00:00Z'
   }
   const layer = cloudflareWith(
     {
@@ -322,7 +348,9 @@ test('sets the cookie of an Access application to Lax and sends back everything 
     ['GET', '/accounts/acct/access/apps/app-1'],
     ['PUT', '/accounts/acct/access/apps/app-1']
   ])
-  expect(sent[1]?.body).toEqual({ ...stored, same_site_cookie_attribute: 'lax' })
+  // No ids, audience, timestamps, policies or fields the API does not list as
+  // writable.
+  expect(sent[1]?.body).toEqual({ ...writable, same_site_cookie_attribute: 'lax' })
 })
 
 test('says what is missing when Access is forbidden', async () => {

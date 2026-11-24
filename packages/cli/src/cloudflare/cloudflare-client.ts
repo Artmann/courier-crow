@@ -63,6 +63,59 @@ export interface AccessPolicyInput {
   name: string
 }
 
+// The fields of a self-hosted Access application that the update (PUT
+// /access/apps/:app) takes, from Cloudflare's API reference. Ids, the
+// audience, timestamps and anything not listed are left out, and so are
+// `policies`: sent as objects they would be taken as changes to them.
+export const writableApplicationFields = [
+  'allow_authenticate_via_warp',
+  'allow_iframe',
+  'allowed_idps',
+  'app_launcher_visible',
+  'auto_redirect_to_identity',
+  'cors_headers',
+  'custom_deny_message',
+  'custom_deny_url',
+  'custom_non_identity_deny_url',
+  'custom_pages',
+  'destinations',
+  'domain',
+  'eager_redirect_cookie_setting',
+  'enable_binding_cookie',
+  'http_only_cookie_attribute',
+  'logo_url',
+  'mfa_config',
+  'name',
+  'oauth_configuration',
+  'options_preflight_bypass',
+  'path_cookie_attribute',
+  'read_service_tokens_from_header',
+  'same_site_cookie_attribute',
+  'scim_config',
+  'self_hosted_domains',
+  'service_auth_401_redirect',
+  'session_duration',
+  'skip_interstitial',
+  'tags',
+  'type',
+  'use_clientless_isolation_app_launcher_url'
+] as const
+
+// The update of an application as it was read: its writable fields as they
+// are, with the session cookie set to Lax.
+export function applicationUpdateBody(
+  record: Readonly<Record<string, unknown>>
+): Record<string, unknown> {
+  return {
+    ...Object.fromEntries(
+      writableApplicationFields.flatMap((field) =>
+        Object.hasOwn(record, field) ? [[field, record[field]]] : []
+      )
+    ),
+    same_site_cookie_attribute: 'lax'
+  }
+}
+
 // The Access application of the public unsubscribe page, by its domain.
 export function unsubscribeDomain(hostname: string): string {
   return `${hostname}/u/*`
@@ -199,6 +252,9 @@ export const workerName = 'mailbox'
 export interface CloudflareFakeOptions {
   // Fails only the Access calls that read.
   accessFailure?: CloudflareError
+  // What an application update sends. The real body when not given; tests
+  // of the fake itself pass another.
+  applicationUpdateBody?: (record: Readonly<Record<string, unknown>>) => Record<string, unknown>
   // The SameSite setting of an existing Access application, by hostname.
   // Lax when not given. undefined: the field is missing from the answer.
   accessApplicationCookies?: Readonly<Record<string, string | null | undefined>>
@@ -286,8 +342,9 @@ export function CloudflareFake(
     Object.entries(options.accessApplicationFields ?? {})
   )
 
-  // What a GET of the application answers: the fields set by hand, its id
-  // and the cookie, which is missing when the options say undefined.
+  // What a GET of the application answers, like Cloudflare: the fields set
+  // by hand, its id, audience and creation time, its policies as full
+  // objects, and the cookie, which is missing when the options say undefined.
   const applicationRecord = (
     hostname: string
   ): Record<string, unknown> | undefined => {
@@ -301,7 +358,15 @@ export function CloudflareFake(
 
     return {
       ...applicationFields.get(hostname),
+      aud: found.audience,
+      created_at: '2026-01-01T00:00:00Z',
       id: found.id,
+      policies: policiesOf(found.id).map((policy) => ({
+        decision: policy.decision,
+        id: policy.id,
+        include: policy.include,
+        name: policy.name
+      })),
       ...(cookie === undefined ? {} : { same_site_cookie_attribute: cookie })
     }
   }
@@ -734,7 +799,9 @@ export function CloudflareFake(
           domainState(zone.domain).catchAllPointsToWorker = true
         }),
 
-      // Only the cookie changes; the other fields stay as they were.
+      // Stores what the update sends, as Cloudflare would. Policies sent as
+      // objects replace the attached ones; here they are dropped, so a test
+      // sees it when an update ever sends them.
       updateAccessApplication: (application) =>
         call('updateAccessApplication', application, () => {
           const hostname = [...applications.entries()].find(
@@ -745,7 +812,28 @@ export function CloudflareFake(
             return gone()
           }
 
-          cookies.set(hostname, 'lax')
+          const body = (options.applicationUpdateBody ?? applicationUpdateBody)(
+            applicationRecord(hostname) ?? {}
+          )
+
+          if (Array.isArray(body['policies'])) {
+            for (const policy of policiesOf(application)) {
+              policies.splice(policies.indexOf(policy), 1)
+            }
+          }
+
+          const fixed = new Set(['aud', 'created_at', 'id', 'policies', 'same_site_cookie_attribute'])
+
+          applicationFields.set(
+            hostname,
+            Object.fromEntries(Object.entries(body).filter(([field]) => !fixed.has(field)))
+          )
+          cookies.set(
+            hostname,
+            typeof body['same_site_cookie_attribute'] === 'string'
+              ? body['same_site_cookie_attribute']
+              : undefined
+          )
         }),
 
       updateAccessPolicy: (application, policy, input) =>

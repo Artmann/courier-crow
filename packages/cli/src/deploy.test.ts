@@ -659,7 +659,8 @@ test('sets the session cookie of an existing Access application to SameSite=Lax 
       appsPolicyTokenIds: ['token-shop'],
       deployPolicyTokenId: 'token-deploy',
       accessApplications: {
-        [hostname]: { audience: 'audience', id: 'application-0' }
+        [hostname]: { audience: 'audience', id: 'application-0' },
+        [`${hostname}/u/*`]: { audience: 'audience-u', id: 'application-u' }
       },
       accessPolicyEmails: [chris, sam],
       domains: {
@@ -668,9 +669,11 @@ test('sets the session cookie of an existing Access application to SameSite=Lax 
           routingEnabled: true,
           sendingOnboarded: true
         }
-      }
+      },
+      unsubscribePolicyApplicationIds: ['application-u']
     }
   })
+  const unsubscribeBefore = inspect.applicationRecord?.(`${hostname}/u/*`)
   const result = await Effect.runPromise(run(config, { yes: true }))
   const again = await Effect.runPromise(
     buildPlan(config, { appVersion, takeOver: false }).pipe(Effect.provide(layer))
@@ -685,17 +688,23 @@ test('sets the session cookie of an existing Access application to SameSite=Lax 
   expect(again.cloudflare).toEqual([])
   expect(inspect.applicationRecord?.(hostname)).toEqual({
     allowed_idps: ['idp-1'],
+    aud: 'audience',
+    created_at: '2026-01-01T00:00:00Z',
     id: 'application-0',
+    policies: expect.any(Array),
     same_site_cookie_attribute: 'lax',
     session_duration: '24h'
   })
-  // The policies are not part of the application update: the deploy token's
-  // and the apps' stay attached as they were.
+  // The policies are not part of the application update: the fake drops
+  // them when an update sends them. The deploy token's and the apps' stay
+  // attached as they were, and so does the unsubscribe application.
   expect(
     inspect.policies?.map((policy) => [policy.name, policy.serviceTokenIds])
   ).toEqual([
     ['Mailbox people', []],
     ['Mailbox deploy', ['token-deploy']],
-    ['Mailbox apps', ['token-shop']]
+    ['Mailbox apps', ['token-shop']],
+    ['Mailbox unsubscribe', []]
   ])
+  expect(inspect.applicationRecord?.(`${hostname}/u/*`)).toEqual(unsubscribeBefore)
 })
