@@ -66,6 +66,13 @@ describe('parseRecipients', () => {
     })
   })
 
+  it('refuses an address with an angle bracket left in it', () => {
+    expect(parseRecipients('sam<x@lee.co, sam@lee.co>, ok@lee.co')).toEqual({
+      invalid: ['sam<x@lee.co', 'sam@lee.co>'],
+      valid: ['ok@lee.co']
+    })
+  })
+
   it('ignores empty parts', () => {
     expect(parseRecipients(' , ,')).toEqual({ invalid: [], valid: [] })
   })

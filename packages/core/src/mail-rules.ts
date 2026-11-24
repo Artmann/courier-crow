@@ -21,8 +21,9 @@ export const sendLimits = {
 export const stuckAfterMilliseconds = 5 * 60_000
 
 // An address as the API and the web app accept it: something, an @, and a
-// domain with a dot, without spaces.
-export const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+// domain with a dot, without spaces and without the characters that wrap or
+// separate addresses in a header (< > , ;).
+export const emailPattern = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/
 
 // Attachments go out base64-encoded, which turns every 3 bytes into 4.
 export function encodedSizeInBytes(sizeInBytes: number): number {

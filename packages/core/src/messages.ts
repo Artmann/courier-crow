@@ -48,7 +48,6 @@ export interface SendLimits {
   sizeInBytes: number
 }
 
-
 export function markFailed(
   message: QueuedMessage | SentMessage,
   reason: string

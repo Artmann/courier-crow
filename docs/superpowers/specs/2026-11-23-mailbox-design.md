@@ -115,7 +115,7 @@ packages/
 Names follow how people talk about mail.
 
 - **MailDomain**: a domain we receive and send for. It has one state, `active`: a domain row exists while the domain is in the config. Whether its DNS and sending are set up is Cloudflare's state, which `plan` reads.
-- **Mailbox**: an address on a domain (`hello@acme.dev`). States: `active`, `archived`. An archived mailbox keeps its mail, rejects new mail, and is read-only: the people who still have access can read it, and nothing can be drafted, uploaded, sent, retried or discarded in it.
+- **Mailbox**: an address on a domain (`hello@acme.dev`). States: `active`, `archived`, `purging`. A purging mailbox is being deleted by `mailbox purge` (see Deleting mail): people no longer see it, it receives nothing and it is never restored. An archived mailbox keeps its mail, rejects new mail, and is read-only: the people who still have access can read it, and nothing can be drafted, uploaded, sent, retried or discarded in it.
 - **Person**: someone who can sign in, identified by their personal email.
 - **MailboxAccess**: a person may open a mailbox. Archiving a mailbox keeps the access of people who are still in the config. Removing a person takes their access away everywhere.
 - **Thread**: messages grouped by `Message-ID`, `In-Reply-To` and `References`. Has `read`/`unread` and `open`/`archived` per mailbox. A draft never moves its thread to the top or reopens it.

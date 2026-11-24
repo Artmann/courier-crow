@@ -504,6 +504,18 @@ test('recipients, subjects and bodies are checked', async () => {
     body: { message: '"kim" is not a valid email address. Check it and try again.' },
     status: 422
   })
+  expect(await send({ ...welcome, to: 'kim<x@example.com' })).toEqual({
+    body: {
+      message: '"kim<x@example.com" is not a valid email address. Check it and try again.'
+    },
+    status: 422
+  })
+  expect(await send({ ...welcome, to: 'kim@example.com;x' })).toEqual({
+    body: {
+      message: '"kim@example.com;x" is not a valid email address. Check it and try again.'
+    },
+    status: 422
+  })
   expect(await send({ ...welcome, replyTo: 'hello' })).toEqual({
     body: {
       message: '"hello" is not a valid email address. Check it and try again.'

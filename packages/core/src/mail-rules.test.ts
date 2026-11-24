@@ -31,6 +31,14 @@ describe('emailPattern', () => {
       )
     ).toEqual([true, false, false, false, false])
   })
+
+  test('refuses the characters that separate or wrap addresses', () => {
+    expect(
+      ['a<b@c.co', 'sam@lee.co>', 'a,b@c.co', 'sam@lee.co;x', 'sam@le<e.co'].map(
+        (value) => emailPattern.test(value)
+      )
+    ).toEqual([false, false, false, false, false])
+  })
 })
 
 describe('encodedSizeInBytes', () => {
