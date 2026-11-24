@@ -121,13 +121,42 @@ export function sendDueSteps(options: {
       yield* queries.finishIfDone(enrollmentId, yield* isoNow())
     }
 
+    // A pause ends when its cause is gone: a missing key once there is one.
+    // Other pauses end with the first send that works (record, below).
+    let seriesPause = yield* queries.seriesPause()
+
+    if (
+      Option.isSome(seriesPause) &&
+      seriesPause.value.reason === missingKeyReason &&
+      sender.isReady
+    ) {
+      yield* queries.clearSeriesPause(yield* isoNow())
+      seriesPause = Option.none()
+    }
+
     // Without a key nothing could be sent: nothing is claimed, and nothing
-    // of the backlog is used up.
+    // of the backlog is used up. Series are paused only when a step is
+    // waiting for it.
     if (!sender.isReady) {
-      yield* queries.setSeriesPause({ reason: missingKeyReason, since: yield* isoNow() })
+      if (yield* queries.hasScheduledSteps()) {
+        yield* queries.setSeriesPause({ reason: missingKeyReason, since: yield* isoNow() })
+      }
 
       return counts
     }
+
+    // Time spent paused does not make a step too late: while paused, no step
+    // is skipped for it, and after a pause a step counts as due no earlier
+    // than the moment the pause ended.
+    const isPaused = Option.isSome(seriesPause)
+    const unblockedAt = Option.match(yield* queries.seriesUnblockedAt(), {
+      onNone: () => 0,
+      onSome: (value) => Date.parse(value)
+    })
+    const isTooLate = (step: StepRow) =>
+      !isPaused &&
+      now - Math.max(Date.parse(step.dueAt), Number.isNaN(unblockedAt) ? 0 : unblockedAt) >
+        tooLateMilliseconds
 
     const due = yield* queries.dueSteps(new Date(now).toISOString(), maxStepsPerRun)
 
@@ -136,7 +165,7 @@ export function sendDueSteps(options: {
     // means nothing went out, so the step may be tried again later.
     const prepare = (step: StepRow) =>
       Effect.gen(function* () {
-        if (now - Date.parse(step.dueAt) > tooLateMilliseconds) {
+        if (isTooLate(step)) {
           return { _tag: 'Skipped', reason: tooLateReason } satisfies Outcome
         }
 
@@ -295,7 +324,7 @@ export function sendDueSteps(options: {
               yield* isoNow(),
               queuedAt
             )
-            yield* queries.setSeriesPause(null)
+            yield* queries.clearSeriesPause(yield* isoNow())
             break
           case 'Skipped':
             counts.skipped += 1

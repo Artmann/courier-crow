@@ -177,11 +177,16 @@ interface SeriesQueriesShape {
   ) => Effect.Effect<{ hasEnrollments: boolean; neededUntil: string | null }, Failure>
   // Why series are paused, and since when; none when they are not.
   seriesPause: () => Effect.Effect<Option.Option<{ reason: string; since: string }>, Failure>
-  // Records why the scheduler stopped (no key, a refused key or domain), or
-  // clears it with null.
-  setSeriesPause: (
-    pause: { reason: string; since: string } | null
-  ) => Effect.Effect<void, Failure>
+  // Records why the scheduler stopped (no key, a refused key or domain, a
+  // used-up quota). The first time stays while it goes on.
+  setSeriesPause: (pause: { reason: string; since: string }) => Effect.Effect<void, Failure>
+  // Ends a pause, and records when as series_unblocked_at. False when there
+  // was none.
+  clearSeriesPause: (at: string) => Effect.Effect<boolean, Failure>
+  // When the last pause ended; none when there never was one.
+  seriesUnblockedAt: () => Effect.Effect<Option.Option<string>, Failure>
+  // Whether a step of an active enrolment is still to go out, due or not.
+  hasScheduledSteps: () => Effect.Effect<boolean, Failure>
   // reason: why, when it is not a cancel or an unsubscribe (too late).
   skipStep: (id: string, queuedAt: string, reason: string | null) => Effect.Effect<void, Failure>
   // Suppresses the address for the app's series (a suppression that is there
@@ -597,25 +602,61 @@ export class SeriesQueries extends Context.Service<SeriesQueries, SeriesQueriesS
           )
         ),
 
-        setSeriesPause: timed('setSeriesPause', (pause: { reason: string; since: string } | null) =>
-          pause === null
-            ? sql`
-                DELETE FROM deployment_settings
-                WHERE name IN ('series_blocked_reason', 'series_blocked_at')
-              `.pipe(Effect.asVoid)
-            : Effect.gen(function* () {
-                yield* sql`
-                  INSERT INTO deployment_settings (name, value)
-                  VALUES ('series_blocked_reason', ${pause.reason})
-                  ON CONFLICT (name) DO UPDATE SET value = excluded.value
-                `
-                // The first time it stopped for this reason is kept.
-                yield* sql`
-                  INSERT INTO deployment_settings (name, value)
-                  VALUES ('series_blocked_at', ${pause.since})
-                  ON CONFLICT (name) DO NOTHING
-                `
-              })
+        setSeriesPause: timed('setSeriesPause', (pause: { reason: string; since: string }) =>
+          Effect.gen(function* () {
+            yield* sql`
+              INSERT INTO deployment_settings (name, value)
+              VALUES ('series_blocked_reason', ${pause.reason})
+              ON CONFLICT (name) DO UPDATE SET value = excluded.value
+            `
+            // The first time it stopped for this reason is kept.
+            yield* sql`
+              INSERT INTO deployment_settings (name, value)
+              VALUES ('series_blocked_at', ${pause.since})
+              ON CONFLICT (name) DO NOTHING
+            `
+          })
+        ),
+
+        // The end time is written after the pause rows go. If that write
+        // fails, steps due during the pause may be skipped as too late; the
+        // pause itself has ended either way.
+        clearSeriesPause: timed('clearSeriesPause', (at: string) =>
+          Effect.gen(function* () {
+            const cleared = yield* sql<{ name: string }>`
+              DELETE FROM deployment_settings
+              WHERE name IN ('series_blocked_reason', 'series_blocked_at')
+              RETURNING name
+            `
+
+            if (cleared.length === 0) {
+              return false
+            }
+
+            yield* sql`
+              INSERT INTO deployment_settings (name, value)
+              VALUES ('series_unblocked_at', ${at})
+              ON CONFLICT (name) DO UPDATE SET value = excluded.value
+            `
+
+            return true
+          })
+        ),
+
+        hasScheduledSteps: timed('hasScheduledSteps', () =>
+          sql<{ found: number }>`
+            SELECT EXISTS (
+              SELECT 1 FROM enrollment_steps
+              JOIN enrollments ON enrollments.id = enrollment_steps.enrollment_id
+              WHERE enrollments.state = 'active' AND enrollment_steps.state = 'scheduled'
+            ) AS found
+          `.pipe(Effect.map((rows) => rows[0]?.found === 1))
+        ),
+
+        seriesUnblockedAt: timed('seriesUnblockedAt', () =>
+          sql<{ value: string }>`
+            SELECT value FROM deployment_settings WHERE name = 'series_unblocked_at'
+          `.pipe(Effect.map((rows) => Option.fromNullishOr(rows[0]?.value)))
         ),
 
         skipStep: timed('skipStep', (id: string, queuedAt: string, reason: string | null) =>

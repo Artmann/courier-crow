@@ -672,6 +672,75 @@ test('without a provider key a run claims nothing and says series are paused', a
   expect(await pause(world)).toEqual({ reason: 'RESEND_API_KEY is missing', since: expect.any(String) })
 })
 
+test('without a provider key and without any step to send, series are not paused', async () => {
+  const world = await setupSeries()
+  const { createdAt } = await enrolled(world, {
+    ...onboarding,
+    steps: [{ after: '0 minutes', html: '', subject: 'Welcome', text: 'Welcome' }]
+  })
+
+  await runAt(world, createdAt + minute)
+  expect(await pause(world)).toEqual(null)
+
+  // The only step went out; nothing is left to send.
+  await runAt(world, createdAt + 2 * minute, { withoutKey: true })
+  expect(await pause(world)).toEqual(null)
+})
+
+test('the missing-key pause ends on the first run with a key, even with nothing due', async () => {
+  const world = await setupSeries()
+  const { createdAt } = await enrolled(world, {
+    ...onboarding,
+    steps: [{ after: '3 days', html: '', subject: 'Later', text: 'Later' }]
+  })
+
+  await runAt(world, createdAt + minute, { withoutKey: true })
+  expect(await pause(world)).toEqual({ reason: 'RESEND_API_KEY is missing', since: expect.any(String) })
+
+  expect(await runAt(world, createdAt + 2 * minute)).toEqual({
+    failed: 0,
+    postponed: 0,
+    sent: 0,
+    skipped: 0
+  })
+  expect(await pause(world)).toEqual(null)
+})
+
+test('steps due during a long pause go out after it instead of being skipped as too late', async () => {
+  for (const kind of ['blocked', 'missing key'] as const) {
+    const world = await setupSeries()
+    const { createdAt } = await enrolled(world)
+
+    // Paused from the first minute for 11 days: the welcome was due at
+    // once, the tips on day 3, the check-in on day 7.
+    for (const time of [createdAt + minute, createdAt + 5 * day, createdAt + 11 * day - minute]) {
+      if (kind === 'blocked') {
+        await world.failWith('API key is invalid', 'blocked')
+        await runAt(world, time)
+      } else {
+        await runAt(world, time, { withoutKey: true })
+      }
+    }
+
+    await world.failWith(null)
+
+    for (let run = 0; run < 3; run++) {
+      await runAt(world, createdAt + 11 * day)
+    }
+
+    expect({
+      kind,
+      sent: (await world.sent()).map((mail) => mail.subject),
+      steps: (await world.steps()).map((step) => step.state)
+    }).toEqual({
+      kind,
+      sent: ['Welcome', 'Three tips', 'How is it going?'],
+      steps: ['sent', 'sent', 'sent']
+    })
+    expect(await pause(world)).toEqual(null)
+  }
+})
+
 test('a refused key puts the step back as it was, stops the run, and pauses series until a send works', async () => {
   const world = await setupSeries()
   const [kim] = await two(world)
