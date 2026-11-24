@@ -156,11 +156,13 @@ export const stuckAfterMilliseconds = 5 * 60_000
 // @, and a domain with a dot. The local part and every label of the domain are
 // runs without dots, joined by single dots: no dot at either end, none twice
 // in a row, and no domain ending in a dot. No spaces, no control characters,
-// no zero-width characters (U+200B to U+200D, U+2060, U+FEFF), and none of the
-// characters that wrap, quote or separate addresses in a header
-// (< > " , ;). One pattern for every caller.
+// no zero-width characters (U+200B to U+200D, U+2060, U+FEFF), no soft
+// hyphen (U+00AD) and no bidirectional marks or controls (U+061C, U+200E,
+// U+200F, U+202A to U+202E, U+2066 to U+2069), so an address cannot look like
+// another one, and none of the characters that wrap, quote or separate
+// addresses in a header (< > " , ;). One pattern for every caller.
 export const emailPattern =
-  /^[^\s\p{Cc}@<>",;.​-‍⁠﻿]+(\.[^\s\p{Cc}@<>",;.​-‍⁠﻿]+)*@[^\s\p{Cc}@<>",;.​-‍⁠﻿]+(\.[^\s\p{Cc}@<>",;.​-‍⁠﻿]+)+$/u
+  /^[^\s\p{Cc}@<>",;.­؜​-‏‪-‮⁠⁦-⁩﻿]+(\.[^\s\p{Cc}@<>",;.­؜​-‏‪-‮⁠⁦-⁩﻿]+)*@[^\s\p{Cc}@<>",;.­؜​-‏‪-‮⁠⁦-⁩﻿]+(\.[^\s\p{Cc}@<>",;.­؜​-‏‪-‮⁠⁦-⁩﻿]+)+$/u
 
 // Attachments go out base64-encoded, which turns every 3 bytes into 4.
 export function encodedSizeInBytes(sizeInBytes: number): number {

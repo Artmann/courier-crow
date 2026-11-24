@@ -19,6 +19,19 @@ describe('DomainName', () => {
     expect(() => Schema.decodeUnknownSync(DomainName)('not a domain')).toThrow()
     expect(() => Schema.decodeUnknownSync(DomainName)('localhost')).toThrow()
   })
+
+  test('takes labels of at most 63 characters and at most 253 in total', () => {
+    const decode = Schema.decodeUnknownOption(DomainName)
+    const longest = `${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(57)}.dev`
+
+    expect(longest.length).toEqual(253)
+    expect([
+      Option.isSome(decode(`${'a'.repeat(63)}.dev`)),
+      Option.isSome(decode(`${'a'.repeat(64)}.dev`)),
+      Option.isSome(decode(longest)),
+      Option.isSome(decode(`d${longest}`))
+    ]).toEqual([true, false, true, false])
+  })
 })
 
 describe('EmailAddress', () => {

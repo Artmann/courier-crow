@@ -184,6 +184,25 @@ describe('validateMailConfig', () => {
     )
   })
 
+  test('says when a domain name is too long', async () => {
+    const longLabel = 'a'.repeat(64)
+    const longName = `${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(58)}.dev`
+
+    expect([
+      await failureMessage({ ...exampleConfig, app: { hostname: `${longLabel}.acme.dev` } }),
+      await failureMessage({
+        ...exampleConfig,
+        domains: {
+          ...exampleConfig.domains,
+          [longName]: { mailboxes: { hello: { people: ['chris'] } } }
+        }
+      })
+    ]).toEqual([
+      'app.hostname is too long for a domain name. Each part between dots can have at most 63 characters, and the whole name at most 253.',
+      `domains."${longName}" is too long for a domain name. Each part between dots can have at most 63 characters, and the whole name at most 253.`
+    ])
+  })
+
   test('refuses a domain key that is not a domain name instead of skipping it', async () => {
     const message = await failureMessage({
       ...exampleConfig,

@@ -201,6 +201,23 @@ describe('emailPattern', () => {
     ).toEqual([false, false, false, false, false])
   })
 
+  test('refuses the soft hyphen and the bidirectional format characters', () => {
+    const characters = [
+      0x00ad, 0x061c, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066,
+      0x2067, 0x2068, 0x2069
+    ]
+
+    expect(
+      characters.flatMap((code) => {
+        const character = String.fromCodePoint(code)
+
+        return [`ki${character}m@acme.dev`, `kim@ac${character}me.dev`].map((value) =>
+          emailPattern.test(value)
+        )
+      })
+    ).toEqual(characters.flatMap(() => [false, false]))
+  })
+
   test('refuses quotes and control characters', () => {
     expect(
       ['"sam"@lee.co', 'sam@lee.co"', 'sa\u0000m@lee.co', 'sam@lee.c\u007fo'].map(

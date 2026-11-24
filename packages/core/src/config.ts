@@ -1,6 +1,11 @@
 import { Effect, Schema, SchemaIssue } from 'effect'
 
-import { DomainName, EmailAddress } from './addresses'
+import {
+  DomainName,
+  domainNameTooLongMessage,
+  EmailAddress,
+  isDomainNameTooLong
+} from './addresses'
 import { ConfigError } from './errors'
 
 const appNamePattern = /^[a-z0-9-]+$/
@@ -119,13 +124,25 @@ export function postalAddressMessage(app: string): string {
   return `Series for ${app} need a postalAddress. It is shown in the footer of every mail.`
 }
 
+function domainNameTooLong(path: readonly PropertyKey[]): string {
+  return `${formatPath(path)} is too long for a domain name. Each part between dots can have at most 63 characters, and the whole name at most 253.`
+}
+
 // Says which entry is wrong and what to write instead.
 function describeIssue(path: readonly PropertyKey[], message: string): string {
   const [first, second, third] = path
   const isMissing = message === 'Missing key'
 
+  if (message === domainNameTooLongMessage) {
+    return domainNameTooLong(path)
+  }
+
   if (message === 'Expected no excess property') {
     // A domain key that is not a domain name: the record does not take it.
+    if (first === 'domains' && path.length === 2 && isDomainNameTooLong(String(second))) {
+      return domainNameTooLong(path)
+    }
+
     if (first === 'domains' && path.length === 2) {
       return `${formatPath(path)} is not a domain name. Write the domain in lower case, for example 'acme.dev'.`
     }

@@ -5,10 +5,26 @@ import { emailPattern } from './mail-rules'
 const domainPattern =
   /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/
 
+// RFC 1035: a label is at most 63 characters, a name at most 253 as text.
+const maxLabelLength = 63
+const maxDomainNameLength = 253
+
+export const domainNameTooLongMessage = 'Expected a domain name of at most 253 characters'
+
+export function isDomainNameTooLong(value: string): boolean {
+  return (
+    value.length > maxDomainNameLength ||
+    value.split('.').some((label) => label.length > maxLabelLength)
+  )
+}
+
 export const DomainName = Schema.String.pipe(
   Schema.check(
     Schema.isPattern(domainPattern, {
       message: 'Expected a domain name such as "acme.dev"'
+    }),
+    Schema.makeFilter((value: string) => !isDomainNameTooLong(value), {
+      message: domainNameTooLongMessage
     })
   ),
   Schema.brand('DomainName')
