@@ -651,6 +651,7 @@ test('sets the session cookie of an existing Access application to SameSite=Lax 
         [hostname]: { allowed_idps: ['idp-1'], session_duration: '24h' }
       },
       appsPolicyTokenIds: ['token-shop'],
+      deployPolicyTokenId: 'token-deploy',
       accessApplications: {
         [hostname]: { audience: 'audience', id: 'application-0' }
       },
@@ -682,8 +683,13 @@ test('sets the session cookie of an existing Access application to SameSite=Lax 
     same_site_cookie_attribute: 'lax',
     session_duration: '24h'
   })
-  // The apps' policy is not part of the application update.
+  // The policies are not part of the application update: the deploy token's
+  // and the apps' stay attached as they were.
   expect(
-    inspect.policies?.find((policy) => policy.name === 'Mailbox apps')?.serviceTokenIds
-  ).toEqual(['token-shop'])
+    inspect.policies?.map((policy) => [policy.name, policy.serviceTokenIds])
+  ).toEqual([
+    ['Mailbox people', []],
+    ['Mailbox deploy', ['token-deploy']],
+    ['Mailbox apps', ['token-shop']]
+  ])
 })
