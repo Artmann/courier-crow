@@ -300,6 +300,11 @@ describe('validateMailConfig', () => {
       'Sender "no..reply" of app shop is not valid. Start and end it with a letter or digit, and do not put two dots in a row.'
     ],
     [
+      'an app name longer than 100 characters',
+      { ['a'.repeat(101)]: { domain: 'acme.dev', senders: ['no-reply'], viewers: [] } },
+      `App name "${'a'.repeat(101)}" is longer than 100 characters. Shorten it.`
+    ],
+    [
       'a viewer named after an inherited property',
       { shop: { domain: 'acme.dev', senders: ['no-reply'], viewers: ['constructor'] } },
       'App shop lists "constructor" as a viewer, but there is no person named "constructor" under people. Add them or remove the name.'

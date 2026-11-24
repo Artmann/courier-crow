@@ -9,6 +9,8 @@ const mailboxNamePattern = /^[a-z0-9._-]+$/
 // Names that would reach an object's prototype when used as a key.
 const reservedKeys = new Set(['__proto__', 'constructor', 'prototype'])
 
+// The API refuses a longer app name in a change list too.
+const maxAppNameLength = 100
 const maxPersonNameLength = 100
 
 // Control characters, and the line and paragraph separators.
@@ -284,6 +286,10 @@ function findAppProblem(config: MailConfig): string | undefined {
 
     if (!isWellFormed(name)) {
       return `App name "${name}" is not valid. Start and end it with a letter or digit.`
+    }
+
+    if (name.length > maxAppNameLength) {
+      return `App name "${name}" is longer than ${maxAppNameLength} characters. Shorten it.`
     }
 
     if (!Object.hasOwn(config.domains, app.domain)) {
