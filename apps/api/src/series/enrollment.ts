@@ -133,16 +133,18 @@ export function stepNotice(step: StepRow, to: string): string | null {
   }
 
   const goesOn = 'This mail was not sent; the series goes on with its next step.'
+  // A 429 is tried again 5 times, 15 minutes apart, before the step fails.
+  const tried = 'also after 5 more tries 15 minutes apart'
 
   switch (step.failureReason) {
     case dailyLimitReason:
-      return `Resend's daily sending limit for this account was reached. ${goesOn}`
+      return `Resend's daily sending limit for this account was reached, ${tried}. ${goesOn}`
     case missingKeyReason:
       return `RESEND_API_KEY is missing, so this mail was not sent. Run mailbox set-secret RESEND_API_KEY.`
     case monthlyLimitReason:
-      return `Resend's monthly sending limit for this account was reached. ${goesOn}`
+      return `Resend's monthly sending limit for this account was reached, ${tried}. ${goesOn}`
     case rateLimitReason:
-      return `Resend was limiting how fast this account can send. ${goesOn}`
+      return `Resend was limiting how fast this account can send, ${tried}. ${goesOn}`
     default:
       return `This mail to ${to} was not sent: ${step.failureReason ?? 'the reason is unknown'}. The series goes on with its next step.`
   }

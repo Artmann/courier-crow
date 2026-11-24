@@ -165,6 +165,9 @@ CREATE TABLE enrollment_steps (
   provider_message_id TEXT,
   queued_at TEXT,
   sent_at TEXT,
+  -- How often the provider's rate limit (429) sent the step back to
+  -- scheduled, 15 minutes later each time. After 5 it fails.
+  attempts INTEGER NOT NULL DEFAULT 0,
   UNIQUE (enrollment_id, position)
 );
 -- statement-breakpoint

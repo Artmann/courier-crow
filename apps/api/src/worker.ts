@@ -326,7 +326,7 @@ export function createWorker(layers: WorkerLayers) {
               )
 
               console.log(
-                `Series: ${counts.sent} sent, ${counts.failed} failed, ${counts.skipped} skipped.`
+                `Series: ${counts.sent} sent, ${counts.postponed} tried again later, ${counts.failed} failed, ${counts.skipped} skipped.`
               )
             }
           }

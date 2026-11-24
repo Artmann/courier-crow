@@ -476,7 +476,7 @@ test('the run every 5 minutes sends the due series steps and logs what came of t
   try {
     await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: 0 }, environmentWith({}))
 
-    expect(log.mock.calls).toEqual([['Series: 1 sent, 0 failed, 0 skipped.']])
+    expect(log.mock.calls).toEqual([['Series: 1 sent, 0 tried again later, 0 failed, 0 skipped.']])
   } finally {
     log.mockRestore()
   }

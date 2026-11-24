@@ -3,6 +3,7 @@ import { Effect, Layer } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { SeriesQueries } from '../database/series-queries'
+import { dailyLimitReason, rateLimitReason } from '../sending/mail-sender'
 import { onboarding, setupSeries, shop } from '../testing/series-world'
 import { sendDueSteps } from './send-due-steps'
 
@@ -64,9 +65,9 @@ test('sends a step when it is due and not before, with the footer and the unsubs
   const world = await setupSeries()
   const { createdAt } = await enrolled(world)
 
-  expect(await runAt(world, createdAt - minute)).toEqual({ failed: 0, sent: 0, skipped: 0 })
-  expect(await runAt(world, createdAt + minute)).toEqual({ failed: 0, sent: 1, skipped: 0 })
-  expect(await runAt(world, createdAt + 2 * day)).toEqual({ failed: 0, sent: 0, skipped: 0 })
+  expect(await runAt(world, createdAt - minute)).toEqual({ failed: 0, postponed: 0, sent: 0, skipped: 0 })
+  expect(await runAt(world, createdAt + minute)).toEqual({ failed: 0, postponed: 0, sent: 1, skipped: 0 })
+  expect(await runAt(world, createdAt + 2 * day)).toEqual({ failed: 0, postponed: 0, sent: 0, skipped: 0 })
 
   const [token] = await tokenOf(world)
   const url = `https://mail.acme.dev/u/${token}`
@@ -194,7 +195,7 @@ test('a cancel between the claim and the send stops the step', async () => {
     ).pipe(Effect.asVoid)
   })
 
-  expect(result).toEqual({ failed: 0, sent: 0, skipped: 1 })
+  expect(result).toEqual({ failed: 0, postponed: 0, sent: 0, skipped: 1 })
   expect(await world.sent()).toEqual([])
   expect((await world.steps()).map((step) => step.state)).toEqual([
     'skipped',
@@ -219,7 +220,7 @@ test('an unsubscribe between the claim and the send stops the step and the enrol
     ).pipe(Effect.asVoid)
   })
 
-  expect(result).toEqual({ failed: 0, sent: 0, skipped: 1 })
+  expect(result).toEqual({ failed: 0, postponed: 0, sent: 0, skipped: 1 })
   expect(await world.sent()).toEqual([])
   expect((await world.steps()).map((step) => step.state)).toEqual([
     'skipped',
@@ -236,7 +237,7 @@ test('a definite failure marks the step failed and the series goes on', async ()
   const { createdAt } = await enrolled(world)
 
   await world.failWith('The acme.dev domain is not verified.')
-  expect(await runAt(world, createdAt + minute)).toEqual({ failed: 1, sent: 0, skipped: 0 })
+  expect(await runAt(world, createdAt + minute)).toEqual({ failed: 1, postponed: 0, sent: 0, skipped: 0 })
   await world.failWith(null)
   await runAt(world, createdAt + minute)
   await runAt(world, createdAt + 3 * day + minute)
@@ -252,6 +253,89 @@ test('a definite failure marks the step failed and the series goes on', async ()
     expect.objectContaining({ position: 3, state: 'scheduled' })
   ])
   expect((await world.sent()).map((mail) => mail.subject)).toEqual(['Three tips'])
+})
+
+test('a rate-limited step goes back to scheduled 15 minutes later and is sent then', async () => {
+  const world = await setupSeries()
+  const { createdAt, id } = await enrolled(world)
+
+  await world.failWith(rateLimitReason)
+  expect(await runAt(world, createdAt + minute)).toEqual({
+    failed: 0,
+    postponed: 1,
+    sent: 0,
+    skipped: 0
+  })
+
+  const [first] = await world.sql(
+    (client) => client<{ attempts: number; due_at: string; state: string }>`
+      SELECT state, due_at, attempts FROM enrollment_steps
+      WHERE enrollment_id = ${id} AND position = 1
+    `
+  )
+
+  expect<unknown>(first).toEqual({
+    attempts: 1,
+    due_at: new Date(createdAt + minute + 15 * minute).toISOString(),
+    state: 'scheduled'
+  })
+
+  await world.failWith(null)
+  expect(await runAt(world, createdAt + 10 * minute)).toEqual({
+    failed: 0,
+    postponed: 0,
+    sent: 0,
+    skipped: 0
+  })
+  expect(await runAt(world, createdAt + 16 * minute)).toEqual({
+    failed: 0,
+    postponed: 0,
+    sent: 1,
+    skipped: 0
+  })
+})
+
+test('a step rate-limited five times fails on the sixth try with the rate-limit notice', async () => {
+  const world = await setupSeries()
+  const { createdAt } = await enrolled(world)
+  const results = []
+
+  await world.failWith(rateLimitReason)
+
+  for (let attempt = 0; attempt < 6; attempt++) {
+    results.push(await runAt(world, createdAt + minute + attempt * 15 * minute))
+  }
+
+  expect(results.map((result) => [result.postponed, result.failed])).toEqual([
+    [1, 0],
+    [1, 0],
+    [1, 0],
+    [1, 0],
+    [1, 0],
+    [0, 1]
+  ])
+  expect((await world.steps())[0]).toEqual(
+    expect.objectContaining({
+      failure_reason: 'sending rate limit reached',
+      outcome_uncertain: 0,
+      state: 'failed'
+    })
+  )
+
+  const answer = await world.json(shop, 'GET', '/api/series/enrollments/onboarding-kim')
+
+  expect((answer.body.steps as { notice: string }[])[0]?.notice).toEqual(
+    "Resend was limiting how fast this account can send, also after 5 more tries 15 minutes apart. This mail was not sent; the series goes on with its next step."
+  )
+})
+
+test('a daily quota is a 429 too and is tried again later', async () => {
+  const world = await setupSeries()
+  const { createdAt } = await enrolled(world)
+
+  await world.failWith(dailyLimitReason)
+
+  expect((await runAt(world, createdAt + minute)).postponed).toEqual(1)
 })
 
 test('an uncertain outcome is failed and uncertain and is not sent again', async () => {
@@ -290,7 +374,7 @@ test('a step queued for more than 5 minutes is failed and uncertain and never se
 
   expect((await world.steps())[0]).toEqual(expect.objectContaining({ state: 'queued' }))
 
-  expect(await runAt(world, createdAt + 7 * minute)).toEqual({ failed: 1, sent: 0, skipped: 0 })
+  expect(await runAt(world, createdAt + 7 * minute)).toEqual({ failed: 1, postponed: 0, sent: 0, skipped: 0 })
   expect((await world.steps())[0]).toEqual(
     expect.objectContaining({
       failure_reason: 'the send did not finish',
@@ -337,8 +421,8 @@ test('one run sends at most 100 steps; the next run sends the rest', async () =>
     createdAt = Math.max(createdAt, made.createdAt)
   }
 
-  expect(await runAt(world, createdAt + minute)).toEqual({ failed: 0, sent: 100, skipped: 0 })
-  expect(await runAt(world, createdAt + minute)).toEqual({ failed: 0, sent: 1, skipped: 0 })
+  expect(await runAt(world, createdAt + minute)).toEqual({ failed: 0, postponed: 0, sent: 100, skipped: 0 })
+  expect(await runAt(world, createdAt + minute)).toEqual({ failed: 0, postponed: 0, sent: 1, skipped: 0 })
   expect((await tokenOf(world)).length).toEqual(101)
 })
 

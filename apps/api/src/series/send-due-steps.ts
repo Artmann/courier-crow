@@ -3,6 +3,7 @@ import { Clock, Duration, Effect, Option } from 'effect'
 
 import { SeriesQueries } from '../database/series-queries'
 import type { StepRow } from '../database/series-queries'
+import { dailyLimitReason, rateLimitReason } from '../sending/mail-sender'
 import { withBrackets } from '../sending/outgoing-message'
 import { RawMailStore } from '../storage/raw-mail-store'
 import { stepBodyKeys, stuckStepReason } from './enrollment'
@@ -12,14 +13,24 @@ import {
   withHtmlFooter,
   withTextFooter
 } from './footer'
+import { monthlyLimitReason } from './resend-sender'
 import { SeriesSender } from './series-sender'
 
 // The most steps one run sends. A run every 5 minutes that leaves some
 // behind sends them in the next one.
 const maxStepsPerRun = 100
 
+// A step the provider refused with a 429 (its rate limit or a quota) goes
+// back to scheduled this much later, at most this many times. Then it fails.
+// No other failure is tried again.
+export const rateLimitDelayMilliseconds = 15 * 60_000
+export const maxRateLimitAttempts = 5
+
+const rateLimitReasons = new Set<string>([dailyLimitReason, monthlyLimitReason, rateLimitReason])
+
 type Outcome =
   | { _tag: 'Failed'; isOutcomeUncertain: boolean; reason: string }
+  | { _tag: 'RateLimited'; reason: string }
   | { _tag: 'Sent'; providerMessageId: string }
   | { _tag: 'Skipped' }
 
@@ -72,7 +83,7 @@ export function sendDueSteps(options: {
     const queries = yield* SeriesQueries
     const sender = yield* SeriesSender
     const store = yield* RawMailStore
-    const counts = { failed: 0, sent: 0, skipped: 0 }
+    const counts = { failed: 0, postponed: 0, sent: 0, skipped: 0 }
 
     const isoNow = () =>
       Clock.currentTimeMillis.pipe(Effect.map((time) => new Date(time).toISOString()))
@@ -162,11 +173,14 @@ export function sendDueSteps(options: {
             })
           ).pipe(
             Effect.match({
-              onFailure: (failure): Outcome => ({
-                _tag: 'Failed',
-                isOutcomeUncertain: failure._tag === 'SendUncertain',
-                reason: failure.reason
-              }),
+              onFailure: (failure): Outcome =>
+                failure._tag === 'SendFailed' && rateLimitReasons.has(failure.reason)
+                  ? { _tag: 'RateLimited', reason: failure.reason }
+                  : {
+                      _tag: 'Failed',
+                      isOutcomeUncertain: failure._tag === 'SendUncertain',
+                      reason: failure.reason
+                    },
               onSuccess: (sent): Outcome => ({
                 _tag: 'Sent',
                 providerMessageId: sent.providerMessageId
@@ -195,6 +209,23 @@ export function sendDueSteps(options: {
               queuedAt
             )
             break
+          case 'RateLimited': {
+            const isPostponed = yield* queries.postponeStep(
+              step.id,
+              new Date((yield* Clock.currentTimeMillis) + rateLimitDelayMilliseconds).toISOString(),
+              queuedAt,
+              maxRateLimitAttempts
+            )
+
+            if (isPostponed) {
+              counts.postponed += 1
+            } else {
+              counts.failed += 1
+              yield* queries.markStepFailed(step.id, outcome.reason, false, queuedAt)
+            }
+
+            break
+          }
           case 'Sent':
             counts.sent += 1
             yield* queries.markStepSent(

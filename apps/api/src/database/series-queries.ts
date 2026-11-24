@@ -139,6 +139,15 @@ interface SeriesQueriesShape {
     sentAt: string,
     queuedAt: string
   ) => Effect.Effect<void, Failure>
+  // A rate-limited step goes back to scheduled at dueAt, one attempt more,
+  // only while it is this claim's and has had fewer than maxAttempts. True
+  // when it moved.
+  postponeStep: (
+    id: string,
+    dueAt: string,
+    queuedAt: string,
+    maxAttempts: number
+  ) => Effect.Effect<boolean, Failure>
   skipStep: (id: string, queuedAt: string) => Effect.Effect<void, Failure>
   // Suppresses the address for the app's series (a suppression that is there
   // keeps its date), then its active enrolments of the app become
@@ -424,6 +433,19 @@ export class SeriesQueries extends Context.Service<SeriesQueries, SeriesQueriesS
                 sent_at = ${sentAt}
               WHERE id = ${id} AND state = 'queued' AND queued_at = ${queuedAt}
             `.pipe(Effect.asVoid)
+        ),
+
+        postponeStep: timed(
+          'postponeStep',
+          (id: string, dueAt: string, queuedAt: string, maxAttempts: number) =>
+            sql<{ id: string }>`
+              UPDATE enrollment_steps
+              SET state = 'scheduled', due_at = ${dueAt}, queued_at = NULL,
+                attempts = attempts + 1
+              WHERE id = ${id} AND state = 'queued' AND queued_at = ${queuedAt}
+                AND attempts < ${maxAttempts}
+              RETURNING id
+            `.pipe(Effect.map((rows) => rows.length > 0))
         ),
 
         skipStep: timed('skipStep', (id: string, queuedAt: string) =>

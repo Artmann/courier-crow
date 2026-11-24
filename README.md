@@ -433,7 +433,7 @@ The link opens a small page on `mail.acme.dev/u/…` that asks `Unsubscribe kim@
 
 ### In the web app
 
-The app's page has three tabs. **Sent** is the log. **Series** lists the enrolments with recipient, series, state (Active, Finished, Cancelled, Unsubscribed) and the time of the next step; an enrolment opens with each step's time, state and stored content. A step that failed says why; a failed step is not tried again, and the series goes on with the next step. A step whose outcome is not known shows `May have been sent` and is never sent again. **Unsubscribed** lists the addresses that unsubscribed, with **Allow again** behind the question `Only do this if the person asked to get these mails again.` Mailbox records who allowed an address again.
+The app's page has three tabs. **Sent** is the log. **Series** lists the enrolments with recipient, series, state (Active, Finished, Cancelled, Unsubscribed) and the time of the next step; an enrolment opens with each step's time, state and stored content. A step that failed says why; a failed step is not tried again, and the series goes on with the next step. The exception is Resend's rate limit or quota: such a step goes back to scheduled 15 minutes later, up to 5 times, and fails only after that. A step whose outcome is not known shows `May have been sent` and is never sent again. **Unsubscribed** lists the addresses that unsubscribed, with **Allow again** behind the question `Only do this if the person asked to get these mails again.` Mailbox records who allowed an address again.
 
 The stored content of an enrolment is deleted 30 days after it finished, was cancelled or was unsubscribed. The rows stay.
 
@@ -443,7 +443,7 @@ The stored content of an enrolment is deleted 30 days after it finished, was can
 - One recipient per enrolment.
 - The key is at most 200 characters, the series name at most 100.
 - Each step's HTML and text at most 500 KB each, the subject at most 1000 characters.
-- At most 100 steps go out per 5 minutes, with a short pause between sends to stay under Resend's rate limit.
+- At most 100 steps go out per 5 minutes, with a short pause between sends to stay under Resend's rate limit. A rate-limited step can go out up to 75 minutes late, and may then go out after a later step of the same series.
 
 ## Troubleshooting
 
