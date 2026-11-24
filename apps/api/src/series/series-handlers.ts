@@ -197,9 +197,13 @@ export const SeriesHandlers = HttpApiBuilder.group(
           const now = yield* Clock.currentTimeMillis
           const isSuppressed = yield* queries.isSuppressed(app.name, content.to)
 
-          yield* storeStepBodies(app.domain, id, content.steps).pipe(
-            Effect.provideService(RawMailStore, store)
-          )
+          // Nothing will be sent to a suppressed address, so its content is
+          // not kept.
+          if (!isSuppressed) {
+            yield* storeStepBodies(app.domain, id, content.steps).pipe(
+              Effect.provideService(RawMailStore, store)
+            )
+          }
           yield* queries.insertSteps(
             content.steps.map((step, index) => ({
               dueAt: new Date(now + step.after).toISOString(),

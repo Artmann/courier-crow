@@ -102,8 +102,8 @@ test('two enrolments with one key at the same time make one, and the loser leave
   expect((await steps()).length).toEqual(3)
 })
 
-test('a suppressed address is accepted as unsubscribed, with every step skipped', async () => {
-  const { enroll, enrollments, sql } = await setupSeries()
+test('a suppressed address is accepted as unsubscribed, with every step skipped and no bodies stored', async () => {
+  const { enroll, enrollments, sql, stored } = await setupSeries()
 
   await sql(
     (client) => client`
@@ -112,7 +112,10 @@ test('a suppressed address is accepted as unsubscribed, with every step skipped'
     `
   )
 
-  expect(await enroll(onboarding)).toEqual({
+  const answer = await enroll(onboarding)
+  const id = String(answer.body.id)
+
+  expect(answer).toEqual({
     body: {
       ...enrolled,
       state: 'unsubscribed',
@@ -123,6 +126,10 @@ test('a suppressed address is accepted as unsubscribed, with every step skipped'
   expect((await enrollments()).map((row) => [row.state, row.has_ended])).toEqual([
     ['unsubscribed', 1]
   ])
+  expect([
+    await stored(`series/acme.dev/${id}/1.html`),
+    await stored(`series/acme.dev/${id}/1.txt`)
+  ]).toEqual([null, null])
 })
 
 test('the address is suppressed per app: another app still enrols it', async () => {
