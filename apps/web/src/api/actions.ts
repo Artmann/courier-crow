@@ -24,6 +24,15 @@ export function discardDraft(id: string): Promise<void> {
   })
 }
 
+// Gives up on a message whose send has not finished after 5 minutes. It
+// becomes failed and uncertain, so sending it again asks first.
+export function giveUpMessage(id: string): Promise<OutgoingMessage> {
+  return apiFetch<OutgoingMessage>(
+    `/api/messages/${encodeURIComponent(id)}/give-up`,
+    { method: 'POST' }
+  )
+}
+
 export function retryMessage(
   id: string,
   options: { confirmPossibleDuplicate?: boolean } = {}

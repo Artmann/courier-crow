@@ -594,6 +594,102 @@ describe('Failed messages', () => {
     })
   }
 
+  function queuedThread(minutesAgo: number, state: 'failed' | 'queued') {
+    return thread({
+      messages: [
+        message({ id: 'm1' }),
+        message({
+          from: { address: 'hello@acme.dev', name: null },
+          id: 'm2',
+          isOutcomeUncertain: state === 'failed',
+          queuedAt: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+          state,
+          to: ['sam@lee.co']
+        })
+      ]
+    })
+  }
+
+  it('offers to stop waiting for a message that has been sending for more than 5 minutes', async () => {
+    const user = userEvent.setup()
+    let state: 'failed' | 'queued' = 'queued'
+    const calls = serveApi({
+      respond: (call) => {
+        if (call.path === '/api/messages/m2/give-up') {
+          state = 'failed'
+
+          return jsonResponse(
+            outgoing({
+              id: 'm2',
+              isOutcomeUncertain: true,
+              notice:
+                'We could not confirm that the message to sam@lee.co was sent. Check with the recipient before sending it again.',
+              state: 'failed'
+            })
+          )
+        }
+
+        return undefined
+      },
+      thread: () => queuedThread(6, state)
+    })
+
+    renderThread()
+
+    expect(
+      await screen.findByText(
+        'This message has been sending for a while. It may or may not have been sent.'
+      )
+    ).not.toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Stop waiting' }))
+
+    expect(
+      await screen.findByText(
+        'We could not confirm that the message to sam@lee.co was sent. Check with the recipient before sending it again.'
+      )
+    ).not.toBeNull()
+    expect(await screen.findByRole('button', { name: 'Send again' })).not.toBeNull()
+    expect(writes(calls)).toEqual(['POST /api/messages/m2/give-up'])
+  })
+
+  it('shows Sending… without a button for a message queued less than 5 minutes ago', async () => {
+    serveApi({ thread: () => queuedThread(4, 'queued') })
+
+    renderThread()
+
+    expect(await screen.findByText('Sending…')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Stop waiting' })).toBeNull()
+  })
+
+  it('says why a message could not be given up', async () => {
+    const user = userEvent.setup()
+
+    serveApi({
+      respond: (call) =>
+        call.path === '/api/messages/m2/give-up'
+          ? jsonResponse(
+              {
+                message:
+                  'This message started sending less than 5 minutes ago. Wait a little, then refresh.'
+              },
+              409
+            )
+          : undefined,
+      thread: () => queuedThread(6, 'queued')
+    })
+
+    renderThread()
+
+    await user.click(await screen.findByRole('button', { name: 'Stop waiting' }))
+
+    expect(
+      await screen.findByText(
+        'This message started sending less than 5 minutes ago. Wait a little, then refresh.'
+      )
+    ).not.toBeNull()
+  })
+
   it('shows the reason and a Retry button that posts to retry', async () => {
     const user = userEvent.setup()
     let state: 'failed' | 'sent' = 'failed'

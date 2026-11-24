@@ -20,6 +20,7 @@ function outgoing(id = 'd1'): OutgoingMessage {
     id,
     isOutcomeUncertain: false,
     notice: null,
+    queuedAt: null,
     rfcMessageId: null,
     sentAt: null,
     state: 'draft',

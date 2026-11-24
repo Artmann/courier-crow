@@ -65,6 +65,7 @@ export function outgoing(overrides: Partial<OutgoingMessage> = {}): OutgoingMess
     id: 'd1',
     isOutcomeUncertain: false,
     notice: null,
+    queuedAt: null,
     rfcMessageId: null,
     sentAt: null,
     state: 'draft',

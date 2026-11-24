@@ -2,7 +2,7 @@ import { Button, cn, Dialog } from '@mailbox/ui'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { useState } from 'react'
 
-import { discardDraft, retryMessage } from '../api/actions'
+import { discardDraft, giveUpMessage, retryMessage } from '../api/actions'
 import { ApiError } from '../api/client'
 import type { Authentication, Message, OutgoingMessage } from '../api/types'
 import { formatThreadTime } from '../mailboxes/format-thread'
@@ -114,6 +114,7 @@ export function MessageCard({
           <MessageBody
             failureNotice={failureNotice}
             message={message}
+            now={now}
             onRetried={onRetried}
           />
 
@@ -446,6 +447,80 @@ function FailedActions({
   )
 }
 
+// A send that has not finished after this long most likely never will. The
+// API refuses to give up on a message any sooner.
+const stuckAfterMilliseconds = 5 * 60_000
+
+function isSendingTooLong(message: Message, now: Date): boolean {
+  if (message.queuedAt === undefined || message.queuedAt === null) {
+    return false
+  }
+
+  const queuedAt = new Date(message.queuedAt).getTime()
+
+  return (
+    !Number.isNaN(queuedAt) && now.getTime() - queuedAt > stuckAfterMilliseconds
+  )
+}
+
+// A message whose send never finished. Giving up makes it a failed message
+// that may have been sent, so sending it again asks first.
+function StuckActions({
+  message,
+  onGivenUp
+}: {
+  message: Message
+  onGivenUp: (result: OutgoingMessage) => void
+}) {
+  const [error, setError] = useState<string | null>(null)
+  const [isGivingUp, setIsGivingUp] = useState(false)
+
+  async function giveUp() {
+    setError(null)
+    setIsGivingUp(true)
+
+    try {
+      onGivenUp(await giveUpMessage(message.id))
+    } catch (caught) {
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : 'The message could not be changed. Try again.'
+      )
+    } finally {
+      setIsGivingUp(false)
+    }
+  }
+
+  return (
+    <div
+      className="flex flex-col items-start gap-3 rounded-md border border-border bg-muted p-3"
+      role="status"
+    >
+      <p className="text-sm">
+        This message has been sending for a while. It may or may not have been
+        sent.
+      </p>
+
+      <Button
+        disabled={isGivingUp}
+        onClick={() => {
+          void giveUp()
+        }}
+        variant="outline"
+      >
+        Stop waiting
+      </Button>
+
+      {error === null ? null : (
+        <p className="text-sm text-red-700 dark:text-red-300" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  )
+}
+
 // Reply-To is worth showing only when replies go somewhere else than From.
 function hasOwnReplyTo(message: Message): boolean {
   return message.replyTo.some((address) => address !== message.from.address)
@@ -467,10 +542,12 @@ function fullTime(value: string): string {
 function MessageBody({
   failureNotice,
   message,
+  now,
   onRetried
 }: {
   failureNotice: string | undefined
   message: Message
+  now: Date
   onRetried: (result: OutgoingMessage) => void
 }) {
   const originalLink = (
@@ -495,7 +572,9 @@ function MessageBody({
   )
 
   if (message.state === 'queued') {
-    return (
+    return isSendingTooLong(message, now) ? (
+      <StuckActions message={message} onGivenUp={onRetried} />
+    ) : (
       <p className="text-sm text-muted-foreground" role="status">
         Sending…
       </p>
