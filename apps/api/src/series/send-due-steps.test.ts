@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { Effect, Layer } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import { DatabaseTimeout } from '../database/database-timeout'
 import { SeriesQueries } from '../database/series-queries'
 import { rateLimitReason } from '../sending/mail-sender'
 import { RawMailStore, StorageError } from '../storage/raw-mail-store'
@@ -26,6 +27,10 @@ function runAt(
     // Runs on every read of a stored body.
     onRead?: Effect.Effect<void>
     withoutKey?: boolean
+    // Replaces some of the queries, for example with ones that fail.
+    wrapQueries?: (
+      real: Parameters<typeof SeriesQueries.of>[0]
+    ) => Partial<Parameters<typeof SeriesQueries.of>[0]>
   } = {}
 ) {
   return world.run(
@@ -58,7 +63,8 @@ function runAt(
         Layer.effect(
           SeriesQueries,
           Effect.gen(function* () {
-            const queries = yield* SeriesQueries
+            const real = yield* SeriesQueries
+            const queries = SeriesQueries.of({ ...real, ...options.wrapQueries?.(real) })
             const afterClaim = options.afterClaim
 
             return afterClaim === undefined
@@ -870,6 +876,68 @@ test('an unsubscribe or a cancel while the bodies are read stops the step', asyn
       sent: 0
     })
   }
+})
+
+// Fails a query on its first call only, like a database that hiccups once.
+function failingOnce<Arguments extends unknown[], Value, Failure>(
+  run: (...args: Arguments) => Effect.Effect<Value, Failure>
+): (...args: Arguments) => Effect.Effect<Value, Failure | DatabaseTimeout> {
+  let calls = 0
+
+  return (...args) =>
+    Effect.suspend((): Effect.Effect<Value, Failure | DatabaseTimeout> => {
+      calls += 1
+
+      return calls === 1
+        ? Effect.fail(new DatabaseTimeout({ operation: 'test' }))
+        : run(...args)
+    })
+}
+
+test('a failed claim does not stop the run: the other steps go out', async () => {
+  const world = await setupSeries()
+  const [kim] = await two(world)
+
+  const result = await runAt(world, kim.createdAt + minute, {
+    wrapQueries: (real) => ({ claimStep: failingOnce(real.claimStep) })
+  })
+
+  expect(result.sent).toEqual(1)
+  expect((await firstSteps(world)).map((step) => [step.key, step.state])).toEqual([
+    ['a-kim', 'scheduled'],
+    ['b-lee', 'sent']
+  ])
+})
+
+test('a failed record does not stop the run; a step the provider never saw goes back as it was', async () => {
+  // The step was sent, so it stays queued for the stuck rule: it may have
+  // gone out and is never sent again.
+  const sent = await setupSeries()
+  const [kim] = await two(sent)
+
+  await runAt(sent, kim.createdAt + minute, {
+    wrapQueries: (real) => ({ markStepSent: failingOnce(real.markStepSent) })
+  })
+
+  expect((await firstSteps(sent)).map((step) => [step.key, step.state])).toEqual([
+    ['a-kim', 'queued'],
+    ['b-lee', 'sent']
+  ])
+
+  // Eight days late: the skip of the first step is not recorded, so it goes
+  // back to scheduled unchanged and the next run skips it.
+  const late = await setupSeries()
+  const [first] = await two(late)
+  const before = await firstSteps(late)
+
+  await runAt(late, first.createdAt + 8 * day, {
+    wrapQueries: (real) => ({ skipStep: failingOnce(real.skipStep) })
+  })
+
+  expect(await firstSteps(late)).toEqual([
+    before[0],
+    expect.objectContaining({ key: 'b-lee', state: 'skipped' })
+  ])
 })
 
 test('a run stops claiming steps 4 minutes after it started', async () => {

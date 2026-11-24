@@ -248,17 +248,18 @@ export function sendDueSteps(options: {
       )
 
     // Only the call to the provider can be interrupted; then the outcome is
-    // uncertain.
+    // uncertain. isProviderCalled: the mail went to the provider, so it may
+    // have gone out whatever the outcome says.
     const deliver = (step: StepRow) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           const prepared = yield* prepare(step)
 
           if (prepared._tag !== 'Prepared') {
-            return prepared
+            return { isProviderCalled: false, outcome: prepared }
           }
 
-          return yield* restore(sender.send(prepared.mail)).pipe(
+          const outcome = yield* restore(sender.send(prepared.mail)).pipe(
             Effect.match({
               onFailure: (failure): Outcome =>
                 failure._tag === 'SendUncertain'
@@ -280,6 +281,8 @@ export function sendDueSteps(options: {
               })
             )
           )
+
+          return { isProviderCalled: true, outcome }
         })
       )
 
@@ -365,14 +368,48 @@ export function sendDueSteps(options: {
 
       const queuedAt = yield* isoNow()
 
-      if (!(yield* queries.claimStep(step.id, queuedAt))) {
+      // A claim that fails took nothing; the step waits for the next run.
+      const isClaimed = yield* queries.claimStep(step.id, queuedAt).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning('A series step could not be claimed.', { cause, id: step.id }).pipe(
+            Effect.as(false)
+          )
+        )
+      )
+
+      if (!isClaimed) {
         continue
       }
 
-      const outcome = yield* deliver(step)
+      const { isProviderCalled, outcome } = yield* deliver(step)
 
       hasSent = hasSent || outcome._tag !== 'Skipped'
-      yield* record(step, queuedAt, outcome)
+
+      // A record that fails stops only this step. When the provider never
+      // saw it, it goes back as it was, bound to its claim. Otherwise it
+      // stays queued: it may have gone out, and the stuck rule ends it as
+      // failed and uncertain.
+      yield* record(step, queuedAt, outcome).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning('What came of a series step could not be saved.', {
+            cause,
+            id: step.id
+          }).pipe(
+            Effect.andThen(
+              isProviderCalled
+                ? Effect.void
+                : queries
+                    .rescheduleStep({
+                      countAttempt: false,
+                      dueAt: step.dueAt,
+                      id: step.id,
+                      queuedAt
+                    })
+                    .pipe(Effect.ignore)
+            )
+          )
+        )
+      )
 
       // The provider's account needs fixing, the provider may be down, or it
       // is limiting how fast we send: the rest waits for the next run.
