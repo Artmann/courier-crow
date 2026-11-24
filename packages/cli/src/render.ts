@@ -375,7 +375,7 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
     ...section('People', peopleLines),
     ...section('Apps', [
       ...providerLines(plan),
-      ...(plan.movesFrom === undefined
+      ...(plan.movesFrom === undefined || plan.movesFrom.isFinishing
         ? []
         : [`~ apps get new credentials (the app moves to ${config.app.hostname})`]),
       ...appLines(plan, config)

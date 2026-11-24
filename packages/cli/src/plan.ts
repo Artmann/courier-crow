@@ -27,6 +27,7 @@ import {
   hasExistingSetup,
   notAZoneMessage
 } from './cloudflare/cloudflare-state'
+import type { ServiceTokenSummary } from './cloudflare/cloudflare-client'
 import type { CloudflareChange } from './cloudflare/cloudflare-state'
 import { MailboxApi, MailboxApiError } from './mailbox-api'
 
@@ -58,11 +59,14 @@ export interface DeployPlan {
   // Apps the plan adds again because their domain changed: they keep their
   // log and credentials, so the plan says "move". Absent when there are none.
   movedApps?: readonly string[]
-  // app.hostname changed and the app does not answer at the new one yet:
-  // apps get new credentials, and deploy removes what Mailbox made for the
-  // old hostnames, found by its names. Absent otherwise.
+  // app.hostname changed: deploy removes what Mailbox made for the old
+  // hostnames, found by its names. While the app does not answer at the new
+  // one yet, apps get new credentials too. When it answers there already
+  // (isFinishing), a move that stopped halfway is finished. Absent
+  // otherwise.
   movesFrom?: {
     applications: readonly { hostname: string; id: string }[]
+    isFinishing: boolean
     tokens: readonly { id: string; name: string }[]
   }
   // Mailboxes that `mailbox purge` started deleting and has not finished.
@@ -189,6 +193,63 @@ export function buildPlan(
           })
         : error
     )
+
+    // What Mailbox made for hostnames other than this one, found by its
+    // names only: deploy tokens ("mailbox deploy <hostname>"), app tokens
+    // ("mailbox app <app> <hostname>") and Access applications named
+    // Mailbox. While the app moves (it does not answer here yet), the old
+    // hostnames are those of the deploy tokens. Once it answers here
+    // (isFinishing), any of the three names one. None: undefined.
+    const leftAtOldHostnames = (
+      hostname: string,
+      tokens: readonly ServiceTokenSummary[],
+      isFinishing: boolean
+    ) =>
+      Effect.gen(function* () {
+        const deployFor = (name: string) => name.match(/^mailbox deploy (.+)$/)?.[1]
+        const appFor = (name: string) => name.match(/^mailbox app [a-z0-9-]+ (.+)$/)?.[1]
+        const others = (names: readonly (string | undefined)[]) =>
+          names.flatMap((found) => (found === undefined || found === hostname ? [] : [found]))
+        const deployHostnames = others(tokens.map((token) => deployFor(token.name)))
+
+        if (!isFinishing && deployHostnames.length === 0) {
+          return undefined
+        }
+
+        const mailboxApplications = yield* cloudflare
+          .mailboxApplications()
+          .pipe(withAccessMessage)
+        const oldHostnames = new Set([
+          ...deployHostnames,
+          ...(isFinishing
+            ? others([
+                ...tokens.map((token) => appFor(token.name)),
+                ...mailboxApplications.map((candidate) => candidate.domain)
+              ])
+            : [])
+        ])
+
+        if (oldHostnames.size === 0) {
+          return undefined
+        }
+
+        const applications = mailboxApplications
+          .filter((candidate) => oldHostnames.has(candidate.domain))
+          .map((candidate) => ({ hostname: candidate.domain, id: candidate.id }))
+        const oldTokens = tokens
+          .filter((token) => {
+            const deployHostname = deployFor(token.name)
+            const appHostname = appFor(token.name)
+
+            return (
+              (deployHostname !== undefined && oldHostnames.has(deployHostname)) ||
+              (appHostname !== undefined && oldHostnames.has(appHostname))
+            )
+          })
+          .map((token) => ({ id: token.id, name: token.name }))
+
+        return { applications, isFinishing, tokens: oldTokens }
+      })
 
     changes.push(
       ...accessPolicyChange(
@@ -350,38 +411,20 @@ export function buildPlan(
 
       // Our Worker, and the app does not answer at this hostname: when deploy
       // credentials are named for another hostname, the app is moving from
-      // there. Only what carries Mailbox's names for such a hostname goes.
+      // there.
       if (worker && Option.isNone(version)) {
-        const tokens = yield* cloudflare.serviceTokens()
-        const oldHostnames = new Set(
-          tokens.flatMap((token) => {
-            const found = token.name.match(/^mailbox deploy (.+)$/)?.[1]
-
-            return found === undefined || found === config.app.hostname ? [] : [found]
-          })
+        movesFrom = yield* leftAtOldHostnames(
+          config.app.hostname,
+          yield* cloudflare.serviceTokens(),
+          false
         )
-
-        if (oldHostnames.size > 0) {
-          const applications = (yield* cloudflare
-            .mailboxApplications()
-            .pipe(withAccessMessage))
-            .filter((candidate) => oldHostnames.has(candidate.domain))
-            .map((candidate) => ({ hostname: candidate.domain, id: candidate.id }))
-          const oldTokens = tokens
-            .filter((token) => {
-              const deployFor = token.name.match(/^mailbox deploy (.+)$/)?.[1]
-              const appFor = token.name.match(/^mailbox app [a-z0-9-]+ (.+)$/)?.[1]
-
-              return (
-                (deployFor !== undefined && oldHostnames.has(deployFor)) ||
-                (appFor !== undefined && oldHostnames.has(appFor))
-              )
-            })
-            .map((token) => ({ id: token.id, name: token.name }))
-
-          movesFrom = { applications, tokens: oldTokens }
-        }
       }
+    }
+
+    // The app answers at this hostname: what Mailbox made for another
+    // hostname is left from a move that stopped halfway, and goes now.
+    if (Option.isSome(version) && Option.isSome(state)) {
+      movesFrom = yield* leftAtOldHostnames(config.app.hostname, accountTokens, true)
     }
 
     const desiredApps = new Set(desired.apps.map((app) => app.name))

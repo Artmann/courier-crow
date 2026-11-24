@@ -344,8 +344,10 @@ test('applies Cloudflare and mail changes without the app when it is current', a
   await Effect.runPromise(run())
 
   expect(calls.slice(5)).toEqual([
-    // The plan looks for app tokens that no app uses.
+    // The plan looks for app tokens that no app uses, and for what a move
+    // from another hostname left behind.
     'serviceTokens',
+    'mailboxApplications',
     'findAccessApplication mail.acme.dev',
     'accessPolicies application-0',
     'updateAccessPolicy application-0 policy-seed'

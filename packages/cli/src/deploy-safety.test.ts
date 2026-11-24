@@ -543,7 +543,8 @@ test('--yes with an empty plan changes nothing', async () => {
     'domainSetup acme.dev',
     'accessPolicyEmails',
     'accessApplicationSettings mail.acme.dev',
-    'serviceTokens'
+    'serviceTokens',
+    'mailboxApplications'
   ])
 })
 
@@ -975,6 +976,60 @@ test('moving the app to another hostname removes what Mailbox left at the old on
   expect(
     [...(inspect.tokens?.values() ?? [])].map((token) => token.name).sort()
   ).toEqual(['mailbox apps backup', 'mailbox deploy mail.acme.dev', 'something else'])
+})
+
+test('a move that stopped halfway is finished by the next deploy, once the app answers at its new hostname', async () => {
+  const { calls, inspect, run } = world({
+    api: { state: Option.some(deployed), version: Option.some(appVersion) },
+    cloudflare: {
+      ...settled,
+      accessApplicationFields: {
+        'old.acme.dev': { name: 'Mailbox' },
+        'other.acme.dev': { name: 'Something else' }
+      },
+      accessApplications: {
+        ...settled.accessApplications,
+        'old.acme.dev': { audience: 'audience-old', id: 'application-old' },
+        'other.acme.dev': { audience: 'audience-other', id: 'application-other' }
+      },
+      serviceTokens: [
+        { clientId: 'c1', id: 'token-deploy-old', name: 'mailbox deploy old.acme.dev' },
+        { clientId: 'c2', id: 'token-shop-old', name: 'mailbox app shop old.acme.dev' },
+        { clientId: 'c3', id: 'token-other', name: 'something else' }
+      ]
+    },
+    logTerminal: true
+  })
+
+  const result = await Effect.runPromise(run(config))
+  const plan = calls.find((line) => line.startsWith('Access to the app\n')) ?? ''
+
+  expect({
+    applications: [...(inspect.applications?.keys() ?? [])].sort(),
+    applied: result.applied,
+    plan,
+    tokens: [...(inspect.tokens?.values() ?? [])].map((token) => token.name).sort()
+  }).toEqual({
+    applications: ['mail.acme.dev', 'other.acme.dev'],
+    applied: true,
+    plan: [
+      'Access to the app',
+      '  - remove the Access application of old.acme.dev',
+      '  - delete the service token mailbox app shop old.acme.dev',
+      '  - delete the service token mailbox deploy old.acme.dev'
+    ].join('\n'),
+    tokens: ['something else']
+  })
+
+  // The next deploy finds nothing left to do.
+  const again = world({
+    api: { state: Option.some(deployed), version: Option.some(appVersion) },
+    cloudflare: settled,
+    logTerminal: true
+  })
+
+  await Effect.runPromise(again.run(config))
+  expect(again.calls).toContain('No changes. Everything matches mail.config.ts.')
 })
 
 test('prints the plan before the first change', async () => {

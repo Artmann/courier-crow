@@ -97,7 +97,8 @@ function isEmpty(plan: DeployPlan): boolean {
     (plan.appsMovedHostname ?? []).length === 0 &&
     (plan.unusedAppTokens ?? []).length === 0 &&
     plan.cloudflare.length === 0 &&
-    plan.mail.length === 0
+    plan.mail.length === 0 &&
+    plan.movesFrom === undefined
   )
 }
 

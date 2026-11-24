@@ -203,9 +203,19 @@ test('apps get new credentials when the app moved to another hostname', async ()
   const token = tokenNamed(inspect, shopToken)
 
   expect(result.plan.appsMovedHostname).toEqual(['shop'])
+  // The old token is named for the old hostname, so it goes too.
   expect(calls).toContain(
-    `Apps\n  ~ give shop new credentials (the app moved to ${hostname})`
+    [
+      'Apps',
+      `  ~ give shop new credentials (the app moved to ${hostname})`,
+      '',
+      'Access to the app',
+      '  - delete the service token mailbox app shop old.acme.dev'
+    ].join('\n')
   )
+  expect(
+    [...(inspect.tokens?.values() ?? [])].map((candidate) => candidate.name)
+  ).toEqual([shopToken])
   expect(apiCalls.appliedChanges.at(-1)).toEqual([
     { _tag: 'SetAppClient', clientId: token.clientId, name: 'shop' }
   ])
@@ -368,11 +378,18 @@ test('unused app tokens are shown in the plan and deleted by a deploy that chang
 
   await Effect.runPromise(run(withShop))
 
+  // The token named for another hostname is left from a move, and goes too.
   expect(calls.find((line) => line.startsWith('Apps'))).toEqual(
-    'Apps\n  - delete unused credentials of blog'
+    [
+      'Apps',
+      '  - delete unused credentials of blog',
+      '',
+      'Access to the app',
+      '  - delete the service token mailbox app blog other.dev'
+    ].join('\n')
   )
   expect(calls).toContain('deleteServiceToken token-old')
-  expect([...(inspect.tokens?.keys() ?? [])]).toEqual(['token-shop', 'token-x'])
+  expect([...(inspect.tokens?.keys() ?? [])]).toEqual(['token-shop'])
   expect(
     inspect.policies?.find((policy) => policy.name === appsPolicyName)?.serviceTokenIds
   ).toEqual(['token-shop'])
