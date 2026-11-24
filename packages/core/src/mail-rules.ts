@@ -108,8 +108,10 @@ export function findStepsProblem(
     return `A series can have at most ${seriesLimits.stepCount} steps. This one has ${steps.length}.`
   }
 
+  // Checked as the API stores it: control characters cleaned away first.
   const withoutSubject = steps.findIndex(
-    (step) => step.subject !== undefined && step.subject.trim() === ''
+    (step) =>
+      step.subject !== undefined && stripControlCharacters(step.subject, ' ').trim() === ''
   )
 
   if (withoutSubject !== -1) {
