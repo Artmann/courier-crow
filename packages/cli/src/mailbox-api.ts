@@ -16,12 +16,21 @@ export class MailboxApiError extends Schema.TaggedError<MailboxApiError>()(
   { message: Schema.String }
 ) {}
 
+// The state as GET /api/admin/state gives it, with what the plan needs about
+// series history. The extras are absent from older apps.
+export const DeployedState = Schema.Struct({
+  ...CurrentState.fields,
+  hasEnrollments: Schema.optional(Schema.Boolean),
+  unsubscribePageNeededUntil: Schema.optional(Schema.NullOr(Schema.String))
+})
+export type DeployedState = typeof DeployedState.Type
+
 interface MailboxApiShape {
   applyChanges: (
     changes: readonly Change[]
   ) => Effect.Effect<void, MailboxApiError>
   // none when the app is not deployed yet.
-  currentState: () => Effect.Effect<Option.Option<CurrentState>, MailboxApiError>
+  currentState: () => Effect.Effect<Option.Option<DeployedState>, MailboxApiError>
   // Whether the Worker has RESEND_API_KEY. The API never tells the value.
   // none when the app is not deployed yet.
   hasSeriesProviderKey: () => Effect.Effect<Option.Option<boolean>, MailboxApiError>
@@ -68,7 +77,7 @@ export interface MailboxApiFakeOptions {
   // the credentials yet.
   visible?: () => boolean
   // none: the app is not deployed. Applied changes are added to it.
-  state?: Option.Option<CurrentState>
+  state?: Option.Option<DeployedState>
   // A function lets a test change the answer while it runs, for example when
   // the app gets deployed.
   version?: Option.Option<string> | (() => Option.Option<string>)
@@ -255,7 +264,7 @@ export function MailboxApiFake(
   options: MailboxApiFakeOptions = {},
   calls: MailboxApiFakeCalls = { appliedChanges: [], purged: [] }
 ): Layer.Layer<MailboxApi> {
-  let state = options.state ?? Option.none<CurrentState>()
+  let state = options.state ?? Option.none<DeployedState>()
   let applyCalls = 0
   let stateCalls = 0
   const purgeRounds = [...(options.purgeRounds ?? [options.deletedMessages ?? 0])]
@@ -336,7 +345,7 @@ export function MailboxApiFake(
           }
 
           return Effect.succeed(
-            options.visible?.() === false ? Option.none<CurrentState>() : state
+            options.visible?.() === false ? Option.none<DeployedState>() : state
           )
         }),
       hasSeriesProviderKey: () =>
@@ -631,10 +640,13 @@ export function MailboxApiLive(
           ).pipe(Effect.asVoid),
 
         currentState: () =>
-          read(HttpClientRequest.get('/api/admin/state'), CurrentState),
+          read(HttpClientRequest.get('/api/admin/state'), DeployedState),
 
         hasSeriesProviderKey: () =>
-          read(HttpClientRequest.get('/api/admin/state'), AdminState).pipe(
+          read(
+            HttpClientRequest.get('/api/admin/state'),
+            Schema.Struct({ hasSeriesProviderKey: AdminState.fields.hasSeriesProviderKey })
+          ).pipe(
             Effect.map(Option.map((state) => state.hasSeriesProviderKey))
           ),
 

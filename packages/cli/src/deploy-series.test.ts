@@ -205,6 +205,51 @@ test('removing the last series closes the unsubscribe page', async () => {
   expect(renderPlan(again, withShop)).toEqual('No changes. Everything matches mail.config.ts.')
 })
 
+test('the unsubscribe page stays open while mail already sent links to it, and closes after', async () => {
+  const until = '2099-01-01T00:00:00.000Z'
+  const world = (neededUntil: string | null) =>
+    setup({
+      api: {
+        seriesProviderKey: true,
+        state: Option.some({
+          ...deployedState(withShop),
+          hasEnrollments: true,
+          unsubscribePageNeededUntil: neededUntil
+        }),
+        version: Option.some(appVersion)
+      },
+      cloudflare: {
+        ...settled,
+        accessApplications: {
+          ...settled.accessApplications,
+          [unsubscribeDomain]: { audience: 'audience-u', id: 'application-u' }
+        },
+        unsubscribePolicyApplicationIds: ['application-u']
+      }
+    })
+  const open = world(until)
+  const result = await Effect.runPromise(open.run(withShop))
+
+  expect(result.applied).toEqual(false)
+  expect(open.calls).toContain(
+    [
+      'Access to the app',
+      `  ~ keep the unsubscribe page open until 2099-01-01 (mail already sent links to it)`
+    ].join('\n')
+  )
+  expect(open.calls.some((line) => line.startsWith('deleteAccessApplication'))).toEqual(false)
+
+  // Once that date has passed, the page closes, even with no app that has
+  // series.
+  const closing = world(null)
+
+  await Effect.runPromise(closing.run(withShop))
+
+  expect(closing.calls.filter((line) => line.startsWith('deleteAccessApplication'))).toEqual([
+    'deleteAccessApplication application-u'
+  ])
+})
+
 test('an unsubscribe application without its bypass policy gets the policy, not a second application', async () => {
   const { calls, run } = setup({
     api: {

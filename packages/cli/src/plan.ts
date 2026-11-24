@@ -48,6 +48,10 @@ export interface DeployPlan {
   // adding them. Deploy gives them credentials.
   appsWithoutCredentials: readonly string[]
   cloudflare: readonly CloudflareChange[]
+  // No app has series any more, but mail already sent links to the
+  // unsubscribe page until then: it stays open. A note, not a change.
+  // Absent otherwise.
+  keepUnsubscribePageUntil?: string
   // People the app has now, so a removal can show the name.
   currentPeople: readonly { email: EmailAddress; name: string }[]
   mail: readonly Change[]
@@ -212,10 +216,19 @@ export function buildPlan(
     }
 
     // The public unsubscribe page has its own Access application while any
-    // app has series. It is looked up only when series are or were in use.
+    // app has series, and after that for as long as mail already sent links
+    // to it. It is looked up only when series are or were in use.
     const wantsUnsubscribePage = desired.apps.some((app) => app.series !== null)
+    const neededUntil = Option.isSome(state)
+      ? (state.value.unsubscribePageNeededUntil ?? null)
+      : null
+    let keepUnsubscribePageUntil: string | null = null
 
-    if (wantsUnsubscribePage || current.apps.some((app) => app.series !== null)) {
+    if (
+      wantsUnsubscribePage ||
+      current.apps.some((app) => app.series !== null) ||
+      (Option.isSome(state) && state.value.hasEnrollments === true)
+    ) {
       const page = yield* cloudflare
         .findAccessApplication(unsubscribeDomain(config.app.hostname))
         .pipe(withAccessMessage)
@@ -234,6 +247,8 @@ export function buildPlan(
             hostname: config.app.hostname
           })
         }
+      } else if (Option.isSome(page) && neededUntil !== null) {
+        keepUnsubscribePageUntil = neededUntil
       } else if (Option.isSome(page)) {
         changes.push({
           _tag: 'CloseUnsubscribePage',
@@ -328,6 +343,7 @@ export function buildPlan(
 
     return {
       ...(movedHostname.length === 0 ? {} : { appsMovedHostname: movedHostname }),
+      ...(keepUnsubscribePageUntil === null ? {} : { keepUnsubscribePageUntil }),
       ...(moved.length === 0 ? {} : { movedApps: moved }),
       ...(purging.length === 0 ? {} : { purgingMailboxes: purging }),
       ...(unusedTokens.length === 0 ? {} : { unusedAppTokens: unusedTokens }),

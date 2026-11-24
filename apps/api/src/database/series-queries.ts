@@ -33,6 +33,10 @@ type Failure = DatabaseTimeout | SqlError
 // rate limit, a step that could not be prepared) before it fails.
 export const maxStepAttempts = 5
 
+// How long a series mail's unsubscribe link must keep working after the
+// enrolment ended (or its last step is due).
+const unsubscribeLinkLifetimeMilliseconds = 30 * 24 * 60 * 60_000
+
 export type EnrollmentState = 'active' | 'cancelled' | 'finished' | 'unsubscribed'
 export type StepState = 'failed' | 'queued' | 'scheduled' | 'sent' | 'skipped'
 
@@ -152,6 +156,12 @@ interface SeriesQueriesShape {
     id: string
     queuedAt: string
   }) => Effect.Effect<boolean, Failure>
+  // Whether any enrolment exists, and the last time mail of an enrolment
+  // links to the unsubscribe page: 30 days after the last enrolment ended,
+  // or after the last step still to go out is due. Null when that is past.
+  unsubscribePageStatus: (
+    now: number
+  ) => Effect.Effect<{ hasEnrollments: boolean; neededUntil: string | null }, Failure>
   // Why series are paused, and since when; none when they are not.
   seriesPause: () => Effect.Effect<Option.Option<{ reason: string; since: string }>, Failure>
   // Records why the scheduler stopped (no key, a refused key or domain), or
@@ -465,6 +475,34 @@ export class SeriesQueries extends Context.Service<SeriesQueries, SeriesQueriesS
                   RETURNING id
                 `
             ).pipe(Effect.map((rows) => rows.length > 0))
+        ),
+
+        unsubscribePageStatus: timed('unsubscribePageStatus', (now: number) =>
+          sql<{ has_enrollments: number; last_due: string | null; last_ended: string | null }>`
+            SELECT
+              EXISTS (SELECT 1 FROM enrollments) AS has_enrollments,
+              (SELECT MAX(ended_at) FROM enrollments WHERE ended_at IS NOT NULL) AS last_ended,
+              (
+                SELECT MAX(enrollment_steps.due_at) FROM enrollment_steps
+                JOIN enrollments ON enrollments.id = enrollment_steps.enrollment_id
+                WHERE enrollments.state = 'active'
+                  AND enrollment_steps.state IN ('queued', 'scheduled')
+              ) AS last_due
+          `.pipe(
+            Effect.map((rows) => {
+              const row = rows[0]
+              const last = Math.max(
+                row?.last_ended === null || row?.last_ended === undefined ? 0 : Date.parse(row.last_ended),
+                row?.last_due === null || row?.last_due === undefined ? 0 : Date.parse(row.last_due)
+              )
+              const until = last + unsubscribeLinkLifetimeMilliseconds
+
+              return {
+                hasEnrollments: row?.has_enrollments === 1,
+                neededUntil: last > 0 && until > now ? new Date(until).toISOString() : null
+              }
+            })
+          )
         ),
 
         seriesPause: timed('seriesPause', () =>

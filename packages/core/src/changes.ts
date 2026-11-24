@@ -56,9 +56,14 @@ export type CurrentState = typeof CurrentState.Type
 
 // What GET /api/admin/state answers: the state, and whether the Worker has
 // the series provider's key. Never the key itself.
+// hasEnrollments: any app ever enrolled anyone. unsubscribePageNeededUntil:
+// mail already sent (or still to go out) links to the unsubscribe page until
+// then; null when nothing does.
 export const AdminState = Schema.Struct({
   ...CurrentState.fields,
-  hasSeriesProviderKey: Schema.Boolean
+  hasEnrollments: Schema.Boolean,
+  hasSeriesProviderKey: Schema.Boolean,
+  unsubscribePageNeededUntil: Schema.NullOr(Schema.String)
 })
 export type AdminState = typeof AdminState.Type
 

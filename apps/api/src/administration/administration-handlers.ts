@@ -1,5 +1,5 @@
 import { Change, EmailAddress } from '@mailbox/core'
-import { Effect, Option, Schema } from 'effect'
+import { Clock, Effect, Option, Schema } from 'effect'
 import { HttpApiBuilder } from 'effect/http-api'
 
 import { Api } from '../api'
@@ -13,6 +13,7 @@ import {
 } from '../http-errors'
 import { Identity } from '../identity/identity'
 import { requireDeployClient } from '../identity/require-deploy-client'
+import { SeriesQueries } from '../database/series-queries'
 import { SeriesSender } from '../series/series-sender'
 import { RawMailStore } from '../storage/raw-mail-store'
 import { purgeMailboxAndMail } from './purge-mailbox'
@@ -43,6 +44,7 @@ export const AdministrationHandlers = HttpApiBuilder.group(
   Effect.fn(function* (handlers) {
     const directory = yield* DirectoryRepository
     const identity = yield* Identity
+    const series = yield* SeriesQueries
     const seriesSender = yield* SeriesSender
     const store = yield* RawMailStore
     const version = yield* AppVersion
@@ -124,9 +126,13 @@ export const AdministrationHandlers = HttpApiBuilder.group(
           Effect.gen(function* () {
             yield* requireDeployClient
 
+            const page = yield* series.unsubscribePageStatus(yield* Clock.currentTimeMillis)
+
             return {
               ...(yield* directory.currentState()),
-              hasSeriesProviderKey: seriesSender.isReady
+              hasEnrollments: page.hasEnrollments,
+              hasSeriesProviderKey: seriesSender.isReady,
+              unsubscribePageNeededUntil: page.neededUntil
             }
           })
         ),

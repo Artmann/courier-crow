@@ -98,18 +98,22 @@ const exampleState = {
     { email: 'chris@example.com', name: 'Chris' },
     { email: 'sam@example.com', name: 'Sam' }
   ],
+  hasEnrollments: false,
   // The tests run without RESEND_API_KEY.
   hasSeriesProviderKey: false,
-  seriesProvider: null
+  seriesProvider: null,
+  unsubscribePageNeededUntil: null
 }
 
 const emptyState = {
   apps: [],
   domains: [],
+  hasEnrollments: false,
   hasSeriesProviderKey: false,
   mailboxes: [],
   people: [],
-  seriesProvider: null
+  seriesProvider: null,
+  unsubscribePageNeededUntil: null
 }
 
 async function setup(isSeeded = false) {
@@ -262,6 +266,34 @@ test('the state says whether RESEND_API_KEY is set, never its value', async () =
   expect(text.includes('re_secret_value')).toEqual(false)
 })
 
+test('the state says until when mail already sent links to the unsubscribe page', async () => {
+  const { json, run } = await setup(true)
+  const day = 24 * 60 * 60_000
+  const endedAt = new Date(Date.now() - 10 * day).toISOString()
+
+  await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+
+      yield* sql`
+        INSERT INTO enrollments (
+          id, app_name, key, series_name, to_address, domain, content_hash, state, created_at, ended_at
+        ) VALUES (
+          'e1', 'shop', 'k1', 'onboarding', 'kim@example.com', 'acme.dev', 'hash',
+          'finished', ${endedAt}, ${endedAt}
+        )
+      `
+    })
+  )
+
+  const state = (await json(deploy, 'GET', '/api/admin/state')).body as Record<string, unknown>
+
+  expect([state['hasEnrollments'], state['unsubscribePageNeededUntil']]).toEqual([
+    true,
+    new Date(Date.parse(endedAt) + 30 * day).toISOString()
+  ])
+})
+
 test('changes are applied in order', async () => {
   const { json } = await setup(true)
 
@@ -291,9 +323,11 @@ test('changes are applied in order', async () => {
           state: 'active'
         }
       ],
+      hasEnrollments: false,
       hasSeriesProviderKey: false,
       people: [{ email: 'sam@example.com', name: 'Sam' }],
-      seriesProvider: null
+      seriesProvider: null,
+      unsubscribePageNeededUntil: null
     },
     status: 200
   })

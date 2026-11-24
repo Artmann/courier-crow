@@ -341,6 +341,12 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
     }
   })
 
+  if (plan.keepUnsubscribePageUntil !== undefined) {
+    accessLines.push(
+      `~ keep the unsubscribe page open until ${plan.keepUnsubscribePageUntil.slice(0, 10)} (mail already sent links to it)`
+    )
+  }
+
   const sections = [
     ...section(
       'App',
