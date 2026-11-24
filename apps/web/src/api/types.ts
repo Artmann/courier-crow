@@ -92,8 +92,8 @@ export type ThreadFlags = {
 }
 
 // Mirrors `OutgoingMessage` and `DraftBody` in
-// apps/api/src/sending/sending-api.ts. "message" holds the text to show the
-// person when a send failed, and is null otherwise.
+// apps/api/src/sending/sending-api.ts. "notice" holds the text to show the
+// person when a send failed, and is null otherwise, as on a thread's messages.
 export type DraftBody = {
   attachmentIds: string[]
   cc: string[]
@@ -111,7 +111,7 @@ export type OutgoingMessage = {
   from: Sender
   id: string
   isOutcomeUncertain: boolean
-  message: string | null
+  notice: string | null
   rfcMessageId: string | null
   sentAt: string | null
   state: MessageState

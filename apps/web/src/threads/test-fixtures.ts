@@ -64,7 +64,7 @@ export function outgoing(overrides: Partial<OutgoingMessage> = {}): OutgoingMess
     from: { address: 'hello@acme.dev', name: null },
     id: 'd1',
     isOutcomeUncertain: false,
-    message: null,
+    notice: null,
     rfcMessageId: null,
     sentAt: null,
     state: 'draft',

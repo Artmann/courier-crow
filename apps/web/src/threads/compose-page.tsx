@@ -45,9 +45,9 @@ export function ComposePage() {
   function handleSent(result: OutgoingMessage) {
     const state: ThreadLocationState =
       result.state === 'failed'
-        ? result.message === null
+        ? result.notice === null
           ? {}
-          : { failureNotice: { id: result.id, message: result.message } }
+          : { failureNotice: { id: result.id, message: result.notice } }
         : { notice: sentNotice }
 
     // From may be another mailbox than the one in the address bar. The

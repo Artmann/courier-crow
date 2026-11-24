@@ -255,7 +255,7 @@ test('Chris sends a new message from hello@acme.dev', async () => {
     from: { address: 'hello@acme.dev', name: 'Chris' },
     id: written.id,
     isOutcomeUncertain: false,
-    message: null,
+    notice: null,
     rfcMessageId: '<recorded-1@recording.test>',
     sentAt: expect.any(String),
     state: 'sent',
@@ -473,7 +473,7 @@ test('a failed send is saved as failed with the reason and can be retried', asyn
   expect(failed.body).toEqual(
     expect.objectContaining({
       failureReason: 'mailbox full',
-      message:
+      notice:
         'The message to sam@lee.co was not sent: mailbox full. It is saved under Failed. Open it and choose Retry.',
       state: 'failed'
     })
@@ -495,7 +495,7 @@ test('a failed send is saved as failed with the reason and can be retried', asyn
   expect(retried.body).toEqual(
     expect.objectContaining({
       failureReason: null,
-      message: null,
+      notice: null,
       rfcMessageId: '<recorded-1@recording.test>',
       state: 'sent'
     })
@@ -518,7 +518,7 @@ test('a failure with several recipients names the first and counts the others', 
 
   const failed = await json(chris, 'POST', `/api/drafts/${written.id}/send`)
 
-  expect(failed.body.message).toEqual(
+  expect(failed.body.notice).toEqual(
     'The message to sam@lee.co and 2 more was not sent: mailbox full. It is saved under Failed. Open it and choose Retry.'
   )
 })
@@ -554,7 +554,7 @@ test('the daily sending limit is saved as failed with the limit message', async 
 
   expect(result.body).toEqual(
     expect.objectContaining({
-      message:
+      notice:
         "Cloudflare's daily sending limit for this account is reached. The message is saved under Failed. Retry tomorrow, or ask Cloudflare to raise the limit.",
       state: 'failed'
     })
@@ -876,7 +876,7 @@ test('a send that ends without an answer is failed and uncertain, and retrying i
     expect.objectContaining({
       failureReason: 'the mail service did not answer within 30 seconds',
       isOutcomeUncertain: true,
-      message: uncertainMessage,
+      notice: uncertainMessage,
       state: 'failed'
     })
   )
@@ -901,7 +901,7 @@ test('a send that ends without an answer is failed and uncertain, and retrying i
     expect.objectContaining({
       failureReason: null,
       isOutcomeUncertain: false,
-      message: null,
+      notice: null,
       state: 'sent'
     })
   )
@@ -938,7 +938,7 @@ test('the rate limit is a definite failure with its own message', async () => {
   expect(result.body).toEqual(
     expect.objectContaining({
       isOutcomeUncertain: false,
-      message:
+      notice:
         'Cloudflare is limiting how fast this account can send. The message is saved under Failed. Wait a minute and retry.',
       state: 'failed'
     })
@@ -1800,7 +1800,7 @@ test('a confirmed retry that is refused leaves the message uncertain, and only a
     expect.objectContaining({
       failureReason: 'recipient not allowed',
       isOutcomeUncertain: true,
-      message: uncertainMessage,
+      notice: uncertainMessage,
       state: 'failed'
     })
   )

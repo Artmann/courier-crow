@@ -231,10 +231,10 @@ function ThreadContent({
     setSession(null)
 
     if (result.state === 'failed') {
-      if (result.message !== null) {
+      if (result.notice !== null) {
         setFailureNotices((current) => ({
           ...current,
-          [result.id]: result.message ?? ''
+          [result.id]: result.notice ?? ''
         }))
       }
     } else {
@@ -251,10 +251,10 @@ function ThreadContent({
   }
 
   function handleRetried(result: OutgoingMessage) {
-    if (result.state === 'failed' && result.message !== null) {
+    if (result.state === 'failed' && result.notice !== null) {
       setFailureNotices((current) => ({
         ...current,
-        [result.id]: result.message ?? ''
+        [result.id]: result.notice ?? ''
       }))
     }
 

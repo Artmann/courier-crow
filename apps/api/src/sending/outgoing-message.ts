@@ -41,7 +41,7 @@ export function toResponse(row: OutgoingRow) {
     from: row.from,
     id: row.id,
     isOutcomeUncertain: row.isOutcomeUncertain,
-    message: failureNotice(row),
+    notice: failureNotice(row),
     rfcMessageId: row.rfcMessageId,
     sentAt: row.sentAt,
     state: row.state,

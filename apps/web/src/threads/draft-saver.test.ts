@@ -19,7 +19,7 @@ function outgoing(id = 'd1'): OutgoingMessage {
     from: { address: 'hello@acme.dev', name: null },
     id,
     isOutcomeUncertain: false,
-    message: null,
+    notice: null,
     rfcMessageId: null,
     sentAt: null,
     state: 'draft',

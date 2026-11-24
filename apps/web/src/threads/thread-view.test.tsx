@@ -931,7 +931,7 @@ describe('Replying', () => {
           isSent = true
 
           return jsonResponse(
-            outgoing({ failureReason: 'the mailbox is full', message: notice, state: 'failed' })
+            outgoing({ failureReason: 'the mailbox is full', notice, state: 'failed' })
           )
         }
 

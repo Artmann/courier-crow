@@ -42,7 +42,8 @@ export const OutgoingMessage = Schema.Struct({
   id: Schema.String,
   // A failed send that may have reached the recipient anyway.
   isOutcomeUncertain: Schema.Boolean,
-  message: Schema.NullOr(Schema.String),
+  // What to tell the person about a failed send, as on a thread's messages.
+  notice: Schema.NullOr(Schema.String),
   rfcMessageId: Schema.NullOr(Schema.String),
   sentAt: Schema.NullOr(Schema.String),
   state: Schema.Literals(['draft', 'failed', 'queued', 'received', 'sent']),
