@@ -39,6 +39,14 @@ describe('emailPattern', () => {
       )
     ).toEqual([false, false, false, false, false])
   })
+
+  test('refuses quotes and control characters', () => {
+    expect(
+      ['"sam"@lee.co', 'sam@lee.co"', 'sa\u0000m@lee.co', 'sam@lee.c\u007fo'].map(
+        (value) => emailPattern.test(value)
+      )
+    ).toEqual([false, false, false, false])
+  })
 })
 
 describe('encodedSizeInBytes', () => {
