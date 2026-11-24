@@ -79,6 +79,56 @@ describe('unsaved drafts', () => {
     expect(readUnsaved('k11')?.text).toEqual('text 11')
   })
 
+  it('keeps ten drafts and ten notes, so one kind never pushes out the other', () => {
+    const note = (index: number) => ({
+      contact: 'ada@outside.com',
+      mailbox: 'hello@acme.dev',
+      message: 'Your session expired while you were writing.',
+      note: `note ${index}`,
+      noteUpdatedAt: null
+    })
+
+    rememberUnsavedNote('n-first', note(0))
+    rememberUnsaved('d-first', draft({ text: 'first draft' }))
+
+    for (let index = 0; index < 12; index += 1) {
+      rememberUnsaved(`k${index}`, draft({ text: `text ${index}` }))
+    }
+
+    for (let index = 1; index <= 9; index += 1) {
+      rememberUnsavedNote(`n${index}`, note(index))
+    }
+
+    const kept = {
+      firstDraft: readUnsaved('d-first')?.text,
+      firstNote: readUnsavedNote('n-first')?.note,
+      lastNote: readUnsavedNote('n9')?.note
+    }
+
+    // An eleventh note pushes out the oldest note, not a draft.
+    rememberUnsavedNote('n10', note(10))
+
+    expect({
+      afterEleventhNote: {
+        firstNote: readUnsavedNote('n-first')?.note,
+        newestDraft: readUnsaved('k11')?.text,
+        oldestDraft: readUnsaved('k2')?.text
+      },
+      kept
+    }).toEqual({
+      afterEleventhNote: {
+        firstNote: undefined,
+        newestDraft: 'text 11',
+        oldestDraft: 'text 2'
+      },
+      kept: { firstDraft: undefined, firstNote: 'note 0', lastNote: 'note 9' }
+    })
+
+    for (const key of ['d-first', 'n-first', 'n1', 'n2', 'n3', 'n4', 'n5', 'n6', 'n7', 'n8', 'n9', 'n10']) {
+      forgetUnsaved(key)
+    }
+  })
+
   it('writes to sessionStorage and reads from it when the page starts again', () => {
     rememberUnsaved('a', draft({ text: 'Kept over a reload' }))
 

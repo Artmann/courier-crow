@@ -35,12 +35,15 @@ type Entry = { draft: UnsavedDraft; kind: 'draft' } | { kind: 'note'; note: Unsa
 // A draft is stored as it always was; a note says what it is.
 type StoredEntry = (UnsavedDraft & { key: string }) | (UnsavedNote & { key: string; kind: 'note' })
 
+// The most entries of each kind: ten drafts and ten notes, so many of one kind
+// never push out the other.
 const capacity = 10
 const storageKey = 'mailbox:unsaved'
 
 // Kept in memory and in sessionStorage, so a reload does not lose it. The
-// oldest entry goes when there are more than ten. Entries are replaced, never
-// changed, so what a subscriber reads stays the same until it changes.
+// oldest entry of a kind goes when there are more than ten of that kind.
+// Entries are replaced, never changed, so what a subscriber reads stays the
+// same until it changes.
 const unsaved = new Map<string, Entry>()
 const listeners = new Set<() => void>()
 
@@ -124,18 +127,21 @@ function readEntry(value: unknown): { entry: Entry; key: string } | null {
   }
 }
 
+// Leaves at most `capacity` entries of each kind, the newest.
+function trim() {
+  for (const kind of ['draft', 'note'] as const) {
+    const keys = [...unsaved].filter(([, entry]) => entry.kind === kind).map(([key]) => key)
+
+    for (const oldest of keys.slice(0, Math.max(0, keys.length - capacity))) {
+      unsaved.delete(oldest)
+    }
+  }
+}
+
 function store(key: string, entry: Entry) {
   unsaved.delete(key)
   unsaved.set(key, entry)
-
-  for (const oldest of unsaved.keys()) {
-    if (unsaved.size <= capacity) {
-      break
-    }
-
-    unsaved.delete(oldest)
-  }
-
+  trim()
   persist()
   notify()
 }
@@ -148,7 +154,7 @@ export function loadUnsaved() {
     )
 
     if (Array.isArray(stored)) {
-      for (const value of stored.slice(-capacity)) {
+      for (const value of stored.slice(-2 * capacity)) {
         const read = readEntry(value)
 
         if (read !== null) {
@@ -156,6 +162,7 @@ export function loadUnsaved() {
         }
       }
 
+      trim()
       notify()
     }
   } catch {
