@@ -34,6 +34,23 @@ interface AppToken extends ServiceTokenSummary {
   app: string
 }
 
+// Tokens named for an app of this deployment that no app uses: left by a
+// removed app, a deploy that stopped, or a rotate whose clean-up failed.
+// Deploy deletes them.
+export function unusedAppTokens(
+  tokens: readonly ServiceTokenSummary[],
+  hostname: string,
+  apps: CurrentState['apps']
+): { app: string; id: string }[] {
+  const inUse = new Set(
+    apps.flatMap((app) => (app.clientId === null ? [] : [app.clientId]))
+  )
+
+  return appTokens(tokens, hostname)
+    .filter((token) => !inUse.has(token.clientId))
+    .map((token) => ({ app: token.app, id: token.id }))
+}
+
 // The tokens of this deployment's apps, with the app each is named for.
 function appTokens(
   tokens: readonly ServiceTokenSummary[],

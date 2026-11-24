@@ -13,6 +13,7 @@ import {
   CloudflareError,
   workerName
 } from './cloudflare/cloudflare-client'
+import { unusedAppTokens } from './app-credentials'
 import { resourceName } from './cloudflare/first-run'
 import { accountPermissions, zonePermissions } from './permissions'
 import { printable } from './printable'
@@ -47,6 +48,9 @@ export interface DeployPlan {
   // Mailboxes that `mailbox purge` started deleting and has not finished.
   // Absent when there are none.
   purgingMailboxes?: readonly EmailAddress[]
+  // Service tokens named for an app of this deployment that no app uses.
+  // Deploy deletes them. Absent when there are none.
+  unusedAppTokens?: readonly { app: string; id: string }[]
   // Empty unless the app is deployed.
   resources: readonly AppResource[]
 }
@@ -197,6 +201,15 @@ export function buildPlan(
       }
     }
 
+    // App tokens no app uses. Only an app that answers knows its apps.
+    const unusedTokens = Option.isSome(state)
+      ? unusedAppTokens(
+          yield* cloudflare.serviceTokens(),
+          config.app.hostname,
+          current.apps
+        )
+      : []
+
     const deploysApp =
       Option.isNone(version) || version.value !== options.appVersion
 
@@ -262,6 +275,7 @@ export function buildPlan(
 
     return {
       ...(purging.length === 0 ? {} : { purgingMailboxes: purging }),
+      ...(unusedTokens.length === 0 ? {} : { unusedAppTokens: unusedTokens }),
       app: deploysApp ? 'deploy' : 'unchanged',
       appsWithoutCredentials: current.apps
         .filter((app) => app.clientId === null && desiredApps.has(app.name))

@@ -104,10 +104,12 @@ function appLines(plan: DeployPlan, config: MailConfig): string[] {
     )
   )
   const configured = Object.entries(config.apps ?? {})
+  const unused = plan.unusedAppTokens ?? []
   const names = [
     ...new Set([
       ...plan.appsWithoutCredentials,
       ...changes.map((change) => change.name),
+      ...unused.map((token) => token.app),
       ...configured
         .filter(([, app]) => withoutSending.has(app.domain))
         .map(([name]) => name)
@@ -120,6 +122,9 @@ function appLines(plan: DeployPlan, config: MailConfig): string[] {
     return [
       ...(plan.appsWithoutCredentials.includes(name)
         ? [`~ create new credentials for ${name} (the last deploy did not finish)`]
+        : []),
+      ...(unused.some((token) => token.app === name)
+        ? [`- delete unused credentials of ${name}`]
         : []),
       ...changeLines(
         changes.filter((change) => change.name === name),

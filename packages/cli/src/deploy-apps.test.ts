@@ -292,10 +292,10 @@ test('a token whose app never got it is replaced on the next deploy, which says 
   const fresh = tokenNamed(second.inspect, shopToken)
 
   expect(second.calls.find((line) => line.startsWith('Apps'))).toEqual(
-    'Apps\n  ~ create new credentials for shop (the last deploy did not finish)'
+    'Apps\n  ~ create new credentials for shop (the last deploy did not finish)\n  - delete unused credentials of shop'
   )
   expect(fresh.id).not.toEqual(orphan.id)
-  expect(second.calls.slice(second.calls.indexOf('serviceTokens'))).toEqual([
+  expect(second.calls.slice(second.calls.lastIndexOf('serviceTokens'))).toEqual([
     'serviceTokens',
     'App shop got new credentials because the previous deploy did not finish.',
     `createServiceToken ${shopToken}`,
@@ -309,6 +309,43 @@ test('a token whose app never got it is replaced on the next deploy, which says 
     second.inspect.policies?.find((policy) => policy.name === appsPolicyName)
       ?.serviceTokenIds
   ).toEqual([fresh.id])
+})
+
+test('unused app tokens are shown in the plan and deleted by a deploy that changes nothing else', async () => {
+  const { calls, inspect, layer, run } = setup({
+    api: {
+      state: Option.some(deployedState(withShop, 'client-shop')),
+      version: Option.some(appVersion)
+    },
+    cloudflare: {
+      ...settled,
+      appsPolicyTokenIds: ['token-shop', 'token-old'],
+      serviceTokens: [
+        { clientId: 'client-shop', id: 'token-shop', name: shopToken },
+        { clientId: 'client-old', id: 'token-old', name: appTokenName('blog', hostname) },
+        { clientId: 'client-x', id: 'token-x', name: 'mailbox app blog other.dev' }
+      ]
+    }
+  })
+
+  await Effect.runPromise(run(withShop))
+
+  expect(calls.find((line) => line.startsWith('Apps'))).toEqual(
+    'Apps\n  - delete unused credentials of blog'
+  )
+  expect(calls).toContain('deleteServiceToken token-old')
+  expect([...(inspect.tokens?.keys() ?? [])]).toEqual(['token-shop', 'token-x'])
+  expect(
+    inspect.policies?.find((policy) => policy.name === appsPolicyName)?.serviceTokenIds
+  ).toEqual(['token-shop'])
+
+  const again = await Effect.runPromise(
+    buildPlan(withShop, { appVersion, takeOver: false }).pipe(Effect.provide(layer))
+  )
+
+  expect(renderPlan(again, withShop)).toEqual(
+    'No changes. Everything matches mail.config.ts.'
+  )
 })
 
 // The rotate command against the fakes.

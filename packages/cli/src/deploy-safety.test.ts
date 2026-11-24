@@ -541,7 +541,8 @@ test('--yes with an empty plan changes nothing', async () => {
     'currentState',
     'domainSetup acme.dev',
     'accessPolicyEmails',
-    'accessApplicationSettings mail.acme.dev'
+    'accessApplicationSettings mail.acme.dev',
+    'serviceTokens'
   ])
 })
 
