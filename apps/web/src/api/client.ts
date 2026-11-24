@@ -23,6 +23,44 @@ export async function apiFetch<T>(
   path: string,
   init: RequestInit = {}
 ): Promise<T> {
+  const { response, timeout } = await send(path, init)
+
+  if (response.status === 204) {
+    return undefined as T
+  }
+
+  try {
+    return (await response.json()) as T
+  } catch {
+    throw new ApiError(timeout.aborted ? timeoutMessage : genericMessage, 0)
+  }
+}
+
+// A file the API gives, such as an export, read whole, with the file name
+// its Content-Disposition gives (null when it gives none). Fails the way
+// apiFetch does, with the API's message.
+export async function apiFetchFile(
+  path: string
+): Promise<{ blob: Blob; filename: string | null }> {
+  const { response, timeout } = await send(path, {})
+
+  try {
+    const filename = /filename="([^"]+)"/.exec(
+      response.headers.get('content-disposition') ?? ''
+    )
+
+    return { blob: await response.blob(), filename: filename?.[1] ?? null }
+  } catch {
+    throw new ApiError(timeout.aborted ? timeoutMessage : genericMessage, 0)
+  }
+}
+
+// Sends a request and gives the response when it is a success. An expired
+// session reloads the page; anything else fails with an ApiError.
+async function send(
+  path: string,
+  init: RequestInit
+): Promise<{ response: Response; timeout: AbortSignal }> {
   const timeout = AbortSignal.timeout(timeoutInMilliseconds)
   const signal =
     init.signal === undefined || init.signal === null
@@ -54,22 +92,14 @@ export async function apiFetch<T>(
   // Reloading sends the whole page through the sign-in. The promise never
   // settles so no error flashes while the page reloads.
   if (response.type === 'opaqueredirect' || response.status === 401) {
-    return reloadForSession<T>()
+    return reloadForSession()
   }
 
   if (!response.ok) {
     throw new ApiError(await readErrorMessage(response), response.status)
   }
 
-  if (response.status === 204) {
-    return undefined as T
-  }
-
-  try {
-    return (await response.json()) as T
-  } catch {
-    throw new ApiError(timeout.aborted ? timeoutMessage : genericMessage, 0)
-  }
+  return { response, timeout }
 }
 
 const reloadWaitInMilliseconds = 10_000

@@ -1,8 +1,10 @@
 import { Button, cn, Input, Skeleton } from '@mailbox/ui'
+import { useMutation } from '@tanstack/react-query'
 import { Download, Search } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 
+import { exportContacts } from '../api/actions'
 import { contactParameters, useContacts } from '../api/queries'
 import type { Contact, ContactFilter, MailboxSummary } from '../api/types'
 import { LoadMore } from '../mailboxes/thread-list'
@@ -50,6 +52,12 @@ export function ContactsPage({ mailbox }: { mailbox: MailboxSummary }) {
   const loadMore = useCallback(() => {
     void fetchNextPage()
   }, [fetchNextPage])
+  // The export goes through the API client, so a refused one says why here
+  // instead of opening the API's answer in the tab.
+  const exportCsv = useMutation({
+    mutationFn: () =>
+      exportContacts(address, contactParameters({ filter, search, waitingDays }))
+  })
 
   // The URL can change from outside; our own writes are skipped so typing is
   // not undone.
@@ -123,7 +131,6 @@ export function ContactsPage({ mailbox }: { mailbox: MailboxSummary }) {
   }
 
   const rows = contacts.data?.pages.flatMap((page) => page.contacts) ?? []
-  const exportHref = `/api/mailboxes/${encodeURIComponent(address)}/contacts.csv?${contactParameters({ filter, search, waitingDays })}`
   const now = new Date()
 
   return (
@@ -142,15 +149,25 @@ export function ContactsPage({ mailbox }: { mailbox: MailboxSummary }) {
             </p>
           </div>
 
-          <a
-            className="inline-flex min-h-11 items-center gap-2 rounded-md border border-border bg-surface px-4 text-sm font-medium outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-accent md:min-h-9"
-            download
-            href={exportHref}
+          <Button
+            aria-busy={exportCsv.isPending}
+            className="min-h-11 gap-2 md:min-h-9"
+            disabled={exportCsv.isPending}
+            onClick={() => {
+              exportCsv.mutate()
+            }}
+            variant="outline"
           >
             <Download aria-hidden="true" className="size-4" />
             Export CSV
-          </a>
+          </Button>
         </div>
+
+        {exportCsv.isError ? (
+          <p className="text-sm text-red-700 dark:text-red-300" role="alert">
+            {exportCsv.error.message}
+          </p>
+        ) : null}
 
         <div className="flex flex-col gap-2 md:flex-row md:items-end">
           <div className="flex flex-col gap-1">

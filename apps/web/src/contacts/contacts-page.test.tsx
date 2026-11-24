@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it, spyOn } from 'bun:test'
 import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useLocation } from 'react-router'
@@ -22,9 +22,18 @@ function Location() {
   return <p data-testid="location">{`${location.pathname}${location.search}`}</p>
 }
 
-function serve() {
+const tooMany =
+  'This list has more than 10,000 contacts. Narrow it with a filter or search and export again.'
+
+// The queries the export was asked with.
+let exports: string[] = []
+
+function serve(
+  options: { exportAnswer?: () => Response } = {}
+) {
   const queries: string[] = []
 
+  exports = []
   serveApi({ me })
 
   // serveApi answers everything else; the list is answered here, with the
@@ -33,6 +42,20 @@ function serve() {
 
   Reflect.set(globalThis, 'fetch', (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost:3000')
+
+    if (url.pathname === '/api/mailboxes/hello%40acme.dev/contacts.csv') {
+      exports.push(url.search)
+
+      return Promise.resolve(
+        options.exportAnswer?.() ??
+          new Response('Address\r\n', {
+            headers: {
+              'content-disposition': 'attachment; filename="contacts-hello-acme.dev.csv"',
+              'content-type': 'text/csv; charset=utf-8'
+            }
+          })
+      )
+    }
 
     if (url.pathname === '/api/mailboxes/hello%40acme.dev/contacts') {
       queries.push(url.search)
@@ -107,9 +130,49 @@ describe('Contacts page', () => {
     await waitFor(() => {
       expect(queries.at(-1)).toEqual('?filter=waiting&waitingDays=10&search=bob')
     })
-    expect(screen.getByRole('link', { name: 'Export CSV' }).getAttribute('href')).toEqual(
-      '/api/mailboxes/hello%40acme.dev/contacts.csv?filter=waiting&waitingDays=10&search=bob'
-    )
+
+    const saved: { href: string; name: string }[] = []
+    const blobs: Blob[] = []
+    const click = spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement
+    ) {
+      saved.push({ href: this.href, name: this.download })
+    })
+    const createObjectURL = spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+      blobs.push(blob as Blob)
+
+      return 'blob:contacts'
+    })
+    const revokeObjectURL = spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
+
+    try {
+      await user.click(screen.getByRole('button', { name: 'Export CSV' }))
+
+      await waitFor(() => {
+        expect(saved).toEqual([{ href: 'blob:contacts', name: 'contacts-hello-acme.dev.csv' }])
+      })
+      expect({ exports, text: await blobs[0]?.text() }).toEqual({
+        exports: ['?filter=waiting&waitingDays=10&search=bob'],
+        text: 'Address\r\n'
+      })
+    } finally {
+      click.mockRestore()
+      createObjectURL.mockRestore()
+      revokeObjectURL.mockRestore()
+    }
+  })
+
+  it('says why an export was refused', async () => {
+    serve({ exportAnswer: () => jsonResponse({ message: tooMany }, 422) })
+
+    const user = userEvent.setup()
+
+    renderPage()
+
+    await screen.findByRole('table', { name: 'Contacts' })
+    await user.click(screen.getByRole('button', { name: 'Export CSV' }))
+
+    expect((await screen.findByRole('alert')).textContent).toEqual(tooMany)
   })
 
   it('filters by status from the URL', async () => {

@@ -1,4 +1,5 @@
-import { apiFetch, ApiError, reloadForSession } from './client'
+import { apiFetch, apiFetchFile, ApiError, reloadForSession } from './client'
+import { saveFile } from './save-file'
 import type {
   Contact,
   ContactChange,
@@ -18,6 +19,19 @@ export function allowAgain(name: string, address: string): Promise<void> {
     `/api/apps/${encodeURIComponent(name)}/suppressions/${encodeURIComponent(address)}`,
     { method: 'DELETE' }
   )
+}
+
+// Downloads the contacts a list shows (its filter and search) as a CSV file
+// and saves it. A refused export fails with the API's message.
+export async function exportContacts(
+  address: string,
+  parameters: URLSearchParams
+): Promise<void> {
+  const { blob, filename } = await apiFetchFile(
+    `/api/mailboxes/${encodeURIComponent(address)}/contacts.csv?${parameters.toString()}`
+  )
+
+  saveFile(blob, filename ?? 'contacts.csv')
 }
 
 export function createSnippet(
