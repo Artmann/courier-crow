@@ -208,7 +208,10 @@ export const TransactionalHandlers = HttpApiBuilder.group(
     const deliver = (
       app: SendingAppRow,
       id: string,
-      content: TransactionalContent
+      content: TransactionalContent,
+      // When this caller claimed the row. The outcome is written only to
+      // that claim.
+      queuedAt: string
     ) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
@@ -266,13 +269,15 @@ export const TransactionalHandlers = HttpApiBuilder.group(
             yield* queries.markSent(
               id,
               withBrackets(outcome.providerMessageId),
-              new Date(yield* now()).toISOString()
+              new Date(yield* now()).toISOString(),
+              queuedAt
             )
           } else {
             yield* queries.markFailed(
               id,
               outcome.reason,
-              outcome._tag === 'Uncertain'
+              outcome._tag === 'Uncertain',
+              queuedAt
             )
           }
 
@@ -318,17 +323,18 @@ export const TransactionalHandlers = HttpApiBuilder.group(
           return yield* answer(row)
         }
 
+        const queuedAt = new Date(time).toISOString()
         const isClaimed = yield* queries.reclaim(
           row.id,
           row.isOutcomeUncertain,
-          new Date(time).toISOString()
+          queuedAt
         )
 
         if (!isClaimed) {
           return yield* answer(yield* reload(row.id))
         }
 
-        return yield* deliver(app, row.id, content)
+        return yield* deliver(app, row.id, content, queuedAt)
       })
 
     return handlers.handleAll({
@@ -362,13 +368,14 @@ export const TransactionalHandlers = HttpApiBuilder.group(
             const content = yield* readContent(app.value, payload)
             const hash = yield* contentHash(content)
             const id = crypto.randomUUID()
+            const queuedAt = new Date(yield* now()).toISOString()
             const claimed = yield* queries.claim({
               appName: name,
               contentHash: hash,
               from: content.from,
               id,
               idempotencyKey: content.idempotencyKey,
-              queuedAt: new Date(yield* now()).toISOString(),
+              queuedAt,
               replyTo: content.replyTo,
               subject: content.subject,
               templateName: content.templateName,
@@ -376,7 +383,7 @@ export const TransactionalHandlers = HttpApiBuilder.group(
             })
 
             if (Option.isSome(claimed)) {
-              return yield* deliver(app.value, claimed.value, content)
+              return yield* deliver(app.value, claimed.value, content, queuedAt)
             }
 
             const found = yield* queries.findByKey(name, content.idempotencyKey)

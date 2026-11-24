@@ -121,15 +121,20 @@ interface TransactionalQueriesShape {
   // Saves a failed send of a queued row. Only a send that worked clears the
   // uncertain flag: a refused retry of an uncertain message may still have
   // been sent the first time.
+  //
+  // Both outcome writes act only on the claim they belong to (queued at
+  // `queuedAt`), so a request that stalled cannot overwrite a later attempt.
   markFailed: (
     id: string,
     reason: string,
-    isOutcomeUncertain: boolean
+    isOutcomeUncertain: boolean,
+    queuedAt: string
   ) => Effect.Effect<void, Failure>
   markSent: (
     id: string,
     providerMessageId: string,
-    sentAt: string
+    sentAt: string,
+    queuedAt: string
   ) => Effect.Effect<void, Failure>
   // One conditional UPDATE: failed to queued, only while the row is failed
   // with this uncertain flag. True for the caller that made the move.
@@ -415,7 +420,12 @@ export class TransactionalQueries extends Context.Service<
 
           markFailed: timed(
             'markFailed',
-            (id: string, reason: string, isOutcomeUncertain: boolean) =>
+            (
+              id: string,
+              reason: string,
+              isOutcomeUncertain: boolean,
+              queuedAt: string
+            ) =>
               sql`
                 UPDATE transactional_messages
                 SET state = 'failed', failure_reason = ${reason},
@@ -423,19 +433,24 @@ export class TransactionalQueries extends Context.Service<
                     WHEN ${isOutcomeUncertain ? 1 : 0} = 1 THEN 1
                     ELSE outcome_uncertain
                   END
-                WHERE id = ${id} AND state = 'queued'
+                WHERE id = ${id} AND state = 'queued' AND queued_at = ${queuedAt}
               `.pipe(Effect.asVoid)
           ),
 
           markSent: timed(
             'markSent',
-            (id: string, providerMessageId: string, sentAt: string) =>
+            (
+              id: string,
+              providerMessageId: string,
+              sentAt: string,
+              queuedAt: string
+            ) =>
               sql`
                 UPDATE transactional_messages
                 SET state = 'sent', provider_message_id = ${providerMessageId},
                   sent_at = ${sentAt}, failure_reason = NULL,
                   outcome_uncertain = 0
-                WHERE id = ${id} AND state = 'queued'
+                WHERE id = ${id} AND state = 'queued' AND queued_at = ${queuedAt}
               `.pipe(Effect.asVoid)
           ),
 
