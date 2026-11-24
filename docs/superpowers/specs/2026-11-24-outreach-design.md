@@ -54,7 +54,7 @@ The owner asked to build without design questions, so every choice below is my c
 - Compose: typing `/` at the start of a line, or the `Snippets` button, opens a list filtered as you type; Enter inserts at the cursor with placeholders filled from the first recipient (`firstName` is the first word of their name) and `myName` from the signed-in person. Unknown placeholders stay as written and are highlighted in the form with the hint `Fill in the highlighted parts before sending.`; Send asks for confirmation while any `{{…}}` remains.
 - `Snippets` page per mailbox: list, add, edit, delete with confirmation.
 - `Contacts` page per mailbox (linked from the switcher next to the mailbox): table on desktop, cards on a phone; filters All, Waiting for reply (with a days selector, default 5), Replied, and by status; search; `Export CSV`.
-- Contact page: name, address, status selector, note (saved on blur with the same saver pattern as drafts), counts, and their threads. A `Write` button opens compose with the address filled in.
+- Contact page: name, address, status selector, note (saved with the same safeguards as drafts: two seconds after the last keystroke, on blur, on unmount and on `beforeunload`; unsaved text is kept across a session reload and offered back), counts, and their threads. A `Write` button opens compose with the address filled in.
 - Thread view: next to an outside sender's name, a small link to their contact page, and the status if set.
 - Compose shows `This mailbox has written to <n> new people today. Cloudflare's mail sending is not meant for bulk cold mail; many of these in a day can get sending suspended.` when `newAddressesToday` is 20 or more.
 

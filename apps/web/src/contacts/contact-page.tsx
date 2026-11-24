@@ -1,7 +1,6 @@
 import { Button, Skeleton, Textarea } from '@mailbox/ui'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ChevronLeft, PenSquare } from 'lucide-react'
-import { useState } from 'react'
 import { Link, useParams } from 'react-router'
 import invariant from 'tiny-invariant'
 
@@ -10,10 +9,9 @@ import { contactQuery, useContact } from '../api/queries'
 import type { Contact, ContactDetails, ContactStatus, MailboxSummary } from '../api/types'
 import { fullTime } from '../apps/series-state'
 import { formatThreadTime } from '../mailboxes/format-thread'
-import type { SaverStatus } from '../threads/draft-saver'
 import { contactsPath, threadPath, writeToPath } from '../paths'
 import { statuses, statusLabel } from './contact-status'
-import { NoteSaver } from './note-saver'
+import { useNoteSession } from './use-note-session'
 
 const selectClassName =
   'min-h-11 w-full rounded-md border border-border bg-surface px-3 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-70 md:min-h-9 md:w-60 md:text-sm'
@@ -213,8 +211,10 @@ function Fact({ label, value }: { label: string; value: string }) {
   )
 }
 
-// The note, saved when the field is left. A save that fails keeps the text
-// and says why; leaving the field again tries again.
+// The note, saved two seconds after the last keystroke, when the field is
+// left, and when the page goes away. A save that fails keeps the text and
+// says why; the next save tries again. Text that could not be saved at all
+// comes back when the contact opens again.
 function NoteField({
   contact,
   isReadOnly,
@@ -226,23 +226,13 @@ function NoteField({
   mailbox: string
   onSaved: (contact: Contact) => void
 }) {
-  const [note, setNote] = useState(contact.note)
-  const [status, setStatus] = useState<{ message: string | null; value: SaverStatus }>({
-    message: null,
-    value: 'idle'
+  const { change, leave, note, recoveredMessage, status } = useNoteSession({
+    contact: contact.address,
+    isReadOnly,
+    mailbox,
+    onSaved,
+    stored: contact.note
   })
-  const [saver] = useState(
-    () =>
-      new NoteSaver({
-        initial: contact.note,
-        onStatus: (value, message) => {
-          setStatus({ message: message ?? null, value })
-        },
-        save: async (text) => {
-          onSaved(await updateContact(mailbox, contact.address, { note: text }))
-        }
-      })
-  )
 
   return (
     <div className="flex flex-col gap-1">
@@ -250,14 +240,18 @@ function NoteField({
         Note
       </label>
 
+      {recoveredMessage === null ? null : (
+        <p className="text-sm text-red-700 dark:text-red-300" role="alert">
+          Your last changes to the note could not be saved. {recoveredMessage}
+        </p>
+      )}
+
       <Textarea
         className="min-h-28"
         id="contact-note"
-        onBlur={() => {
-          void saver.save(note)
-        }}
+        onBlur={leave}
         onChange={(event) => {
-          setNote(event.target.value)
+          change(event.target.value)
         }}
         placeholder={isReadOnly ? undefined : 'Where things stand, what to do next'}
         readOnly={isReadOnly}

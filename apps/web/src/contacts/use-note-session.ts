@@ -1,0 +1,130 @@
+import { useEffect, useState } from 'react'
+
+import { updateContact } from '../api/actions'
+import { isSessionReloading, onBeforeSessionReload } from '../api/client'
+import type { Contact } from '../api/types'
+import type { SaverStatus } from '../threads/draft-saver'
+import {
+  forgetUnsaved,
+  readUnsavedNote,
+  rememberUnsavedNote,
+  useUnsavedNote
+} from '../threads/unsaved-drafts'
+import { NoteSaver } from './note-saver'
+
+// A note is saved this long after the last keystroke.
+const saveDelayInMilliseconds = 2000
+
+export function noteRecoveryKey(mailbox: string, contact: string): string {
+  return `note:${mailbox}:${contact.toLowerCase()}`
+}
+
+type UseNoteSessionOptions = {
+  contact: string
+  isReadOnly: boolean
+  mailbox: string
+  onSaved: (contact: Contact) => void
+  // The note as it is stored.
+  stored: string
+}
+
+// Keeps the note of a contact safe the way a draft is kept: it saves a short
+// while after typing stops and when the field is left, saves a last time when
+// the page goes away, and keeps the text when that last save fails or an
+// expired session makes the page reload. Kept text opens in the field again,
+// with a notice, and is saved at once.
+export function useNoteSession({
+  contact,
+  isReadOnly,
+  mailbox,
+  onSaved,
+  stored
+}: UseNoteSessionOptions) {
+  const recoveryKey = noteRecoveryKey(mailbox, contact)
+  const [recovered] = useState(() => (isReadOnly ? undefined : readUnsavedNote(recoveryKey)))
+  const stillUnsaved = useUnsavedNote(recoveryKey)
+  const [note, setNote] = useState(recovered?.note ?? stored)
+  const [status, setStatus] = useState<{ message: string | null; value: SaverStatus }>({
+    message: null,
+    value: 'idle'
+  })
+  const [saver] = useState(
+    () =>
+      new NoteSaver({
+        delayInMilliseconds: saveDelayInMilliseconds,
+        initial: stored,
+        onStatus: (value, message) => {
+          setStatus({ message: message ?? null, value })
+
+          // The text is on the server now, so it is not kept anywhere else.
+          if (value === 'saved') {
+            forgetUnsaved(recoveryKey)
+          }
+        },
+        save: async (text) => {
+          onSaved(await updateContact(mailbox, contact, { note: text }))
+        }
+      })
+  )
+
+  useEffect(() => {
+    saver.activate()
+
+    // Text that was kept is not on the server yet.
+    if (recovered !== undefined) {
+      void saver.save(recovered.note)
+    }
+
+    function keep(message: string) {
+      rememberUnsavedNote(recoveryKey, { contact, mailbox, message, note: saver.note })
+    }
+
+    // An expired session reloads the page, and the page does not ask to stay:
+    // the text is kept first, and comes back with the reload.
+    const stopListening = onBeforeSessionReload(() => {
+      if (saver.hasUnsavedChanges) {
+        keep('Your session expired while you were writing.')
+      }
+    })
+
+    function handleBeforeUnload(event: BeforeUnloadEvent) {
+      if (isSessionReloading()) {
+        return
+      }
+
+      if (saver.hasUnsavedChanges) {
+        void saver.save(saver.note)
+        event.preventDefault()
+      }
+    }
+
+    window.addEventListener('beforeunload', handleBeforeUnload)
+
+    return () => {
+      stopListening()
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+
+      // The last save. If it fails the text is kept, and the page offers it
+      // again.
+      saver.disposeAndFlush().catch((error: unknown) => {
+        keep(error instanceof Error ? error.message : 'The note could not be saved. Try again.')
+      })
+    }
+    // Everything read here is fixed for the life of the field.
+  }, [contact, mailbox, recovered, recoveryKey, saver])
+
+  return {
+    change: (text: string) => {
+      setNote(text)
+      saver.change(text)
+    },
+    leave: () => {
+      void saver.save(note)
+    },
+    note,
+    // Why the kept text was not saved, while it is still not saved.
+    recoveredMessage:
+      recovered !== undefined && stillUnsaved !== undefined ? stillUnsaved.message : null,
+    status
+  }
+}

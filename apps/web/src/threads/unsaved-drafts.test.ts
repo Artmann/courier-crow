@@ -5,7 +5,9 @@ import {
   hasUnsavedText,
   loadUnsaved,
   readUnsaved,
+  readUnsavedNote,
   rememberUnsaved,
+  rememberUnsavedNote,
   subscribeUnsaved,
   type UnsavedDraft
 } from './unsaved-drafts'
@@ -139,6 +141,32 @@ describe('unsaved drafts', () => {
     forgetUnsaved('a')
 
     expect(hasUnsavedText({ needsLeavePrompt: true })).toEqual(false)
+  })
+
+  it('keeps the note of a contact beside drafts, also over a reload', () => {
+    const note = {
+      contact: 'ada@outside.com',
+      mailbox: 'hello@acme.dev',
+      message: 'Your session expired while you were writing.',
+      note: 'Call in May.'
+    }
+
+    rememberUnsavedNote('x', note)
+    rememberUnsaved('a', draft())
+
+    const stored = window.sessionStorage.getItem(storageKey) ?? ''
+
+    forgetUnsaved('x')
+    forgetUnsaved('a')
+    window.sessionStorage.setItem(storageKey, stored)
+    loadUnsaved()
+
+    expect({
+      draft: readUnsaved('a'),
+      draftAsNote: readUnsavedNote('a'),
+      note: readUnsavedNote('x'),
+      noteAsDraft: readUnsaved('x')
+    }).toEqual({ draft: draft(), draftAsNote: undefined, note, noteAsDraft: undefined })
   })
 
   it('does not ask to stay on the page when the text is safe in sessionStorage', () => {

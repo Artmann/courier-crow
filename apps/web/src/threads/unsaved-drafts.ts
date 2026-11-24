@@ -18,7 +18,20 @@ export type UnsavedDraft = {
   to: string[]
 }
 
-type StoredEntry = UnsavedDraft & { key: string }
+// The note of a contact whose last save failed, or that an expired session
+// interrupted.
+export type UnsavedNote = {
+  contact: string
+  mailbox: string
+  // Why the save failed, as the API or the network said it.
+  message: string
+  note: string
+}
+
+type Entry = { draft: UnsavedDraft; kind: 'draft' } | { kind: 'note'; note: UnsavedNote }
+
+// A draft is stored as it always was; a note says what it is.
+type StoredEntry = (UnsavedDraft & { key: string }) | (UnsavedNote & { key: string; kind: 'note' })
 
 const capacity = 10
 const storageKey = 'mailbox:unsaved'
@@ -26,7 +39,7 @@ const storageKey = 'mailbox:unsaved'
 // Kept in memory and in sessionStorage, so a reload does not lose it. The
 // oldest entry goes when there are more than ten. Entries are replaced, never
 // changed, so what a subscriber reads stays the same until it changes.
-const unsaved = new Map<string, UnsavedDraft>()
+const unsaved = new Map<string, Entry>()
 const listeners = new Set<() => void>()
 
 // False when the last write to sessionStorage failed.
@@ -40,10 +53,9 @@ function notify() {
 
 function persist() {
   try {
-    const entries: StoredEntry[] = [...unsaved].map(([key, draft]) => ({
-      ...draft,
-      key
-    }))
+    const entries: StoredEntry[] = [...unsaved].map(([key, entry]) =>
+      entry.kind === 'draft' ? { ...entry.draft, key } : { ...entry.note, key, kind: 'note' }
+    )
 
     window.sessionStorage.setItem(storageKey, JSON.stringify(entries))
     isPersisted = true
@@ -56,13 +68,31 @@ function isStringList(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === 'string')
 }
 
-function readEntry(value: unknown): StoredEntry | null {
+function readEntry(value: unknown): { entry: Entry; key: string } | null {
   if (typeof value !== 'object' || value === null) {
     return null
   }
 
+  const fields = value as Record<string, unknown>
+
+  if (fields['kind'] === 'note') {
+    const { contact, key, mailbox, message, note } = fields
+
+    if (
+      typeof contact !== 'string' ||
+      typeof key !== 'string' ||
+      typeof mailbox !== 'string' ||
+      typeof message !== 'string' ||
+      typeof note !== 'string'
+    ) {
+      return null
+    }
+
+    return { entry: { kind: 'note', note: { contact, mailbox, message, note } }, key }
+  }
+
   const { cc, draftId, from, isConflict, key, message, replyToMessageId, subject, text, to } =
-    value as Record<string, unknown>
+    fields
 
   if (
     typeof key !== 'string' ||
@@ -80,17 +110,28 @@ function readEntry(value: unknown): StoredEntry | null {
   }
 
   return {
-    cc,
-    draftId,
-    from,
-    isConflict,
-    key,
-    message,
-    replyToMessageId,
-    subject,
-    text,
-    to
+    entry: {
+      draft: { cc, draftId, from, isConflict, message, replyToMessageId, subject, text, to },
+      kind: 'draft'
+    },
+    key
   }
+}
+
+function store(key: string, entry: Entry) {
+  unsaved.delete(key)
+  unsaved.set(key, entry)
+
+  for (const oldest of unsaved.keys()) {
+    if (unsaved.size <= capacity) {
+      break
+    }
+
+    unsaved.delete(oldest)
+  }
+
+  persist()
+  notify()
 }
 
 // Reads what an earlier page left in sessionStorage. Runs when the page starts.
@@ -102,12 +143,10 @@ export function loadUnsaved() {
 
     if (Array.isArray(stored)) {
       for (const value of stored.slice(-capacity)) {
-        const entry = readEntry(value)
+        const read = readEntry(value)
 
-        if (entry !== null) {
-          const { key, ...draft } = entry
-
-          unsaved.set(key, draft)
+        if (read !== null) {
+          unsaved.set(read.key, read.entry)
         }
       }
 
@@ -133,38 +172,46 @@ export function hasUnsavedText(
   return unsaved.size > 0 && (!options.needsLeavePrompt || !isPersisted)
 }
 
+function draftOf(entry: Entry | undefined): UnsavedDraft | undefined {
+  return entry?.kind === 'draft' ? entry.draft : undefined
+}
+
+function noteOf(entry: Entry | undefined): UnsavedNote | undefined {
+  return entry?.kind === 'note' ? entry.note : undefined
+}
+
 export function readUnsaved(key: string): UnsavedDraft | undefined {
-  return unsaved.get(key)
+  return draftOf(unsaved.get(key))
+}
+
+export function readUnsavedNote(key: string): UnsavedNote | undefined {
+  return noteOf(unsaved.get(key))
 }
 
 export function rememberUnsaved(key: string, draft: UnsavedDraft) {
   // Written out field by field: nothing else is kept, whatever the caller
   // passed along.
-  const entry: UnsavedDraft = {
-    cc: draft.cc,
-    draftId: draft.draftId,
-    from: draft.from,
-    isConflict: draft.isConflict,
-    message: draft.message,
-    replyToMessageId: draft.replyToMessageId,
-    subject: draft.subject,
-    text: draft.text,
-    to: draft.to
-  }
+  store(key, {
+    draft: {
+      cc: draft.cc,
+      draftId: draft.draftId,
+      from: draft.from,
+      isConflict: draft.isConflict,
+      message: draft.message,
+      replyToMessageId: draft.replyToMessageId,
+      subject: draft.subject,
+      text: draft.text,
+      to: draft.to
+    },
+    kind: 'draft'
+  })
+}
 
-  unsaved.delete(key)
-  unsaved.set(key, entry)
-
-  for (const oldest of unsaved.keys()) {
-    if (unsaved.size <= capacity) {
-      break
-    }
-
-    unsaved.delete(oldest)
-  }
-
-  persist()
-  notify()
+export function rememberUnsavedNote(key: string, note: UnsavedNote) {
+  store(key, {
+    kind: 'note',
+    note: { contact: note.contact, mailbox: note.mailbox, message: note.message, note: note.note }
+  })
 }
 
 export function subscribeUnsaved(listener: () => void): () => void {
@@ -178,7 +225,11 @@ export function subscribeUnsaved(listener: () => void): () => void {
 // The stored text for a key, kept up to date: the notice and the buttons that
 // depend on it appear as soon as the text is stored.
 export function useUnsaved(key: string): UnsavedDraft | undefined {
-  return useSyncExternalStore(subscribeUnsaved, () => unsaved.get(key))
+  return useSyncExternalStore(subscribeUnsaved, () => draftOf(unsaved.get(key)))
+}
+
+export function useUnsavedNote(key: string): UnsavedNote | undefined {
+  return useSyncExternalStore(subscribeUnsaved, () => noteOf(unsaved.get(key)))
 }
 
 // Text held in memory only is lost when the page closes, so the browser is

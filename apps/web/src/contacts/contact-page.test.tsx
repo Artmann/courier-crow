@@ -1,19 +1,29 @@
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it, mock } from 'bun:test'
 import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useLocation } from 'react-router'
 
+import { resetReloadState } from '../api/client'
 import { AppRoutes } from '../app'
 import type { ContactChange } from '../api/types'
 import { jsonResponse, renderWithProviders } from '../test-utils'
-import { contact, meWith, serveApi, writes } from '../threads/test-fixtures'
+import { contact, meWith, pause, serveApi, writes } from '../threads/test-fixtures'
 import type { Call } from '../threads/test-fixtures'
+import { forgetUnsaved, loadUnsaved } from '../threads/unsaved-drafts'
 
 const originalFetch = globalThis.fetch
+const originalReload = window.location.reload
+const noteKey = 'note:hello@acme.dev:ada@outside.com'
 
-afterEach(() => {
+afterEach(async () => {
+  // Leaving the page makes a last save, which must still reach the mock.
   cleanup()
+  await pause(30)
   Reflect.set(globalThis, 'fetch', originalFetch)
+  Reflect.set(window.location, 'reload', originalReload)
+  resetReloadState()
+  forgetUnsaved(noteKey)
+  window.sessionStorage.clear()
 })
 
 const me = meWith([
@@ -35,8 +45,9 @@ function Location() {
   return <p data-testid="location">{`${location.pathname}${location.search}`}</p>
 }
 
-function serve(update: (change: ContactChange) => Response = (change) =>
-  jsonResponse({ ...details.contact, ...change })
+function serve(
+  update: (change: ContactChange) => Promise<Response> | Response = (change) =>
+    jsonResponse({ ...details.contact, ...change })
 ) {
   return serveApi({
     me,
@@ -137,6 +148,121 @@ describe('Contact page', () => {
       )
     })
     expect(note.value).toEqual('Met at the fair.!')
+  })
+
+  it('saves typed note text when the page goes away before the save', async () => {
+    const calls = serve()
+    const user = userEvent.setup()
+
+    renderPage()
+
+    await user.type(await screen.findByLabelText('Note'), ' Call in May.')
+
+    expect(writes(calls)).toEqual([])
+
+    // Gone without the field being left.
+    cleanup()
+
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'PUT').map((call) => call.body)).toEqual([
+        { note: 'Met at the fair. Call in May.' }
+      ])
+    })
+  })
+
+  it('keeps note text whose last save failed and offers it when the contact opens again', async () => {
+    serve((change) =>
+      change.note === undefined
+        ? jsonResponse({ ...details.contact, ...change })
+        : jsonResponse({ message: 'The server is busy. Try again in a minute.' }, 503)
+    )
+
+    const user = userEvent.setup()
+
+    renderPage()
+
+    await user.type(await screen.findByLabelText('Note'), ' Call in May.')
+    await user.click(screen.getByRole('link', { name: 'Contacts of hello@acme.dev' }))
+    await pause(30)
+    cleanup()
+
+    const answer = Promise.withResolvers<undefined>()
+    const calls = serve(async (change) => {
+      await answer.promise
+
+      return jsonResponse({ ...details.contact, ...change })
+    })
+
+    renderPage()
+
+    expect(((await screen.findByLabelText('Note')) as HTMLTextAreaElement).value).toEqual(
+      'Met at the fair. Call in May.'
+    )
+    expect(screen.getByRole('alert').textContent).toEqual(
+      'Your last changes to the note could not be saved. The server is busy. Try again in a minute.'
+    )
+
+    answer.resolve(undefined)
+
+    // The text is saved again at once, and the notice goes with it.
+    await waitFor(() => {
+      expect(screen.getByRole('status', { name: 'Note status' }).textContent).toEqual('Saved')
+    })
+    expect({
+      alert: screen.queryByRole('alert'),
+      saved: calls.filter((call) => call.method === 'PUT').map((call) => call.body)
+    }).toEqual({ alert: null, saved: [{ note: 'Met at the fair. Call in May.' }] })
+  })
+
+  it('keeps the note when an expired session reloads the page, and offers it after the reload', async () => {
+    const reload = mock(() => {})
+
+    Reflect.set(window.location, 'reload', reload)
+    serve(() => jsonResponse({}, 401))
+
+    const user = userEvent.setup()
+
+    renderPage()
+
+    await user.type(await screen.findByLabelText('Note'), ' Call in May.')
+    await user.tab()
+
+    await waitFor(() => {
+      expect(reload).toHaveBeenCalledTimes(1)
+    })
+
+    // The reload: a fresh page that reads what sessionStorage kept.
+    const stored = window.sessionStorage.getItem('mailbox:unsaved') ?? ''
+
+    cleanup()
+    forgetUnsaved(noteKey)
+    resetReloadState()
+    window.sessionStorage.setItem('mailbox:unsaved', stored)
+    loadUnsaved()
+
+    const answer = Promise.withResolvers<undefined>()
+    const calls = serve(async (change) => {
+      await answer.promise
+
+      return jsonResponse({ ...details.contact, ...change })
+    })
+
+    renderPage()
+
+    expect(((await screen.findByLabelText('Note')) as HTMLTextAreaElement).value).toEqual(
+      'Met at the fair. Call in May.'
+    )
+    expect(screen.getByRole('alert').textContent).toEqual(
+      'Your last changes to the note could not be saved. Your session expired while you were writing.'
+    )
+
+    answer.resolve(undefined)
+
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'PUT').map((call) => call.body)).toEqual([
+        { note: 'Met at the fair. Call in May.' }
+      ])
+    })
   })
 
   it('writes to the contact from the mailbox with the address filled in', async () => {
