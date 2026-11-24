@@ -147,7 +147,7 @@ test('a timeout or a network failure is an uncertain result', async () => {
     id: null,
     isOutcomeUncertain: true,
     notice:
-      'Mailbox at https://mail.acme.dev did not answer within 30 seconds. The message may or may not have been sent.',
+      'Mailbox at https://mail.acme.dev did not answer within 90 seconds. The message may or may not have been sent.',
     state: 'failed'
   })
   expect(await mail.send(message)).toEqual({

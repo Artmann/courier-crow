@@ -99,7 +99,7 @@ const result = await mail.send({
 - No Effect dependency. Plain `fetch`, works in Node, Bun, Workers and edge runtimes.
 - `createMailClient(options)` returns `{ send, getMessage }`.
 - `send` renders a React Email component with `@react-email/render` (optional peer dependency, imported only when `template` is given) to HTML and plain text, then posts to the API with the Access service-token headers.
-- Every request has a 30 second timeout. Network failure and timeout return `{ state: 'failed', isOutcomeUncertain: true, notice }` without throwing, so the app can decide. Validation errors (bad address, missing key) throw `MailClientError` with the API's message.
+- Every request has a 90 second timeout, longer than the API's own bound for a send (30 seconds for the provider, 20 seconds for storing the bodies). Network failure and timeout return `{ state: 'failed', isOutcomeUncertain: true, notice }` without throwing, so the app can decide. Validation errors (bad address, missing key) throw `MailClientError` with the API's message.
 - The client never retries on its own.
 
 ### API (`apps/api`)

@@ -26,7 +26,7 @@ import { MailSender } from '../sending/mail-sender'
 import { cleanLine, textBytes, withBrackets } from '../sending/outgoing-message'
 import { RawMailStore } from '../storage/raw-mail-store'
 import {
-  bodyKeys,
+  storeBodies,
   contentHash,
   isStuck,
   readRow,
@@ -215,20 +215,9 @@ export const TransactionalHandlers = HttpApiBuilder.group(
     ) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          const keys = bodyKeys(content.from, id)
-          const encoder = new TextEncoder()
-
           // Nothing is sent before both bodies are kept.
-          const isStored = yield* Effect.all([
-            store.put(keys.html, encoder.encode(content.html)),
-            store.put(keys.text, encoder.encode(content.text))
-          ]).pipe(
-            Effect.as(true),
-            Effect.catch((error) =>
-              Effect.logError('Could not store the bodies of a message', error).pipe(
-                Effect.as(false)
-              )
-            )
+          const isStored = yield* storeBodies(content.from, id, content).pipe(
+            Effect.provideService(RawMailStore, store)
           )
 
           // A retry after the daily run expired the bodies has just written

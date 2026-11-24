@@ -73,7 +73,10 @@ export interface MailClient {
   send: (message: MailMessage) => Promise<SendResult>
 }
 
-const timeoutInMilliseconds = 30_000
+// Longer than the API takes for a send at most (the provider's 30 seconds
+// plus 20 seconds for the stored bodies plus the database), so a slow send is
+// answered rather than cut off.
+const timeoutInMilliseconds = 90_000
 
 const missingSettingsMessage =
   'Set MAILBOX_URL, MAILBOX_CLIENT_ID and MAILBOX_CLIENT_SECRET for this app. Run mailbox deploy to get them.'

@@ -326,7 +326,7 @@ Instead of `template`, pass `html` and `text`. Each message goes to one address.
 - `{ id, state: 'failed', isOutcomeUncertain: false, notice }`: it was not sent. `notice` says why. Sending again with the same key tries again.
 - `{ id, state: 'failed', isOutcomeUncertain: true, notice }`: it is not known whether it went out, for example after a timeout. Sending again with the same key is refused with `This message may already have been sent. Pass allowDuplicate to send it again.` Check first, then pass `allowDuplicate: true`.
 
-When Mailbox cannot be reached or does not answer within 30 seconds, `send` gives an uncertain failure with `id: null` instead of throwing. Problems with the message itself (a sender the app may not use, a missing key, a body that is too large) throw a `MailClientError` with Mailbox's message. Wrong credentials throw `Mailbox rejected this app's credentials. ...`. The client never retries on its own; `getMessage(id)` reads a message back.
+When Mailbox cannot be reached or does not answer within 90 seconds, `send` gives an uncertain failure with `id: null` instead of throwing. Problems with the message itself (a sender the app may not use, a missing key, a body that is too large) throw a `MailClientError` with Mailbox's message. Wrong credentials throw `Mailbox rejected this app's credentials. ...`. The client never retries on its own; `getMessage(id)` reads a message back.
 
 ### The log
 

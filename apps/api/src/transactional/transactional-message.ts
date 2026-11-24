@@ -4,6 +4,7 @@ import { Effect } from 'effect'
 
 import type { TransactionalRow } from '../database/transactional-queries'
 import { failureNotice } from '../sending/failure-notice'
+import { RawMailStore } from '../storage/raw-mail-store'
 
 export const stuckReason = 'the send did not finish'
 
@@ -29,6 +30,45 @@ export function bodyKeys(from: EmailAddress, id: string) {
     html: `transactional/${domain}/${id}.html`,
     text: `transactional/${domain}/${id}.txt`
   }
+}
+
+// Both bodies of a message are written within this, together. With the
+// provider's 30 seconds it keeps a send well under the client's 90 seconds.
+const storeTimeout = '20 seconds'
+
+// Writes the HTML and the text of a message. True when both are kept; a
+// failure or running out of time is logged and gives false, and the send
+// then counts as refused: nothing went out.
+export function storeBodies(
+  from: EmailAddress,
+  id: string,
+  content: { html: string; text: string }
+): Effect.Effect<boolean, never, RawMailStore> {
+  return Effect.gen(function* () {
+    const store = yield* RawMailStore
+    const keys = bodyKeys(from, id)
+    const encoder = new TextEncoder()
+
+    return yield* Effect.all(
+      [
+        store.put(keys.html, encoder.encode(content.html)),
+        store.put(keys.text, encoder.encode(content.text))
+      ],
+      { concurrency: 2 }
+    ).pipe(
+      Effect.timeoutOrElse({
+        duration: storeTimeout,
+        orElse: () =>
+          Effect.fail(new Error('the bodies were not written within 20 seconds'))
+      }),
+      Effect.as(true),
+      Effect.catch((error) =>
+        Effect.logError('Could not store the bodies of a message', error).pipe(
+          Effect.as(false)
+        )
+      )
+    )
+  })
 }
 
 // SHA-256 over everything that makes the message, so a key used again for a
