@@ -226,32 +226,57 @@ export function applyAppCredentials(hostname: string) {
     const saved: AppCredentials[] = []
 
     for (const credentials of issued) {
-      yield* api
-        .applyChanges([
-          {
-            _tag: 'SetAppClient',
-            clientId: credentials.clientId,
-            name: credentials.name
-          }
-        ])
-        .pipe(
-          Effect.catch((error) =>
-            printCredentials(hostname, saved).pipe(
-              Effect.andThen(
-                Effect.fail(
-                  new MailboxApiError({
-                    message: `The credentials of ${credentials.name} could not be saved. ${error.message} Run deploy again; ${credentials.name} gets new credentials then.`
-                  })
-                )
-              )
-            )
-          )
+      yield* saveAppClient(credentials).pipe(
+        Effect.catch((error) =>
+          printCredentials(hostname, saved).pipe(Effect.andThen(Effect.fail(error)))
         )
+      )
 
       saved.push(credentials)
     }
 
     return saved
+  })
+}
+
+export function notSavedMessage(app: string): string {
+  return `Could not save the credentials of ${app}. Run deploy again; if it shows no changes, run mailbox rotate-app-secret ${app}.`
+}
+
+// Tells the API which token the app uses. When the call fails, the API may
+// still have applied it and only the answer was lost, so the state is read
+// again: an app that has the new client id counts as saved, so its secret is
+// printed and not lost.
+function saveAppClient(credentials: AppCredentials) {
+  return Effect.gen(function* () {
+    const api = yield* MailboxApi
+
+    yield* api
+      .applyChanges([
+        {
+          _tag: 'SetAppClient',
+          clientId: credentials.clientId,
+          name: credentials.name
+        }
+      ])
+      .pipe(
+        Effect.catch(() =>
+          Effect.gen(function* () {
+            const state = yield* api
+              .currentState()
+              .pipe(Effect.catch(() => Effect.succeed(Option.none())))
+            const app = Option.isSome(state)
+              ? state.value.apps.find((candidate) => candidate.name === credentials.name)
+              : undefined
+
+            if (app?.clientId !== credentials.clientId) {
+              return yield* new MailboxApiError({
+                message: notSavedMessage(credentials.name)
+              })
+            }
+          })
+        )
+      )
   })
 }
 

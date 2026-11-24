@@ -219,6 +219,31 @@ test('removing an app removes its token from the policy and deletes it', async (
   expect([...(inspect.tokens?.keys() ?? [])]).toEqual(['token-other'])
 })
 
+test('credentials the API saved although its answer was lost are printed, not lost', async () => {
+  const { calls, inspect, run } = setup({
+    api: {
+      answerLostOnCall: {
+        call: 2,
+        error: new MailboxApiError({ message: 'The answer was lost.' })
+      },
+      state: Option.some(deployedState(withoutApps, null)),
+      version: Option.some(appVersion)
+    },
+    cloudflare: settled
+  })
+
+  const result = await Effect.runPromise(run(withShop))
+  const token = tokenNamed(inspect, shopToken)
+
+  expect(result.applied).toEqual(true)
+  expect(calls.slice(calls.indexOf('applyChanges 1'))).toEqual([
+    'applyChanges 1',
+    'currentState',
+    'Deploy finished.',
+    ...credentialLines(token.clientId, `secret-${token.id}`)
+  ])
+})
+
 test('a token whose app never got it is replaced on the next deploy, which says so', async () => {
   const failing = new MailboxApiError({ message: 'The app did not answer.' })
   const first = setup({
@@ -235,7 +260,7 @@ test('a token whose app never got it is replaced on the next deploy, which says 
   expect(error).toEqual(
     new MailboxApiError({
       message:
-        'The credentials of shop could not be saved. The app did not answer. Run deploy again; shop gets new credentials then.'
+        'Could not save the credentials of shop. Run deploy again; if it shows no changes, run mailbox rotate-app-secret shop.'
     })
   )
   expect(first.calls.some((line) => line.startsWith('  MAILBOX_CLIENT_SECRET'))).toEqual(
