@@ -406,6 +406,46 @@ test('an address that becomes a mailbox of the deployment stops being a contact'
   })
 })
 
+test('mail whose From could not be read makes no contact of the fallback sender', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+      const raw = (lines: readonly string[]) => new TextEncoder().encode(`${lines.join('\r\n')}\r\n`)
+
+      // No From header: stored with the envelope sender.
+      yield* receiveMail({
+        raw: raw(['To: hello@acme.dev', 'Subject: Hi', 'Message-ID: <n1@outside.com>', '', 'Hi.']),
+        receivedAt: at(1),
+        recipient: 'hello@acme.dev',
+        sender: 'bounce@outside.com',
+        trustedAuthenticationHost: null
+      })
+      // Neither From nor the envelope sender is an address.
+      yield* receiveMail({
+        raw: raw(['From: not an address', 'To: hello@acme.dev', 'Message-ID: <n2@outside.com>', '', 'Hi.']),
+        receivedAt: at(2),
+        recipient: 'hello@acme.dev',
+        sender: 'also not an address',
+        trustedAuthenticationHost: null
+      })
+
+      return {
+        contacts: (yield* list()).contacts,
+        messages: yield* sql<{ from_address: string }>`
+          SELECT from_address FROM messages ORDER BY created_at
+        `,
+        parties: yield* sql<{ address: string }>`SELECT address FROM message_parties`
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    contacts: [],
+    messages: [{ from_address: 'bounce@outside.com' }, { from_address: 'unknown@unknown.invalid' }],
+    parties: []
+  })
+})
+
 test('saving a message again replaces its party rows', async () => {
   const result = await run(
     Effect.gen(function* () {

@@ -194,6 +194,7 @@ export function receiveMail(
       createdBy: null,
       inReplyTo: parsed.inReplyTo,
       isAutomatic: parsed.isAutomatic,
+      isFallbackSender: Option.isNone(parsedFrom),
       rawKey,
       references: parsed.references,
       replyTo: toAddresses(parsed.replyTo).slice(0, maxReplyTo),

@@ -54,6 +54,10 @@ export interface StoredMessageDetails {
   // Only for received mail: a program sent it (an out-of-office reply, list
   // or bulk mail). Missing means false.
   isAutomatic?: boolean
+  // Only for received mail: the From header could not be read, so the sender
+  // is the envelope sender or unknown@unknown.invalid. Such a sender is not a
+  // contact. Missing means false.
+  isFallbackSender?: boolean
   // Only for a failed message: the send may have reached the recipient.
   // Missing means false.
   isOutcomeUncertain?: boolean

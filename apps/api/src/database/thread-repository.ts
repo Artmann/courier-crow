@@ -283,13 +283,21 @@ interface Party {
 
 // The addresses a message was received from or sent to, before the
 // mailboxes of this deployment are left out (the insert does that): the
-// sender of received mail, the To and Cc recipients of everything else.
+// sender of received mail, the To and Cc recipients of everything else. A
+// sender that stands in for a From that could not be read is none.
 function partiesOf(
   message: Message,
-  lists: { cc: readonly EmailAddress[]; fromName: string | null; to: readonly EmailAddress[] }
+  lists: {
+    cc: readonly EmailAddress[]
+    fromName: string | null
+    isFallbackSender: boolean
+    to: readonly EmailAddress[]
+  }
 ): readonly Party[] {
   if (message.state === 'received') {
-    return [{ address: message.from.address, direction: 'from', name: lists.fromName }]
+    return lists.isFallbackSender
+      ? []
+      : [{ address: message.from.address, direction: 'from', name: lists.fromName }]
   }
 
   return [...new Set([...lists.to, ...lists.cc])]
@@ -744,6 +752,7 @@ export class ThreadRepository extends Context.Service<
                   const parties = partiesOf(message, {
                     cc: cc.value,
                     fromName,
+                    isFallbackSender: extra.isFallbackSender === true,
                     to: to.value
                   })
 
