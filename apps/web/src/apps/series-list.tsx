@@ -4,10 +4,9 @@ import { Link } from 'react-router'
 
 import { useAppEnrollments } from '../api/queries'
 import type { EnrollmentEntry } from '../api/types'
-import { formatThreadTime } from '../mailboxes/format-thread'
 import { LoadMore } from '../mailboxes/thread-list'
 import { enrollmentPath } from '../paths'
-import { enrollmentStateLabel, enrollmentStateTone } from './series-state'
+import { enrollmentStateLabel, enrollmentStateTone, fullTime } from './series-state'
 
 // The people an app enrolled in its series: a table from md up, cards on a
 // phone. Newest first.
@@ -18,7 +17,6 @@ export function SeriesList({ name }: { name: string }) {
     void fetchNextPage()
   }, [fetchNextPage])
 
-  const now = new Date()
   const rows = enrollments.data?.pages.flatMap((page) => page.enrollments) ?? []
   const label = `Series of ${name}`
 
@@ -54,7 +52,7 @@ export function SeriesList({ name }: { name: string }) {
           <ul aria-label={label} className="md:hidden">
             {rows.map((entry) => (
               <li key={entry.id}>
-                <EnrollmentCard entry={entry} name={name} now={now} />
+                <EnrollmentCard entry={entry} name={name} />
               </li>
             ))}
           </ul>
@@ -93,7 +91,7 @@ export function SeriesList({ name }: { name: string }) {
                     {enrollmentStateLabel(entry.state)}
                   </td>
                   <td className="px-6 py-2.5 whitespace-nowrap text-muted-foreground tabular-nums">
-                    <NextStep entry={entry} now={now} />
+                    <NextStep entry={entry} />
                   </td>
                 </tr>
               ))}
@@ -109,23 +107,17 @@ export function SeriesList({ name }: { name: string }) {
   )
 }
 
-function NextStep({ entry, now }: { entry: EnrollmentEntry; now: Date }) {
+// The next step is in the future, so it shows the date as well: the thread
+// list's format is for times that have passed.
+function NextStep({ entry }: { entry: EnrollmentEntry }) {
   return entry.nextStepAt === null ? (
     <span aria-label="No step left">—</span>
   ) : (
-    <time dateTime={entry.nextStepAt}>{formatThreadTime(entry.nextStepAt, { now })}</time>
+    <time dateTime={entry.nextStepAt}>{fullTime(entry.nextStepAt)}</time>
   )
 }
 
-function EnrollmentCard({
-  entry,
-  name,
-  now
-}: {
-  entry: EnrollmentEntry
-  name: string
-  now: Date
-}) {
+function EnrollmentCard({ entry, name }: { entry: EnrollmentEntry; name: string }) {
   return (
     <Link
       className="flex min-h-16 flex-col gap-0.5 border-b border-border px-4 py-2.5 outline-none hover:bg-muted focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset"
@@ -142,7 +134,7 @@ function EnrollmentCard({
 
       {entry.nextStepAt === null ? null : (
         <span className="text-xs text-muted-foreground tabular-nums">
-          Next step <NextStep entry={entry} now={now} />
+          Next step <NextStep entry={entry} />
         </span>
       )}
     </Link>
