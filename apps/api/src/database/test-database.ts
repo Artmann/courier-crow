@@ -5,9 +5,13 @@ import {
   planChanges,
   validateMailConfig
 } from '@mailbox/core'
-import { Effect, Layer } from 'effect'
+import { Context, Effect, Layer } from 'effect'
+import * as Reactivity from 'effect/reactivity/Reactivity'
+import * as SqlClientModule from 'effect/sql/SqlClient'
 import { SqlClient } from 'effect/sql/SqlClient'
+import type { Connection } from 'effect/sql/SqlConnection'
 import type { SqlError } from 'effect/sql/SqlError'
+import { makeCompilerSqlite } from 'effect/sql/Statement'
 
 import { DirectoryRepository } from './directory-repository'
 
@@ -29,10 +33,105 @@ const migrate = Layer.effectDiscard(
   })
 )
 
-// A fresh in-memory database for every layer build, with the schema applied.
-export const TestDatabase: Layer.Layer<SqlClient, SqlError> = migrate.pipe(
-  Layer.provideMerge(SqliteClient.layer({ filename: ':memory:' }))
+// Counts the statements that reach the database through the SQL client. On
+// D1 every statement is one query, and D1 limits the queries of one Worker
+// invocation, so the tests of the bulk paths count them.
+export class StatementCounter extends Context.Service<
+  StatementCounter,
+  {
+    readonly add: () => void
+    readonly count: Effect.Effect<number>
+    readonly reset: Effect.Effect<void>
+  }
+>()('StatementCounter') {}
+
+// For a count across calls that are not one effect, such as an HTTP request.
+export const resetStatementCount = StatementCounter.use((counter) => counter.reset)
+export const statementCount = StatementCounter.use((counter) => counter.count)
+
+// The statements an effect runs, and what it returns.
+export function countStatements<Value, Failure, Requirements>(
+  effect: Effect.Effect<Value, Failure, Requirements>
+): Effect.Effect<
+  { result: Value; statements: number },
+  Failure,
+  Requirements | StatementCounter
+> {
+  return Effect.gen(function* () {
+    const counter = yield* StatementCounter
+
+    yield* counter.reset
+
+    const result = yield* effect
+
+    return { result, statements: yield* counter.count }
+  })
+}
+
+const counter = Layer.sync(StatementCounter, () => {
+  const state = { statements: 0 }
+
+  return StatementCounter.of({
+    add: () => {
+      state.statements += 1
+    },
+    count: Effect.sync(() => state.statements),
+    reset: Effect.sync(() => {
+      state.statements = 0
+    })
+  })
+})
+
+// The same connection, with every statement counted.
+function countedConnection(connection: Connection, count: () => void): Connection {
+  const counted = <Value>(effect: Effect.Effect<Value, SqlError>) =>
+    Effect.andThen(Effect.sync(count), effect)
+
+  return {
+    ...connection,
+    execute: (sql, params, transformRows) =>
+      counted(connection.execute(sql, params, transformRows)),
+    executeRaw: (sql, params) => counted(connection.executeRaw(sql, params)),
+    executeStream: (sql, params, transformRows) => {
+      count()
+
+      return connection.executeStream(sql, params, transformRows)
+    },
+    executeUnprepared: (sql, params, transformRows) =>
+      counted(connection.executeUnprepared(sql, params, transformRows)),
+    executeValues: (sql, params) => counted(connection.executeValues(sql, params)),
+    executeValuesUnprepared: (sql, params) =>
+      counted(connection.executeValuesUnprepared(sql, params))
+  }
+}
+
+const countedClient = Layer.effect(
+  SqlClient,
+  Effect.gen(function* () {
+    const real = yield* SqlClient
+    const statements = yield* StatementCounter
+
+    return yield* SqlClientModule.make({
+      acquirer: Effect.map(real.reserve, (connection) =>
+        countedConnection(connection, statements.add)
+      ),
+      compiler: makeCompilerSqlite(),
+      driver: real.driver,
+      spanAttributes: []
+    })
+  })
 )
+
+// A fresh in-memory database for every layer build, with the schema applied.
+// Its SQL client counts the statements it runs (StatementCounter).
+export const TestDatabase: Layer.Layer<SqlClient | StatementCounter, SqlError> =
+  countedClient.pipe(
+    Layer.provide(
+      migrate.pipe(Layer.provideMerge(SqliteClient.layer({ filename: ':memory:' })))
+    ),
+    Layer.provide(Reactivity.layer),
+    Layer.provideMerge(counter)
+  )
 
 // The example config applied to an empty directory, so every test starts from
 // the same state.

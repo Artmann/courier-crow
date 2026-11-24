@@ -1,10 +1,15 @@
 import { expect, test } from 'bun:test'
-import { EmailAddress } from '@mailbox/core'
+import { EmailAddress, queriesPerInvocation } from '@mailbox/core'
 import { Effect, Layer, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 
 import { DirectoryRepository } from '../database/directory-repository'
-import { seedExampleDirectory, TestDatabase } from '../database/test-database'
+import {
+  countStatements,
+  seedExampleDirectory,
+  TestDatabase
+} from '../database/test-database'
+import type { StatementCounter } from '../database/test-database'
 import { ThreadRepository } from '../database/thread-repository'
 import { RawMailStore, RawMailStoreMemory, StorageError } from '../storage/raw-mail-store'
 import { parseMail } from './parse-mail'
@@ -36,6 +41,7 @@ type Services =
   | DirectoryRepository
   | RawMailStore
   | SqlClient
+  | StatementCounter
   | ThreadRepository
 
 function run<A, E>(
@@ -362,6 +368,69 @@ test('an HTML message with an attachment stores the attachment bytes', async () 
     }
   ])
   expect(result.bytes).toEqual(new TextEncoder().encode('Hello PDF'))
+})
+
+test('a message with 1,000 attachments keeps the first 100, says it was cut, and stays within the queries of one invocation', async () => {
+  const parts = Array.from({ length: 1000 }, (unused, index) =>
+    [
+      '--boundary',
+      `Content-Type: text/plain; name="part-${index}.txt"`,
+      `Content-Disposition: attachment; filename="part-${index}.txt"`,
+      '',
+      `Part ${index}`
+    ].join('\r\n')
+  )
+  const raw = new TextEncoder().encode(
+    [
+      'From: Stripe <support@stripe.com>',
+      'To: hello@acme.dev',
+      'Subject: Many parts',
+      'Message-ID: <many@stripe.com>',
+      'Content-Type: multipart/mixed; boundary="boundary"',
+      '',
+      '--boundary',
+      'Content-Type: text/plain',
+      '',
+      'See the parts.',
+      ...parts,
+      '--boundary--',
+      ''
+    ].join('\r\n')
+  )
+
+  const result = await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+      const store = yield* RawMailStore
+      const { statements } = yield* countStatements(
+        receiveMail({ raw, receivedAt, recipient: 'hello@acme.dev', sender, trustedAuthenticationHost })
+      )
+      const attachments = yield* sql<{ filename: string }>`
+        SELECT filename FROM attachments ORDER BY rowid
+      `
+      const stored = yield* store.list('attachments/', null, 2000)
+
+      return {
+        attachments: attachments.length,
+        first: attachments[0]?.filename,
+        last: attachments.at(-1)?.filename,
+        messages: yield* sql<{ is_truncated: number }>`SELECT is_truncated FROM messages`,
+        statements,
+        stored: stored.objects.length
+      }
+    })
+  )
+
+  // 112: 12 for the message, 100 for its attachments.
+  expect(result.statements).toBeLessThanOrEqual(queriesPerInvocation)
+  expect<unknown>({ ...result, statements: undefined }).toEqual({
+    attachments: 100,
+    first: 'part-0.txt',
+    last: 'part-99.txt',
+    messages: [{ is_truncated: 1 }],
+    statements: undefined,
+    stored: 100
+  })
 })
 
 test('a failing store fails the Effect with StorageError and writes no rows', async () => {

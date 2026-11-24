@@ -14,7 +14,8 @@ import type { StorageError } from '../storage/raw-mail-store'
 // How many chunks of at most 500 rows one call deletes before it answers
 // (attachments, party rows, contact notes and snippets go before the
 // messages). A larger mailbox takes more calls, and the CLI makes them until
-// the purge is finished.
+// the purge is finished. A chunk is at most 6 statements, so a call stays at
+// about 125, well within D1's queries per invocation.
 const defaultMaxStatements = 20
 
 // How many stored objects of one prefix one call deletes.

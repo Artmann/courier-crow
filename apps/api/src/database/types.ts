@@ -34,7 +34,8 @@ export interface StoredMessage {
   // A failed send that may still have reached the recipient.
   isOutcomeUncertain: boolean
   isParsed: boolean
-  // True when the text or the HTML was cut at 500 KB.
+  // True when part of the message was not stored: the text or the HTML cut
+  // at 500 KB, long header lists, or attachments past the first 100.
   isTruncated: boolean
   // When a send last claimed the message. Null for one never sent.
   queuedAt: string | null
@@ -61,6 +62,10 @@ export interface StoredMessageDetails {
   // The person who wrote an outgoing message. Null for received mail.
   createdBy: EmailAddress | null
   inReplyTo: string | null
+  // Only for received mail: it had more attachments than were stored (the
+  // raw message keeps them all). The message shows as cut. Missing means
+  // false.
+  hasMoreAttachments?: boolean
   // Only for received mail: the From header could not be read, so the sender
   // is the envelope sender or unknown@unknown.invalid. Such a sender is not a
   // contact. Missing means false.

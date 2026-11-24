@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test'
-import { EmailAddress } from '@mailbox/core'
+import { EmailAddress, queriesPerInvocation } from '@mailbox/core'
 import type { MessageId, ThreadId } from '@mailbox/core'
 import { Effect, Schema } from 'effect'
 
+import { resetStatementCount, statementCount } from '../database/test-database'
 import { ThreadRepository } from '../database/thread-repository'
 import { unknownClientMessage } from '../identity/identity'
 import { chris, sam, setupOutreach } from '../testing/outreach-world'
@@ -540,6 +541,39 @@ test('an export of more than 10,000 contacts is refused', async () => {
     },
     status: 422
   })
+})
+
+test('the largest export stays within the queries of one invocation', async () => {
+  const { request, run, sql } = await setupOutreach()
+
+  // 10,000 received messages from different addresses, the most an export
+  // takes.
+  await sql((client) => client`
+    WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 10000)
+    INSERT INTO messages (
+      id, thread_id, mailbox_address, state, from_address, to_json, cc_json,
+      subject, text, created_at
+    )
+    SELECT 'm' || n, 'thread-many', 'hello@acme.dev', 'received', 'p' || n || '@outside.com',
+      '[]', '[]', 'Hi', 'Hi', '2026-01-01T00:00:00.000Z'
+    FROM numbers
+  `)
+  await sql((client) => client`
+    INSERT INTO message_parties (
+      message_id, mailbox_address, address, name, direction, sent_or_received_at, counts
+    )
+    SELECT id, mailbox_address, from_address, NULL, 'from', created_at, 1 FROM messages
+  `)
+
+  await run(resetStatementCount)
+
+  const response = await request(chris, 'GET', '/api/mailboxes/hello@acme.dev/contacts.csv')
+  const lines = (await response.text()).split('\r\n').filter((line) => line !== '')
+  const statements = await run(statementCount)
+
+  // 23: the access check, the count and 20 pages of 500.
+  expect(lines.length).toEqual(10_001)
+  expect(statements).toBeLessThanOrEqual(queriesPerInvocation)
 })
 
 test('outreach-today counts the addresses first written to today', async () => {

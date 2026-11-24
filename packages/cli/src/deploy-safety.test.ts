@@ -429,13 +429,14 @@ async function planWithoutPeople(
 
 
 test('runs again after mail batch 2 of 3 failed', async () => {
+  // 402 changes: a domain, a person, and a mailbox and its access each.
   const many = await Effect.runPromise(
     validateMailConfig({
       app: { hostname },
       domains: {
         'acme.dev': {
           mailboxes: Object.fromEntries(
-            Array.from({ length: 600 }, (_, index) => [
+            Array.from({ length: 200 }, (_, index) => [
               `box${index}`,
               { people: ['chris'] }
             ])

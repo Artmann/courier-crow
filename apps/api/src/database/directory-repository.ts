@@ -104,8 +104,9 @@ export class DirectoryRepository extends Context.Service<
 
         // Makes the rows of one app's list match the wanted values: missing
         // rows first, then the ones no longer wanted, so a value that stays
-        // is never missing in between. One row per statement keeps every
-        // statement within D1's limit on bound values.
+        // is never missing in between. The list is one bound JSON value, so
+        // this is two statements however long it is: within D1's limit on
+        // bound values and on queries per invocation.
         const replaceAppList = (options: {
           appName: string
           column: 'address' | 'person_email'
@@ -114,32 +115,19 @@ export class DirectoryRepository extends Context.Service<
         }): Effect.Effect<void, SqlError> =>
           Effect.gen(function* () {
             const { appName, column, table, values } = options
-            const wanted = new Set(values)
+            const list = JSON.stringify([...new Set(values)])
 
-            yield* Effect.forEach(
-              wanted,
-              (value) => sql`
-                INSERT INTO ${sql(table)} (app_name, ${sql(column)})
-                SELECT ${appName}, ${value}
-                WHERE EXISTS (SELECT 1 FROM apps WHERE name = ${appName})
-                ON CONFLICT DO NOTHING
-              `,
-              { discard: true }
-            )
-
-            const rows = yield* sql<{ value: string }>`
-              SELECT ${sql(column)} AS value FROM ${sql(table)}
-              WHERE app_name = ${appName}
+            yield* sql`
+              INSERT INTO ${sql(table)} (app_name, ${sql(column)})
+              SELECT ${appName}, value FROM json_each(${list})
+              WHERE EXISTS (SELECT 1 FROM apps WHERE name = ${appName})
+              ON CONFLICT DO NOTHING
             `
-
-            yield* Effect.forEach(
-              rows.filter((row) => !wanted.has(row.value)),
-              (row) => sql`
-                DELETE FROM ${sql(table)}
-                WHERE app_name = ${appName} AND ${sql(column)} = ${row.value}
-              `,
-              { discard: true }
-            )
+            yield* sql`
+              DELETE FROM ${sql(table)}
+              WHERE app_name = ${appName}
+                AND ${sql(column)} NOT IN (SELECT value FROM json_each(${list}))
+            `
           })
 
         const applyChange = (change: Change): Effect.Effect<void, SqlError> => {

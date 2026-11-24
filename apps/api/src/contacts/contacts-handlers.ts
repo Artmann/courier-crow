@@ -29,7 +29,9 @@ import { contentDisposition } from '../reading/reading-handlers'
 import { contactsCsvStream } from './contacts-csv'
 
 const day = 24 * 60 * 60 * 1000
-// The export reads this many contacts at a time.
+// The export reads this many contacts at a time: at most 20 pages of one
+// statement each for the largest export (outreachLimits.exportRows), well
+// within D1's queries per invocation.
 const exportPageSize = 500
 const defaultWaitingDays = 5
 const maxWaitingDays = 365

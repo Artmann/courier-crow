@@ -41,6 +41,8 @@ const decodeEmailAddressOption = Schema.decodeUnknownOption(EmailAddress)
 const unknownSender = 'unknown@unknown.invalid'
 // More Reply-To addresses than this are dropped; a reply goes to the first.
 const maxReplyTo = 20
+// Attachments past this many are not stored apart from the raw message.
+const maxStoredAttachments = 100
 
 const unparsed: ParsedMail = {
   attachments: [],
@@ -130,7 +132,12 @@ export function receiveMail(
 
     const attachments: StoredMessageDetails['attachments'][number][] = []
 
-    for (const [index, attachment] of parsed.attachments.entries()) {
+    // Each attachment is a stored object and a row, so a message with
+    // thousands of tiny parts could not be saved within D1's queries per
+    // invocation. The first 100 are kept; the raw message has them all.
+    const kept = parsed.attachments.slice(0, maxStoredAttachments)
+
+    for (const [index, attachment] of kept.entries()) {
       const storageKey = `attachments/${mailbox}/${hash}/${index}`
 
       yield* store.put(storageKey, attachment.bytes)
@@ -193,6 +200,7 @@ export function receiveMail(
       authentication: parsed.authentication,
       ...(parsed.automatic === null ? {} : { automatic: parsed.automatic }),
       createdBy: null,
+      hasMoreAttachments: parsed.attachments.length > kept.length,
       inReplyTo: parsed.inReplyTo,
       isFallbackSender: Option.isNone(parsedFrom),
       rawKey,

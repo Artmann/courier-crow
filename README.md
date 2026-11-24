@@ -10,12 +10,12 @@ Mailbox is built and tested locally and in CI. It has never been deployed to a r
 
 ## What you need before you start
 
-What it costs: receiving mail with Cloudflare Email Routing is free. Sending needs the Workers Paid plan ($5 a month). That plan includes a sending quota (3,000 messages a month when this was written; check Cloudflare's pricing page), and messages past it are billed by Cloudflare. Cloudflare Access, which handles sign-in, is free for up to 50 people. D1 and R2 storage fit in the included amounts for a few mailboxes.
+What it costs: Mailbox needs the Workers Paid plan ($5 a month), for sending and for D1's query limits. Cloudflare's D1 limits page allows 50 database queries in one Worker invocation on the Free plan and 1,000 on Workers Paid. Mailbox keeps every invocation under 800, but the daily clean-up run, a deploy with many changes and a received message with about 40 attachments or more need more than 50, so they fail on the Free plan. Receiving with Cloudflare Email Routing costs nothing extra. The Workers Paid plan includes a sending quota (3,000 messages a month when this was written; check Cloudflare's pricing page), and messages past it are billed by Cloudflare. Cloudflare Access, which handles sign-in, is free for up to 50 people. D1 and R2 storage fit in the included amounts for a few mailboxes.
 
 You need:
 
 - A Cloudflare account, and every domain you want mail for added to it as a zone that uses Cloudflare's nameservers.
-- The Workers Paid plan on that account, if you want to send mail. Receiving works without it.
+- The Workers Paid plan on that account, for sending and for D1's query limits (see above).
 - Zero Trust set up once in that account (see below). Sign-in to the app goes through it.
 - [Bun](https://bun.sh), the version named in `packageManager` in this repository's `package.json` (1.4.0) or later.
 - Git, to clone this repository.
@@ -178,7 +178,7 @@ How long it takes:
 Warnings do not stop the deploy:
 
 - `Sending is not set up for acme.dev yet. Receiving works. ...` Cloudflare did not accept the sending setup through the API. Open the link in the message, finish the step in the dashboard, and run deploy again.
-- `Sending mail needs the Workers Paid plan ($5 a month). ...` Upgrade the account and run deploy again. Receiving works meanwhile.
+- `Sending mail needs the Workers Paid plan ($5 a month). ...` Upgrade the account and run deploy again. Until then mail is received, but the daily clean-up and messages with many attachments fail.
 - `Could not end <email>'s open sessions ...` A person you removed lost access to mail at once, but stays signed in until their session ends.
 
 ### Sign in for the first time
@@ -447,7 +447,7 @@ The stored content of an enrolment is deleted 30 days after it finished, was can
 - One recipient per enrolment.
 - The key is at most 200 characters, the series name at most 100.
 - Each step's HTML and text at most 500 KB each, the subject at most 1000 characters.
-- At most 100 steps go out per 5 minutes, with a short pause between sends to stay under Resend's rate limit. A rate-limited step can go out up to 75 minutes late; the later steps of its enrolment wait for it.
+- At most 40 steps go out per 5 minutes (480 an hour), so one run stays within D1's query limit, with a short pause between sends to stay under Resend's rate limit. A rate-limited step can go out up to 75 minutes late; the later steps of its enrolment wait for it.
 
 ## Outreach
 
@@ -513,7 +513,7 @@ When a mailbox has written to 20 or more new addresses today (UTC), compose show
 | `The mailbox app at mail.acme.dev rejected the deploy credentials. ...` | Delete `.mailbox/credentials.json` and run deploy again; it creates new ones. |
 | `No Access service token found in .mailbox/credentials.json. Run deploy to create one.` | Purge or rotate-app-secret ran before the first deploy, or from a folder without `.mailbox/`. Run it from the folder of your config, or run deploy first. |
 | `Sending is not set up for acme.dev yet. Receiving works. ...` | Finish the sending step at the link in the message, then run deploy again. |
-| `Sending mail needs the Workers Paid plan ($5 a month). ...` | Upgrade the account to Workers Paid, then run deploy again. |
+| `Sending mail needs the Workers Paid plan ($5 a month). ...` | Upgrade the account to Workers Paid, then run deploy again. Mailbox needs that plan for D1's query limits too. |
 | `The mailbox app has not been built yet. Run bun run build in the mailbox repository, then run plan again.` | Run `bun run build` in this repository. |
 | A config message such as `people.chris needs an email and a name.` | Fix the entry it names. Each line names one entry. |
 | `Series need a mail provider that allows them. ...` | Add `series: { provider: 'resend' }` to the config, deploy, and run `mailbox set-secret RESEND_API_KEY`. |

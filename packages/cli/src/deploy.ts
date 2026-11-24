@@ -1,4 +1,4 @@
-import { desiredState } from '@mailbox/core'
+import { desiredState, maxChangesPerRequest } from '@mailbox/core'
 import type { Change, DomainName, MailConfig } from '@mailbox/core'
 import { Effect, Option } from 'effect'
 
@@ -41,8 +41,9 @@ import { renderPlan } from './render'
 import { Terminal } from './terminal'
 import { Wrangler, WranglerError } from './wrangler'
 
-// The API takes at most this many changes in one post.
-export const mailBatchSize = 500
+// The API takes at most this many changes in one post, so a post stays within
+// D1's queries per Worker invocation.
+export const mailBatchSize = maxChangesPerRequest
 
 export const needsYesMessage =
   'Run deploy with --yes to apply changes without a prompt.'

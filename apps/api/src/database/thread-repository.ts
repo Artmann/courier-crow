@@ -64,7 +64,8 @@ import type {
 // party rows (a send to the mailbox itself, whose copy then arrives) never
 // counts the draft's rows. A sent, received or failed message that still has
 // thread_updated = 0 an hour after its time is finished the same way by the
-// daily scheduled run (maintenance/finish-interrupted-saves.ts). That repairs
+// daily scheduled run, at most 105 a day, what fits in its share of D1's
+// queries (maintenance/finish-interrupted-saves.ts). That repairs
 // a save that died after step 5, the outcome of a send included, which
 // nothing retries.
 //
@@ -255,6 +256,10 @@ const maxHeaderLength = 998
 // A filename or a content type of an attachment. The receiving code cuts a
 // filename with care for its extension first; this is the last line.
 const maxAttachmentNameLength = 255
+// One statement each, so a message stays within D1's queries per
+// invocation. The receiving code stores no more than this; this is the last
+// line.
+const maxAttachments = 100
 const maxRecipients = 200
 const maxReferences = 50
 const maxSubjectLength = sendLimits.subjectLength
@@ -853,6 +858,7 @@ export class ThreadRepository extends Context.Service<
                 const to = limitItems(message.to, maxRecipients, 'first')
                 const cc = limitItems(message.cc, maxRecipients, 'first')
                 const references = limitItems(extra.references, maxReferences, 'last')
+                const attachments = limitItems(extra.attachments, maxAttachments, 'first')
                 const fromName = limitHeader(message.from.name)
                 const inReplyTo = limitHeader(extra.inReplyTo)
                 const failureReason = limitHeader(
@@ -875,7 +881,9 @@ export class ThreadRepository extends Context.Service<
                   subject.isTruncated ||
                   to.isTruncated ||
                   cc.isTruncated ||
-                  references.isTruncated
+                  references.isTruncated ||
+                  attachments.isTruncated ||
+                  (message.state === 'received' && extra.hasMoreAttachments === true)
 
                 yield* sql`
                   INSERT INTO threads (
@@ -915,7 +923,7 @@ export class ThreadRepository extends Context.Service<
                 if (claimedAt === null) {
                   yield* sql`DELETE FROM attachments WHERE message_id = ${message.id}`
 
-                  for (const attachment of extra.attachments) {
+                  for (const attachment of attachments.value) {
                     yield* sql`
                       INSERT INTO attachments (
                         id, message_id, mailbox_address, filename, content_type,

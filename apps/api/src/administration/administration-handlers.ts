@@ -1,4 +1,9 @@
-import { Change, EmailAddress } from '@mailbox/core'
+import {
+  Change,
+  EmailAddress,
+  maxChangesPerRequest,
+  tooManyChangesMessage
+} from '@mailbox/core'
 import { Clock, Effect, Option, Schema } from 'effect'
 import { HttpApiBuilder } from 'effect/http-api'
 
@@ -18,10 +23,6 @@ import { SeriesSender } from '../series/series-sender'
 import { RawMailStore } from '../storage/raw-mail-store'
 import { purgeMailboxAndMail } from './purge-mailbox'
 
-const maxChanges = 5000
-
-const tooLarge =
-  'That change list is too large. Run deploy again; it sends changes in smaller batches.'
 const notValid =
   'The change list is not valid. Update the mailbox CLI and API to the same version.'
 
@@ -67,8 +68,12 @@ export const AdministrationHandlers = HttpApiBuilder.group(
 
             const list = listOf(payload)
 
-            if (Array.isArray(list) && list.length > maxChanges) {
-              return yield* Effect.fail(new Unprocessable({ message: tooLarge }))
+            // Each change runs at most 3 statements, so a list this long
+            // stays within D1's queries per invocation.
+            if (Array.isArray(list) && list.length > maxChangesPerRequest) {
+              return yield* Effect.fail(
+                new Unprocessable({ message: tooManyChangesMessage })
+              )
             }
 
             const changes = decodeChanges(list)

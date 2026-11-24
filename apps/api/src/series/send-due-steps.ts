@@ -16,9 +16,19 @@ import {
 } from './footer'
 import { missingKeyReason, SeriesSender } from './series-sender'
 
+// A run stays within D1's queries per invocation (queriesPerInvocation in
+// @mailbox/core). One step runs at most 16 statements: the claim, up to 9 to
+// prepare it (an unsubscribe found then is 3 of them), up to 5 to record
+// what came of it, and 1 more to put it back when that record failed. The
+// start of a run is 7, plus 1 for each enrolment of a stuck step it gives up.
+// 40 steps and 50 stuck steps: at most 697.
+//
 // The most steps one run sends. A run every 5 minutes that leaves some
 // behind sends them in the next one.
-const maxStepsPerRun = 100
+const maxStepsPerRun = 40
+
+// The most stuck steps one run gives up. The rest wait for the next run.
+const maxStuckStepsPerRun = 50
 
 // A step that may go out later (the provider's 429, or a step that could not
 // be prepared) goes back to scheduled this much later, at most
@@ -112,7 +122,8 @@ export function sendDueSteps(options: {
     const now = yield* Clock.currentTimeMillis
     const stuck = yield* queries.giveUpStuckSteps(
       new Date(now - stuckAfterMilliseconds).toISOString(),
-      stuckStepReason
+      stuckStepReason,
+      maxStuckStepsPerRun
     )
 
     counts.failed += stuck.length

@@ -134,10 +134,12 @@ interface SeriesQueriesShape {
     limit: number
   ) => Effect.Effect<number, Failure>
   // Steps queued before queuedBefore become failed and uncertain: their
-  // send never finished. Gives the enrolments they belong to.
+  // send never finished. At most `limit`, the oldest first. Gives the
+  // enrolments they belong to.
   giveUpStuckSteps: (
     queuedBefore: string,
-    reason: string
+    reason: string,
+    limit: number
   ) => Effect.Effect<readonly string[], Failure>
   // The outcome writes act only on the claim they belong to (queued at
   // `queuedAt`).
@@ -496,15 +498,23 @@ export class SeriesQueries extends Context.Service<SeriesQueries, SeriesQueriesS
           }
         ),
 
-        giveUpStuckSteps: timed('giveUpStuckSteps', (queuedBefore: string, reason: string) =>
-          sql<{ enrollment_id: string }>`
-            UPDATE enrollment_steps
-            SET state = 'failed', outcome_uncertain = 1, failure_reason = ${reason}
-            -- Strictly before, like readStep: stuck once queued for more
-            -- than 5 minutes.
-            WHERE state = 'queued' AND queued_at < ${queuedBefore}
-            RETURNING enrollment_id
-          `.pipe(Effect.map((rows) => [...new Set(rows.map((row) => row.enrollment_id))]))
+        giveUpStuckSteps: timed(
+          'giveUpStuckSteps',
+          (queuedBefore: string, reason: string, limit: number) =>
+            sql<{ enrollment_id: string }>`
+              UPDATE enrollment_steps
+              SET state = 'failed', outcome_uncertain = 1, failure_reason = ${reason}
+              -- Strictly before, like readStep: stuck once queued for more
+              -- than 5 minutes.
+              WHERE id IN (
+                SELECT id FROM enrollment_steps
+                WHERE state = 'queued' AND queued_at < ${queuedBefore}
+                ORDER BY queued_at, id
+                LIMIT ${limit}
+              )
+                AND state = 'queued' AND queued_at < ${queuedBefore}
+              RETURNING enrollment_id
+            `.pipe(Effect.map((rows) => [...new Set(rows.map((row) => row.enrollment_id))]))
         ),
 
         markStepFailed: timed(

@@ -1,9 +1,12 @@
 import { expect, test } from 'bun:test'
+import { queriesPerInvocation } from '@mailbox/core'
 import { Effect, Layer } from 'effect'
+import { SqlClient } from 'effect/sql/SqlClient'
 import { TestClock } from 'effect/testing'
 
 import { DatabaseTimeout } from '../database/database-timeout'
 import { SeriesQueries } from '../database/series-queries'
+import { countStatements } from '../database/test-database'
 import { rateLimitReason } from '../sending/mail-sender'
 import { RawMailStore, StorageError } from '../storage/raw-mail-store'
 import { chris, onboarding, setupSeries, shop } from '../testing/series-world'
@@ -657,11 +660,11 @@ test('a series sender stored under an older address pattern is read as it was st
   ])
 })
 
-test('one run sends at most 100 steps; the next run sends the rest', async () => {
+test('one run sends at most 40 steps; the next run sends the rest', async () => {
   const world = await setupSeries()
   let createdAt = 0
 
-  for (let index = 0; index < 101; index++) {
+  for (let index = 0; index < 41; index++) {
     const made = await enrolled(world, {
       key: `welcome-${index}`,
       series: 'welcome',
@@ -672,9 +675,9 @@ test('one run sends at most 100 steps; the next run sends the rest', async () =>
     createdAt = Math.max(createdAt, made.createdAt)
   }
 
-  expect(await runAt(world, createdAt + minute)).toEqual({ failed: 0, postponed: 0, sent: 100, skipped: 0 })
+  expect(await runAt(world, createdAt + minute)).toEqual({ failed: 0, postponed: 0, sent: 40, skipped: 0 })
   expect(await runAt(world, createdAt + minute)).toEqual({ failed: 0, postponed: 0, sent: 1, skipped: 0 })
-  expect((await tokenOf(world)).length).toEqual(101)
+  expect((await tokenOf(world)).length).toEqual(41)
 })
 
 async function firstSteps(world: World) {
@@ -1019,6 +1022,71 @@ test('a run stops claiming steps 4 minutes after it started', async () => {
     skipped: 0
   })
   expect((await firstSteps(world)).map((step) => step.state)).toEqual(['sent', 'scheduled'])
+})
+
+test('a run with more due and stuck steps than it takes stays within the queries of one invocation', async () => {
+  const world = await setupSeries()
+  const now = Date.parse('2027-01-01T03:00:00.000Z')
+  const at = (milliseconds: number) => new Date(now - milliseconds).toISOString()
+
+  // 150 enrolments whose next step is due, every address unsubscribed
+  // meanwhile: the costliest way through a step. And 150 more whose step
+  // was claimed and never finished.
+  await world.run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+      const store = yield* RawMailStore
+      const numbers = sql.literal(
+        'WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 300)'
+      )
+
+      yield* sql`
+        ${numbers}
+        INSERT INTO enrollments (
+          id, app_name, key, series_name, to_address, domain, content_hash, state, created_at
+        )
+        SELECT 'enrollment-' || n, 'shop', 'key-' || n, 'welcome', 'person-' || n || '@example.com',
+          'acme.dev', 'hash', 'active', ${at(60 * minute)}
+        FROM numbers
+      `
+      yield* sql`
+        ${numbers}
+        INSERT INTO enrollment_steps (
+          id, enrollment_id, position, due_at, subject, state, queued_at, created_at
+        )
+        SELECT 'step-' || n, 'enrollment-' || n, 1, ${at(30 * minute)}, 'Welcome',
+          CASE WHEN n <= 150 THEN 'scheduled' ELSE 'queued' END,
+          CASE WHEN n <= 150 THEN NULL ELSE ${at(10 * minute)} END,
+          ${at(60 * minute)}
+        FROM numbers
+      `
+      yield* sql`
+        ${numbers}
+        INSERT INTO suppressions (app_name, address, reason, created_at)
+        SELECT 'shop', 'person-' || n || '@example.com', 'unsubscribed', ${at(minute)}
+        FROM numbers WHERE n <= 150
+      `
+
+      for (let number = 1; number <= 150; number++) {
+        yield* store.put(`series/acme.dev/enrollment-${number}/1.html`, new TextEncoder().encode('<p>Hi</p>'))
+        yield* store.put(`series/acme.dev/enrollment-${number}/1.txt`, new TextEncoder().encode('Hi'))
+      }
+    })
+  )
+
+  const { result, statements } = await world.run(
+    countStatements(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(now)
+
+        return yield* sendDueSteps({ hostname: 'mail.acme.dev', pauseBetweenSends: 0 })
+      })
+    ).pipe(Effect.provide(TestClock.layer()))
+  )
+
+  // 534: the start of the run, 50 stuck steps given up, 40 steps at 12.
+  expect(statements).toBeLessThanOrEqual(queriesPerInvocation)
+  expect(result).toEqual({ failed: 50, postponed: 0, sent: 0, skipped: 40 })
 })
 
 test('one token per app and address, used by every series mail to it', async () => {

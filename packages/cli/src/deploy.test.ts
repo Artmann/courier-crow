@@ -6,6 +6,7 @@ import {
   DomainName,
   EmailAddress,
   exampleConfig,
+  maxChangesPerRequest,
   planChanges,
   validateMailConfig
 } from '@mailbox/core'
@@ -380,7 +381,7 @@ test('warns about Workers Paid and still applies routing and mail', async () => 
   const result = await Effect.runPromise(run())
 
   expect(result.warnings).toEqual([
-    'Sending mail needs the Workers Paid plan ($5 a month). Upgrade the account in the Cloudflare dashboard, then run deploy again. Receiving works without it.'
+    'Sending mail needs the Workers Paid plan ($5 a month). Upgrade the account in the Cloudflare dashboard, then run deploy again. Mailbox needs that plan for D1\'s query limits too: without it the daily clean-up and received mail with many attachments fail.'
   ])
   expect(calls).toContain('enableRouting acme.dev')
   expect(calls).toContain('setCatchAll acme.dev')
@@ -443,7 +444,7 @@ test('names the step when posting mail changes fails', async () => {
   )
 })
 
-test('posts mail changes in batches of 500 in plan order', async () => {
+test('posts mail changes in batches of 200, the most the API takes, in plan order', async () => {
   const many = await Effect.runPromise(
     validateMailConfig({
       app: { hostname },
@@ -463,9 +464,9 @@ test('posts mail changes in batches of 500 in plan order', async () => {
   const { apiCalls, run } = setup()
   const result = await Effect.runPromise(run(many))
 
-  expect(mailBatchSize).toEqual(500)
+  expect(mailBatchSize).toEqual(maxChangesPerRequest)
   expect(apiCalls.appliedChanges.map((batch) => batch.length)).toEqual([
-    500, 500, 202
+    200, 200, 200, 200, 200, 200, 2
   ])
   expect(apiCalls.appliedChanges.flat()).toEqual([...result.plan.mail])
   expect(result.plan.mail).toEqual(

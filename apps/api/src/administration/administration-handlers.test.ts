@@ -1,12 +1,17 @@
 import { expect, test } from 'bun:test'
-import { EmailAddress } from '@mailbox/core'
+import { EmailAddress, queriesPerInvocation } from '@mailbox/core'
 import { Effect, Layer, Logger, Option, Schema, Scope } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 
 import { DirectoryRepository } from '../database/directory-repository'
 import { ReadingQueries } from '../database/reading-queries'
 import { SendingQueries } from '../database/sending-queries'
-import { seedExampleDirectory, TestDatabase } from '../database/test-database'
+import {
+  resetStatementCount,
+  seedExampleDirectory,
+  statementCount,
+  TestDatabase
+} from '../database/test-database'
 import { ThreadRepository } from '../database/thread-repository'
 import { TransactionalQueries } from '../database/transactional-queries'
 import { NotSignedIn } from '../http-errors'
@@ -450,16 +455,16 @@ test('changes that are not valid are refused and none is applied', async () => {
   })
 })
 
-test('more than 5000 changes are refused and none is applied', async () => {
+test('more than 200 changes are refused and none is applied', async () => {
   const { json } = await setup()
-  const changes = Array.from({ length: 5001 }, () => exampleChanges[0])
+  const changes = Array.from({ length: 201 }, () => exampleChanges[0])
 
   expect(
     await json(deploy, 'POST', '/api/admin/changes', { changes })
   ).toEqual({
     body: {
       message:
-        'That change list is too large. Run deploy again; it sends changes in smaller batches.'
+        'That change list has more than 200 changes. Update the mailbox CLI to the version of the app and run deploy again; it sends changes in lists of 200.'
     },
     status: 422
   })
@@ -467,6 +472,46 @@ test('more than 5000 changes are refused and none is applied', async () => {
     body: emptyState,
     status: 200
   })
+})
+
+test('a full list of the costliest changes stays within the queries of one invocation', async () => {
+  const { json, run } = await setup(true)
+  const senders = Array.from({ length: 300 }, (unused, index) => `sender-${index}@acme.dev`)
+  const viewers = Array.from({ length: 300 }, (unused, index) => `viewer-${index}@example.com`)
+
+  // Apps with long lists, so replacing them deletes as many rows as it adds.
+  await json(deploy, 'POST', '/api/admin/changes', {
+    changes: [
+      { _tag: 'AddApp', domain: 'acme.dev', name: 'shop' },
+      { _tag: 'SetAppSenders', name: 'shop', senders },
+      { _tag: 'SetAppViewers', name: 'shop', viewers }
+    ]
+  })
+
+  // Half replace the long lists, half remove a person (3 statements each),
+  // and a restore makes the purge check run too.
+  const changes = [
+    { _tag: 'RestoreMailbox', address: 'hello@acme.dev' },
+    ...Array.from({ length: 199 }, (unused, index) =>
+      index % 2 === 0
+        ? {
+            _tag: 'SetAppSenders',
+            name: 'shop',
+            senders: senders.map((sender) => sender.replace('sender', `sender${index}`))
+          }
+        : { _tag: 'RemovePerson', email: `person-${index}@example.com` }
+    )
+  ]
+
+  await run(resetStatementCount)
+
+  const answer = await json(deploy, 'POST', '/api/admin/changes', { changes })
+  const statements = await run(statementCount)
+
+  // 499: the purge check, the restore, 100 list replacements at 2 and 99
+  // removals at 3.
+  expect(answer).toEqual({ body: null, status: 204 })
+  expect(statements).toBeLessThanOrEqual(queriesPerInvocation)
 })
 
 test('the deploy command adds an app, gives it a client id, and removes it', async () => {
@@ -621,6 +666,46 @@ test('an archived mailbox is purged with its mail', async () => {
   expect(after).toEqual({
     messages: ['billing@acme.dev'],
     stored: [false, false]
+  })
+})
+
+test('one purge call stays within the queries of one invocation, and calls again until it is finished', async () => {
+  const { json, run } = await setup(true)
+
+  // 10,600 threads: more than one call deletes, and the costliest chunks,
+  // since every table before threads is looked at first.
+  await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+
+      yield* sql`
+        WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 10600)
+        INSERT INTO threads (id, mailbox_address, subject, last_message_at)
+        SELECT 'thread-' || n, 'hello@acme.dev', 'Hello', '2026-01-01T00:00:00.000Z'
+        FROM numbers
+      `
+      yield* (yield* DirectoryRepository).applyChanges([
+        { _tag: 'ArchiveMailbox', address: decodeEmail('hello@acme.dev') }
+      ])
+    })
+  )
+
+  await run(resetStatementCount)
+
+  const first = await json(deploy, 'DELETE', '/api/admin/mailboxes/hello@acme.dev')
+  const statements = await run(statementCount)
+  const second = await json(deploy, 'DELETE', '/api/admin/mailboxes/hello@acme.dev')
+  const third = await json(deploy, 'DELETE', '/api/admin/mailboxes/hello@acme.dev')
+
+  // 123: finding the mailbox, marking it purging (2), 20 chunks of 6.
+  expect(statements).toBeLessThanOrEqual(queriesPerInvocation)
+  expect({ first, second, third }).toEqual({
+    first: { body: { deletedMessages: 0, isFinished: false }, status: 200 },
+    second: { body: { deletedMessages: 0, isFinished: true }, status: 200 },
+    third: {
+      body: { message: 'hello@acme.dev does not exist. Check the address.' },
+      status: 404
+    }
   })
 })
 

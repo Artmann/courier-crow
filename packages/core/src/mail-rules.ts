@@ -152,6 +152,20 @@ export function findStepsProblem(
 // and as possibly sent.
 export const stuckAfterMilliseconds = 5 * 60_000
 
+// D1 runs at most 1,000 queries in one Worker invocation on the Workers Paid
+// plan, and 50 on the Free plan (Cloudflare's D1 limits page; a db.batch()
+// counts as one, but nothing here batches, so every statement is a query).
+// Every path that runs many statements in one invocation (a request, a
+// received message, a scheduled run) stays under this, with room to spare.
+export const queriesPerInvocation = 800
+
+// The most changes one POST /api/admin/changes takes. A change runs at most 3
+// statements, so a full list stays well under queriesPerInvocation. The CLI
+// sends its changes in lists of this size.
+export const maxChangesPerRequest = 200
+
+export const tooManyChangesMessage = `That change list has more than ${maxChangesPerRequest} changes. Update the mailbox CLI to the version of the app and run deploy again; it sends changes in lists of ${maxChangesPerRequest}.`
+
 // An address as the API, the CLI and the web app accept it: a local part, an
 // @, and a domain with a dot. The local part and every label of the domain are
 // runs without dots, joined by single dots: no dot at either end, none twice
