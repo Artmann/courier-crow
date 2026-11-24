@@ -62,7 +62,7 @@ This document is the design for the whole product and the scope for the first sl
 1. **Foundation and mailboxes** (this plan). Built.
 2. **Transactional:** templates in code (React Email), send API, typed client (`mail.send('reset-password', { to, data })`), delivery log. Built; its design is `2026-11-24-transactional-design.md`. The client takes the rendered template (`template: <ResetPassword … />`) instead of a template name and data, because the templates live in the app's code.
 3. **Series:** timed sequences on Cloudflare Workflows, `mail.track(user, 'signed-up')`, unsubscribe, optional second provider (Resend or SES) per domain.
-4. **Outreach helpers:** saved snippets, record of who was contacted.
+4. **Outreach helpers:** saved snippets, record of who was contacted. Built; its design is `2026-11-24-outreach-design.md`.
 
 Each later slice gets its own design pass.
 

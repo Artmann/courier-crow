@@ -445,6 +445,46 @@ The stored content of an enrolment is deleted 30 days after it finished, was can
 - Each step's HTML and text at most 500 KB each, the subject at most 1000 characters.
 - At most 100 steps go out per 5 minutes, with a short pause between sends to stay under Resend's rate limit. A rate-limited step can go out up to 75 minutes late; the later steps of its enrolment wait for it.
 
+## Outreach
+
+Mailbox helps with mail you write by hand to people who have not written to you first. Nothing here sends mail on its own: every mail goes out when a person presses Send.
+
+In the sidebar, the open mailbox has two pages under its name: **Contacts** and **Snippets**. Both are shared by everyone with access to the mailbox. In an archived mailbox they can be read but not changed.
+
+### Snippets
+
+A snippet is a saved piece of text, such as an opener or an answer you give often. Add, change and delete them on the **Snippets** page. A name is at most 60 characters and unique in the mailbox; the text is at most 10,000 characters.
+
+In a mail, type `/` at the start of a line, or press the **Snippets** button under the text. A list opens; type to narrow it, move with the arrow keys, press Enter to insert the snippet and Escape to close the list. A `/` that opened the list is replaced by the snippet.
+
+### Placeholders
+
+A snippet can hold `{{firstName}}`, `{{name}}` and `{{myName}}`. They are filled in when the snippet is inserted: `{{name}}` with the name the first recipient's mail gave, `{{firstName}}` with the first word of it, `{{myName}}` with your name from `mail.config.ts`. Nothing is filled in later, at send time, so the text you see is the text that goes out.
+
+A placeholder Mailbox cannot fill, and any other `{{…}}`, stays as written and is highlighted, with `Fill in the highlighted parts before sending.` under the text. While any `{{…}}` is left, Send asks `This message still contains {{firstName}}. Send it anyway?`
+
+### Contacts
+
+The **Contacts** page lists every outside address the mailbox has sent mail to or received mail from, worked out from the stored mail: there is nothing to enter. The mailboxes of this deployment are not contacts. Each contact shows the latest name their mail gave, a status, who wrote last and when, and how many mails went each way. Drafts and failed sends do not count.
+
+A contact's page has the status, a note (at most 2,000 characters, saved when you leave the field), who wrote first, the times of the first and the last mails, their threads, and **Write**, which opens a new mail to them. In a thread, an outside sender's status shows next to their name, with a link to their contact page.
+
+### Statuses
+
+A status is one of `No status`, `Contacted`, `Replied`, `Interested`, `Not interested` and `Customer`. You set it. One change is made for you: when mail arrives from someone whose status is `Contacted`, it becomes `Replied`. Mailbox never changes any other status.
+
+### Waiting for a reply
+
+The filters at the top of the Contacts page are **All contacts**, **Waiting for reply**, **Replied** and one per status. **Waiting for reply** lists the contacts whose last mail was yours and is older than the number of days you choose (5 unless you change it): your follow-up list. **Replied** lists the people you wrote to first who have written back. You can also search names and addresses. The filter and the search are part of the page's address, so you can bookmark them.
+
+### Export
+
+**Export CSV** downloads the contacts the page shows, with the same filter and search, as a CSV file in UTF-8 that spreadsheets open with accents intact. A cell that starts with `=`, `+`, `-` or `@` gets a `'` in front, so a spreadsheet does not run it as a formula. An export holds at most 10,000 contacts; a larger list asks you to narrow it first.
+
+### The volume notice
+
+When a mailbox has written to 20 or more new addresses today (UTC), compose shows `This mailbox has written to <n> new people today. Cloudflare's mail sending is not meant for bulk cold mail; many of these in a day can get sending suspended.` Cloudflare's sending is for transactional and one-to-one mail, and an account that sends a lot of mail to people who never wrote first can lose sending for every mailbox. The notice does not stop you: you decide.
+
 ## Troubleshooting
 
 | Message | What to do |
