@@ -405,6 +405,47 @@ test('a thread in a mailbox the person cannot open is a 403', async () => {
   })
 })
 
+test('a mailbox that is being purged does not exist for people', async () => {
+  const { billing, json, run } = await setup()
+  const unknown = (address: string) => ({
+    body: {
+      message: `You do not have access to ${address}. Ask the owner to add you to that mailbox in mail.config.ts.`
+    },
+    status: 403
+  })
+
+  await run(
+    Effect.gen(function* () {
+      const directory = yield* DirectoryRepository
+
+      yield* directory.applyChanges([
+        { _tag: 'ArchiveMailbox', address: decodeEmail('billing@acme.dev') }
+      ])
+      yield* directory.startPurge(decodeEmail('billing@acme.dev'))
+    })
+  )
+
+  const me = await json(chris, '/api/me')
+
+  expect((me.body as { mailboxes: unknown }).mailboxes).toEqual([
+    { address: 'hello@acme.dev', state: 'active', unreadCount: 1 }
+  ])
+  expect([
+    await json(chris, '/api/mailboxes/billing@acme.dev/threads'),
+    await json(chris, `/api/threads/${billing.threadId}`),
+    await json(chris, `/api/attachments/${billing.messageId}-0`),
+    await json(chris, `/api/messages/${billing.messageId}/raw`)
+  ]).toEqual([
+    unknown('billing@acme.dev'),
+    unknown('billing@acme.dev'),
+    unknown('billing@acme.dev'),
+    unknown('billing@acme.dev')
+  ])
+  expect(await json(chris, '/api/mailboxes/nobody@acme.dev/threads')).toEqual(
+    unknown('nobody@acme.dev')
+  )
+})
+
 test('a thread that does not exist is a 404', async () => {
   const { json } = await setup()
 

@@ -81,21 +81,25 @@ test('unread counts ignore a thread without messages', async () => {
   ])
 })
 
-test('a mailbox that is being purged is listed as archived', async () => {
-  const mailboxes = await run(
+test('a mailbox that is being purged is not listed and gives no access', async () => {
+  const result = await run(
     Effect.gen(function* () {
       const sql = yield* SqlClient
+      const queries = yield* ReadingQueries
 
       yield* sql`UPDATE mailboxes SET state = 'purging' WHERE address = ${billing}`
 
-      return yield* (yield* ReadingQueries).mailboxesOf(chris)
+      return {
+        hasAccess: yield* queries.hasAccess(chris, billing),
+        mailboxes: yield* queries.mailboxesOf(chris)
+      }
     })
   )
 
-  expect<unknown>(mailboxes).toEqual([
-    { address: billing, state: 'archived', unreadCount: 0 },
-    { address: hello, state: 'active', unreadCount: 0 }
-  ])
+  expect<unknown>(result).toEqual({
+    hasAccess: false,
+    mailboxes: [{ address: hello, state: 'active', unreadCount: 0 }]
+  })
 })
 
 test('checks access per mailbox', async () => {

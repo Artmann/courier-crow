@@ -36,12 +36,14 @@ interface ReadingQueriesShape {
   findThreadMailbox: (
     id: ThreadId
   ) => Effect.Effect<Option.Option<EmailAddress>, Failure>
+  // False for a mailbox that is being purged: for people it does not exist
+  // any more, on every reading and sending endpoint.
   hasAccess: (
     person: EmailAddress,
     mailbox: EmailAddress
   ) => Effect.Effect<boolean, Failure>
   // Every mailbox the person has access to, archived ones included, ordered
-  // by address.
+  // by address. A mailbox that is being purged is left out.
   mailboxesOf: (person: EmailAddress) => Effect.Effect<
     readonly {
       address: EmailAddress
@@ -150,7 +152,10 @@ export class ReadingQueries extends Context.Service<
             (person: EmailAddress, mailbox: EmailAddress) =>
               sql<{ found: number }>`
                 SELECT 1 AS found FROM mailbox_access
-                WHERE person_email = ${person} AND mailbox_address = ${mailbox}
+                JOIN mailboxes ON mailboxes.address = mailbox_access.mailbox_address
+                WHERE mailbox_access.person_email = ${person}
+                  AND mailbox_access.mailbox_address = ${mailbox}
+                  AND mailboxes.state <> 'purging'
               `.pipe(Effect.map((rows) => rows.length > 0))
           ),
 
@@ -162,9 +167,7 @@ export class ReadingQueries extends Context.Service<
             }>`
               SELECT
                 mailboxes.address AS address,
-                -- A mailbox that is being purged reads as archived.
-                CASE mailboxes.state WHEN 'active' THEN 'active' ELSE 'archived' END
-                  AS state,
+                mailboxes.state AS state,
                 (
                   SELECT count(*) FROM threads
                   WHERE threads.mailbox_address = mailboxes.address
@@ -179,6 +182,7 @@ export class ReadingQueries extends Context.Service<
               FROM mailbox_access
               JOIN mailboxes ON mailboxes.address = mailbox_access.mailbox_address
               WHERE mailbox_access.person_email = ${person}
+                AND mailboxes.state <> 'purging'
               ORDER BY mailboxes.address
             `.pipe(
               Effect.map((rows) =>
