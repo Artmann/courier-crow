@@ -195,10 +195,21 @@ describe('emailPattern', () => {
 
   test('refuses zero-width characters', () => {
     expect(
-      ['ki​m@acme.dev', 'kim@ac‌me.dev', 'kim‍@acme.dev', 'k⁠im@acme.dev', '﻿kim@acme.dev'].map(
-        (value) => emailPattern.test(value)
-      )
+      [
+        'ki\u200bm@acme.dev',
+        'kim@ac\u200cme.dev',
+        'kim\u200d@acme.dev',
+        'k\u2060im@acme.dev',
+        '\ufeffkim@acme.dev'
+      ].map((value) => emailPattern.test(value))
     ).toEqual([false, false, false, false, false])
+  })
+
+  test('the pattern is written with \\u escapes, so its source has no invisible characters', async () => {
+    const source = await Bun.file(new URL('./mail-rules.ts', import.meta.url)).text()
+    const invisible = /[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/u
+
+    expect(invisible.test(source)).toEqual(false)
   })
 
   test('refuses the soft hyphen and the bidirectional format characters', () => {

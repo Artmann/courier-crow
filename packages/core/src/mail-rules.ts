@@ -162,7 +162,7 @@ export const stuckAfterMilliseconds = 5 * 60_000
 // another one, and none of the characters that wrap, quote or separate
 // addresses in a header (< > " , ;). One pattern for every caller.
 export const emailPattern =
-  /^[^\s\p{Cc}@<>",;.­؜​-‏‪-‮⁠⁦-⁩﻿]+(\.[^\s\p{Cc}@<>",;.­؜​-‏‪-‮⁠⁦-⁩﻿]+)*@[^\s\p{Cc}@<>",;.­؜​-‏‪-‮⁠⁦-⁩﻿]+(\.[^\s\p{Cc}@<>",;.­؜​-‏‪-‮⁠⁦-⁩﻿]+)+$/u
+  /^[^\s\p{Cc}@<>",;.\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]+(\.[^\s\p{Cc}@<>",;.\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]+)*@[^\s\p{Cc}@<>",;.\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]+(\.[^\s\p{Cc}@<>",;.\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]+)+$/u
 
 // Attachments go out base64-encoded, which turns every 3 bytes into 4.
 export function encodedSizeInBytes(sizeInBytes: number): number {
