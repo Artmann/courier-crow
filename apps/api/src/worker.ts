@@ -20,6 +20,7 @@ import { somethingWentWrongMessage } from './http-errors'
 import { IdentityAccess } from './identity/access-jwt'
 import { expireTransactionalBodies } from './maintenance/expire-bodies'
 import { expireSeriesBodies } from './maintenance/expire-series-bodies'
+import { finishEnrollments } from './maintenance/finish-enrollments'
 import { sweepSeriesOrphans } from './maintenance/sweep-series-orphans'
 import { sweepAbandonedUploads } from './maintenance/sweep-uploads'
 import { handleEmail } from './receiving/handle-email'
@@ -430,6 +431,14 @@ export function createWorker(layers: WorkerLayers) {
             console.log(
               `Removed ${swept.steps} left-over series steps and ${swept.bodies} stored files.`
             )
+          }
+        },
+        {
+          name: 'finish series enrolments with no step left',
+          run: async () => {
+            const done = await runtime.runPromise(finishEnrollments())
+
+            console.log(`Finished ${done.finished} series enrolments that had no step left.`)
           }
         }
       ])

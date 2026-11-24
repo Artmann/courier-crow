@@ -127,6 +127,12 @@ interface SeriesQueriesShape {
   ) => Effect.Effect<string, Failure>
   // An active enrolment without scheduled or queued steps becomes finished.
   finishIfDone: (enrollmentId: string, endedAt: string) => Effect.Effect<void, Failure>
+  // Finishes at most `limit` active enrolments that have no scheduled or
+  // queued step left, oldest first. Gives how many.
+  finishEnrollmentsWithoutSteps: (
+    endedAt: string,
+    limit: number
+  ) => Effect.Effect<number, Failure>
   // Steps queued before queuedBefore become failed and uncertain: their
   // send never finished. Gives the enrolments they belong to.
   giveUpStuckSteps: (
@@ -461,6 +467,29 @@ export class SeriesQueries extends Context.Service<SeriesQueries, SeriesQueriesS
                 WHERE enrollment_id = ${enrollmentId} AND state IN ('queued', 'scheduled')
               )
           `.pipe(Effect.asVoid)
+        ),
+
+        finishEnrollmentsWithoutSteps: timed(
+          'finishEnrollmentsWithoutSteps',
+          (endedAt: string, limit: number) => {
+            const nothingLeft = sql`NOT EXISTS (
+              SELECT 1 FROM enrollment_steps
+              WHERE enrollment_steps.enrollment_id = enrollments.id
+                AND enrollment_steps.state IN ('queued', 'scheduled')
+            )`
+
+            return sql<{ id: string }>`
+              UPDATE enrollments SET state = 'finished', ended_at = ${endedAt}
+              WHERE id IN (
+                SELECT id FROM enrollments
+                WHERE state = 'active' AND ${nothingLeft}
+                ORDER BY created_at, id
+                LIMIT ${limit}
+              )
+                AND state = 'active' AND ${nothingLeft}
+              RETURNING id
+            `.pipe(Effect.map((rows) => rows.length))
+          }
         ),
 
         giveUpStuckSteps: timed('giveUpStuckSteps', (queuedBefore: string, reason: string) =>
