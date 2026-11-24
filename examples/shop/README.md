@@ -21,3 +21,32 @@ A small app that sends a welcome mail through Mailbox with `@mailbox/client` and
 The template is in `emails/welcome.tsx`. Running the script again with the same address prints the first result and sends nothing: the idempotency key is `welcome-<address>`.
 
 The mail shows up in the web app under **Sent by apps → shop** for the people listed as viewers.
+
+## A series
+
+`enroll.tsx` enrols a person in a series of three mails: a welcome now, tips after 3 days and a check-in after 7 days.
+
+1. Give the app series settings, name the provider, and deploy:
+
+   ```ts
+   apps: {
+     shop: {
+       domain: 'acme.dev',
+       senders: ['no-reply', 'hello'],
+       series: { from: 'hello', postalAddress: 'Acme, 1 Main St, Dublin' },
+       viewers: ['chris']
+     }
+   },
+   series: { provider: 'resend' }
+   ```
+
+2. Store the Resend API key once: `mailbox set-secret RESEND_API_KEY`.
+
+3. Enrol, and cancel:
+
+   ```bash
+   bun enroll.tsx kim@example.com
+   bun enroll.tsx kim@example.com cancel
+   ```
+
+Running the script again with the same address gives the same enrolment: the key is `onboarding-<address>`. The enrolment shows up under **Sent by apps → shop → Series**.

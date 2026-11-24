@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "check": "tsc",
+    "enroll": "bun enroll.tsx",
     "send": "bun send.tsx"
   },
   "dependencies": {

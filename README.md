@@ -367,6 +367,84 @@ bunx mailbox rotate-app-secret shop
 
 It asks `Rotate the secret of shop? The current secret stops working at once. (yes/no)`, then creates a new token, switches the app to it, prints the new values and then deletes the old token. Update the app's environment right away. It needs a terminal. If it fails before the new values are printed, the current secret still works; if only deleting the old token fails, it says so, the old secret no longer sends, and the next deploy cleans it up.
 
+## Sending a series
+
+A series is a few mails that go out over days to one person, for example a welcome now, tips after 3 days and a check-in after a week. Cloudflare's sending is for transactional mail only, so series go through a second provider: [Resend](https://resend.com). An app enrols a person with one call and can cancel with one call. Every series mail has an unsubscribe link and header, and Mailbox handles the unsubscribe.
+
+### Set up the provider
+
+1. Create a Resend account, add your domain there and verify it, and create an API key that can send.
+2. Name the provider in `mail.config.ts` and give each app that sends series its settings:
+
+   ```ts
+   apps: {
+     shop: {
+       domain: 'acme.dev',
+       senders: ['no-reply', 'hello'],
+       // Series go out from hello@acme.dev. The postal address is in the
+       // footer of every mail, as anti-spam law asks for.
+       series: { from: 'hello', postalAddress: 'Acme, 1 Main St, Dublin' },
+       viewers: ['chris']
+     }
+   },
+   series: { provider: 'resend' }
+   ```
+
+   `from` must be one of the app's senders. An app with `series` needs `series: { provider: 'resend' }`.
+
+3. Deploy. The plan shows `+ send series through Resend`, a line for each app's series, and `+ open the unsubscribe page at mail.acme.dev/u/ to everyone`: deploy adds a second Access application for `mail.acme.dev/u/*` with a bypass policy, because the people who get your mail are not signed in. Nothing else of the app is open. When no app has series any more, deploy removes it.
+
+4. Store the key once:
+
+   ```bash
+   bunx mailbox set-secret RESEND_API_KEY
+   ```
+
+   It asks for the value without showing it, or reads it from stdin when you pipe it in (`bunx mailbox set-secret RESEND_API_KEY < key.txt`). It runs `wrangler secret put` against the deployed Worker and passes the value on wrangler's stdin only: it is never printed, logged or written to disk. Deploy the app first. Until the key is set, deploy ends with `Series for shop will not send until you run mailbox set-secret RESEND_API_KEY.` and enrolling is refused with `Series are not set up yet: RESEND_API_KEY is missing. Run mailbox set-secret RESEND_API_KEY.`
+
+### Enrol and cancel
+
+```ts
+await mail.enroll({
+  key: `onboarding-${user.id}`,
+  series: 'onboarding',
+  steps: [
+    { after: '0 minutes', subject: 'Welcome', template: <Welcome name={user.name} /> },
+    { after: '3 days', subject: 'Three tips', template: <Tips /> },
+    { after: '7 days', subject: 'How is it going?', template: <CheckIn /> }
+  ],
+  to: user.email
+})
+
+await mail.cancelEnrollment(`onboarding-${user.id}`)
+```
+
+`after` is the time from the enrolment: minutes, hours or days, for example `'3 days'`. Steps go in order of time. A step takes `template` or `html` and `text`. The client renders every step when you call `enroll` and sends them all to Mailbox, so **a step's content is fixed at enrolment**: it cannot use data that only exists later. To change it, cancel and enrol again with a new key.
+
+`enroll` gives the enrolment: `{ id, key, series, state, steps, to, createdAt }`, with each step's `dueAt` and `state`. Enrolling again with the same key and content gives the same enrolment, so a retry is safe; the same key with other content is refused with `key "<key>" was already used for a different enrolment. Use a new key.` When Mailbox does not answer, `enroll` and `cancelEnrollment` give `{ id: null, isOutcomeUncertain: true, notice, state: 'unknown' }` instead of throwing; doing it again with the same key is safe. `getEnrollment(key)` reads one back. Mistakes throw a `MailClientError` before anything is sent, with the same messages the API uses, for example `"3 weeks" is not a duration. Use minutes, hours or days, for example "3 days".`
+
+`examples/shop/enroll.tsx` is a working example.
+
+### What recipients see
+
+Steps go out every 5 minutes: a step is at most about 5 minutes late. Every mail has a footer with your postal address and an `Unsubscribe` link, and the headers `List-Unsubscribe` (the page and an `unsubscribe+…@acme.dev` address) and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`, so mail programs show their own unsubscribe button.
+
+The link opens a small page on `mail.acme.dev/u/…` that asks `Unsubscribe kim@example.com from shop mail?` with one button. After the button, or a one-click unsubscribe from the mail program, or a mail to the unsubscribe address, it says `You are unsubscribed. You will still get mail about your account.` An unsubscribe stops every series of that app for that address. It does not stop transactional mail: a password reset still arrives. Enrolling an address that unsubscribed is accepted, but the enrolment is `unsubscribed` and nothing is sent, so your app does not need to know.
+
+### In the web app
+
+The app's page has three tabs. **Sent** is the log. **Series** lists the enrolments with recipient, series, state (Active, Finished, Cancelled, Unsubscribed) and the time of the next step; an enrolment opens with each step's time, state and stored content. A step that failed says why; a failed step is not tried again, and the series goes on with the next step. A step whose outcome is not known shows `May have been sent` and is never sent again. **Unsubscribed** lists the addresses that unsubscribed, with **Allow again** behind the question `Only do this if the person asked to get these mails again.` Mailbox records who allowed an address again.
+
+The stored content of an enrolment is deleted 30 days after it finished, was cancelled or was unsubscribed. The rows stay.
+
+### Limits
+
+- At most 10 steps per series, and the last step at most 90 days after enrolment.
+- One recipient per enrolment.
+- The key is at most 200 characters, the series name at most 100.
+- Each step's HTML and text at most 500 KB each, the subject at most 1000 characters.
+- At most 100 steps go out per 5 minutes, with a short pause between sends to stay under Resend's rate limit.
+
 ## Troubleshooting
 
 | Message | What to do |
@@ -386,6 +464,11 @@ It asks `Rotate the secret of shop? The current secret stops working at once. (y
 | `Sending mail needs the Workers Paid plan ($5 a month). ...` | Upgrade the account to Workers Paid, then run deploy again. |
 | `The mailbox app has not been built yet. Run bun run build in the mailbox repository, then run plan again.` | Run `bun run build` in this repository. |
 | A config message such as `people.chris needs an email and a name.` | Fix the entry it names. Each line names one entry. |
+| `Series need a mail provider that allows them. ...` | Add `series: { provider: 'resend' }` to the config, deploy, and run `mailbox set-secret RESEND_API_KEY`. |
+| `Series for shop will not send until you run mailbox set-secret RESEND_API_KEY.` | Run `bunx mailbox set-secret RESEND_API_KEY` and paste the Resend key. |
+| `shop is not set up for series. ...` | Add `series: { from, postalAddress }` to the app and deploy. |
+| `The mailbox app is not deployed yet, so it has nowhere to keep the key. ...` | Run deploy first, then set-secret. |
+| A series step `failed` with Resend's message, for example that the domain is not verified | Fix it in Resend. The failed step is not sent again; later steps go out. |
 
 ## Known gaps
 
@@ -395,6 +478,9 @@ It asks `Rotate the secret of shop? The current secret stops working at once. (y
 - Bounces are not shown. "Sent" means Cloudflare accepted the message for delivery. This holds for mail apps send too.
 - Two parts of sending from apps are not checked against Cloudflare yet: that a service token in a second non-identity policy (`Mailbox apps`) is let through, and how large an HTML body `send_email` takes. Both are on the spike list.
 - The log of a removed app cannot be read until the app is added back under the same name.
+- Series: there is no bounce or complaint handling from Resend yet. A bounced address keeps getting the next steps, and a spam complaint does not unsubscribe.
+- Series: a step's content is fixed at enrolment. Cancel and enrol again with a new key to change it.
+- Series: Resend's answers, an Access bypass application on a path, and `wrangler secret put` against the deployed Worker are not checked against the real services yet. They are on the spike list.
 - SPF, DKIM and DMARC show "Not checked" until `AUTHENTICATION_HOST` is set in the Worker config (`apps/api/wrangler.jsonc`), which needs a value only the spike can tell. After editing that file, run `bun run build` in this repository, then `bunx mailbox deploy`: deploy uploads the built bundle, not the file.
 - One Mailbox app per Cloudflare account, deployed by one person at a time.
 - The packages are not published to npm; use `bun link` as above.

@@ -312,6 +312,9 @@ Collected while building. Each is answered on a spare domain before the first re
 16. `PUT /access/apps/:app` has no partial form. Does it keep settings that are not in the body (for example identity providers chosen by hand), or reset them? Deploy sends the same body it creates the application with.
 17. (Slice 2) Does Access let a service token through when it is in a second non-identity policy (`Mailbox apps`) beside the deploy token's own policy, and is `common_name` in its JWT the token's client id?
 18. (Slice 2) How large an HTML body does `send_email` accept? The API takes up to 500 KB of HTML and 500 KB of text per message.
+19. (Slice 3) Resend's real answers to `POST https://api.resend.com/emails`: the success body (`{ id }`), the error body (`{ statusCode, name, message }`), and which status a quota, a rate limit, an unverified domain and an invalid key give. The sender treats 4xx as definite, 429 as definite with the limit's reason, 5xx and network errors as uncertain. Does Resend send the `List-Unsubscribe` and `List-Unsubscribe-Post` headers we pass unchanged? What is its default rate limit per second (the scheduler pauses 600 ms between sends)?
+20. (Slice 3) Does an Access application on `mail.acme.dev/u/*` with a `bypass` policy (`include: [{ everyone: {} }]`) win over the app's own application on `mail.acme.dev`, so recipients reach the unsubscribe page and its one-click POST without signing in, while every other path still needs Access? Does `GET /access/apps?domain=mail.acme.dev/u/*&exact=true` find it?
+21. (Slice 3) Does `wrangler secret put RESEND_API_KEY --name mailbox` with the value on stdin (not a TTY) store the secret on the deployed Worker without a prompt, from an empty folder? Does the Worker see it as `env.RESEND_API_KEY` at once, also in the scheduled handler?
 
 ## Changes made while building
 
