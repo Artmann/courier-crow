@@ -184,9 +184,58 @@ function describeIssue(path: readonly PropertyKey[], message: string): string {
   }
 }
 
+function isObject(value: unknown): value is object {
+  return typeof value === 'object' && value !== null
+}
+
+// An object written as a literal with a `__proto__:` key gets that value as
+// its prototype instead of the key, and the entry would vanish while
+// decoding. So every record of the config, and the series settings, must
+// have the plain prototype, or none.
+function hasOddPrototype(value: unknown): boolean {
+  if (!isObject(value)) {
+    return false
+  }
+
+  const prototype: unknown = Object.getPrototypeOf(value)
+
+  return prototype !== Object.prototype && prototype !== null
+}
+
+function findOddPrototype(input: unknown): boolean {
+  if (!isObject(input)) {
+    return false
+  }
+
+  const read = (value: unknown, key: string): unknown =>
+    isObject(value) && Object.hasOwn(value, key) ? (value as Record<string, unknown>)[key] : undefined
+  const valuesOf = (value: unknown): unknown[] =>
+    isObject(value) && !Array.isArray(value) ? Object.values(value) : []
+
+  const domains = read(input, 'domains')
+  const apps = read(input, 'apps')
+  const candidates = [
+    read(input, 'people'),
+    domains,
+    ...valuesOf(domains).map((domain) => read(domain, 'mailboxes')),
+    apps,
+    ...valuesOf(apps).map((app) => read(app, 'series')),
+    read(input, 'series')
+  ]
+
+  return candidates.some(hasOddPrototype)
+}
+
+const protoKeyMessage =
+  '"__proto__" cannot be used as a name in mail.config.ts. Choose another name.'
+
 export function validateMailConfig(
   input: unknown
 ): Effect.Effect<MailConfig, ConfigError> {
+  if (findOddPrototype(input)) {
+    return Effect.fail(new ConfigError({ message: protoKeyMessage }))
+  }
+
   // Excess properties are errors: a record drops a key that is not a domain
   // name, so a mistyped domain would otherwise vanish without a word.
   return Schema.decodeUnknownEffect(mailConfigSchema)(input, {

@@ -450,6 +450,45 @@ describe('validateMailConfig', () => {
     }
   )
 
+  test('refuses a literal __proto__ key in every record, which would otherwise vanish', async () => {
+    const message = '"__proto__" cannot be used as a name in mail.config.ts. Choose another name.'
+    const app = { domain: 'acme.dev', senders: ['no-reply'], viewers: [] }
+
+    expect([
+      await failureMessage({
+        ...exampleConfig,
+        people: { __proto__: { email: 'kim@example.com', name: 'Kim' }, ...exampleConfig.people }
+      }),
+      await failureMessage({
+        ...exampleConfig,
+        domains: { __proto__: { mailboxes: {} }, ...exampleConfig.domains }
+      }),
+      await failureMessage({
+        ...exampleConfig,
+        domains: {
+          'acme.dev': { mailboxes: { __proto__: { people: ['chris'] }, hello: { people: ['chris'] } } }
+        }
+      }),
+      await failureMessage({ ...exampleConfig, apps: { __proto__: app, shop: app } }),
+      await failureMessage({
+        ...exampleConfig,
+        apps: {
+          shop: { ...app, series: { __proto__: { from: 'no-reply' }, postalAddress: 'Acme' } }
+        },
+        series: { provider: 'resend' }
+      }),
+      await failureMessage({ ...exampleConfig, series: { __proto__: { provider: 'resend' } } })
+    ]).toEqual([message, message, message, message, message, message])
+  })
+
+  test('takes records made without a prototype', async () => {
+    const people = Object.assign(Object.create(null) as object, exampleConfig.people)
+
+    expect<unknown>(
+      (await Effect.runPromise(validateMailConfig({ ...exampleConfig, people }))).people
+    ).toEqual(exampleConfig.people)
+  })
+
   test('refuses an app hostname that is a mail domain', async () => {
     expect(
       await failureMessage({ ...exampleConfig, app: { hostname: 'acme.dev' } })
