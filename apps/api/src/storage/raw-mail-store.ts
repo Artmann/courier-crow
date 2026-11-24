@@ -1,5 +1,5 @@
 import type { R2Bucket } from '@cloudflare/workers-types'
-import { Context, Effect, Layer, Option, Schema } from 'effect'
+import { Clock, Context, Effect, Layer, Option, Schema } from 'effect'
 
 export class StorageError extends Schema.TaggedError<StorageError>()(
   'StorageError',
@@ -18,6 +18,16 @@ interface RawMailStoreShape {
   get: (
     key: string
   ) => Effect.Effect<Option.Option<ReadableStream>, StorageError>
+  // At most `limit` keys under the prefix, in key order, after startAfter,
+  // with when each was written. isTruncated: there are more.
+  list: (
+    prefix: string,
+    startAfter: string | null,
+    limit: number
+  ) => Effect.Effect<
+    { isTruncated: boolean; objects: readonly { key: string; uploadedAt: number }[] },
+    StorageError
+  >
   // Bytes only: R2 refuses a stream when it does not know the length.
   put: (key: string, body: Uint8Array) => Effect.Effect<void, StorageError>
 }
@@ -32,6 +42,9 @@ export const RawMailStoreMemory: Layer.Layer<RawMailStore> = Layer.sync(
   RawMailStore,
   () => {
     const objects = new Map<string, Uint8Array>()
+    // When each object was written, by the clock of the effect that wrote
+    // it, so a test clock moves it.
+    const uploaded = new Map<string, number>()
 
     return RawMailStore.of({
       delete: (keys) =>
@@ -63,9 +76,26 @@ export const RawMailStoreMemory: Layer.Layer<RawMailStore> = Layer.sync(
             : Option.some(new Response(body).body as ReadableStream)
         }),
 
-      put: (key, body) =>
+      list: (prefix, startAfter, limit) =>
         Effect.sync(() => {
+          const keys = [...objects.keys()]
+            .filter((key) => key.startsWith(prefix) && (startAfter === null || key > startAfter))
+            .sort()
+
+          return {
+            isTruncated: keys.length > limit,
+            objects: keys
+              .slice(0, limit)
+              .map((key) => ({ key, uploadedAt: uploaded.get(key) ?? 0 }))
+          }
+        }),
+
+      put: (key, body) =>
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis
+
           objects.set(key, body)
+          uploaded.set(key, now)
         })
     })
   }
@@ -145,6 +175,24 @@ export const RawMailStoreR2 = (bucket: R2Bucket): Layer.Layer<RawMailStore> =>
               : Option.some(object.body as unknown as ReadableStream)
           )
         ),
+
+      // R2 lists in key order; startAfter continues after a key.
+      list: (prefix, startAfter, limit) =>
+        guarded('list stored files', async () => {
+          const listed = await bucket.list({
+            limit: Math.min(limit, deleteBatchSize),
+            prefix,
+            ...(startAfter === null ? {} : { startAfter })
+          })
+
+          return {
+            isTruncated: listed.truncated,
+            objects: listed.objects.map((object) => ({
+              key: object.key,
+              uploadedAt: object.uploaded.getTime()
+            }))
+          }
+        }),
 
       put: (key, body) =>
         guarded('save a message', () => bucket.put(key, body)).pipe(

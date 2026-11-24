@@ -15,6 +15,7 @@ const failingStore = Layer.succeed(
   RawMailStore.of({
     delete: () => Effect.void,
     deleteByPrefix: () => Effect.succeed({ isDone: true }),
+    list: () => Effect.succeed({ isTruncated: false, objects: [] }),
     get: () => Effect.succeed(Option.none()),
     put: () => Effect.fail(new StorageError({ message: 'The bucket is down.' }))
   })

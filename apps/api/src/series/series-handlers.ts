@@ -206,6 +206,7 @@ export const SeriesHandlers = HttpApiBuilder.group(
           }
           yield* queries.insertSteps(
             content.steps.map((step, index) => ({
+              createdAt: new Date(now).toISOString(),
               dueAt: new Date(now + step.after).toISOString(),
               enrollmentId: id,
               id: crypto.randomUUID(),

@@ -50,10 +50,16 @@ CREATE TABLE apps (
 -- provider series go through ('resend'); no row when none is set up.
 -- series_blocked_reason and series_blocked_at: why and since when the
 -- scheduler stopped because of the provider account (no key, a refused key
--- or domain); no rows once a send works again.
+-- or domain); no rows once a send works again. series_sweep_after: the last
+-- stored key under series/ the daily sweep of left-over bodies looked at.
 CREATE TABLE deployment_settings (
   name TEXT PRIMARY KEY CHECK (
-    name IN ('series_blocked_at', 'series_blocked_reason', 'series_provider')
+    name IN (
+      'series_blocked_at',
+      'series_blocked_reason',
+      'series_provider',
+      'series_sweep_after'
+    )
   ),
   value TEXT NOT NULL
 );
@@ -170,9 +176,13 @@ CREATE TABLE enrollment_steps (
   provider_message_id TEXT,
   queued_at TEXT,
   sent_at TEXT,
-  -- How often the provider's rate limit (429) sent the step back to
-  -- scheduled, 15 minutes later each time. After 5 it fails.
+  -- How often the step was put back for a reason that may pass (the
+  -- provider's 429, a step that could not be prepared), 15 minutes later each
+  -- time. After 5 it fails.
   attempts INTEGER NOT NULL DEFAULT 0,
+  -- When the row was written. Rows of an enrolment that never got its row
+  -- are removed by the daily run after 24 hours.
+  created_at TEXT NOT NULL,
   UNIQUE (enrollment_id, position)
 );
 -- statement-breakpoint

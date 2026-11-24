@@ -83,6 +83,7 @@ export interface NewEnrollment {
 }
 
 export interface NewStep {
+  createdAt: string
   dueAt: string
   enrollmentId: string
   id: string
@@ -156,6 +157,18 @@ interface SeriesQueriesShape {
     id: string
     queuedAt: string
   }) => Effect.Effect<boolean, Failure>
+  // Deletes at most `limit` step rows written at or before createdBefore
+  // whose enrolment has no row: a request died before its commit point.
+  // Gives how many.
+  deleteOrphanStepsBefore: (
+    createdBefore: string,
+    limit: number
+  ) => Effect.Effect<number, Failure>
+  // Which of these enrolment ids have a row.
+  existingEnrollments: (ids: readonly string[]) => Effect.Effect<ReadonlySet<string>, Failure>
+  // The last stored key under series/ the daily sweep looked at, or none.
+  sweepPosition: () => Effect.Effect<Option.Option<string>, Failure>
+  setSweepPosition: (key: string | null) => Effect.Effect<void, Failure>
   // Whether any enrolment exists, and the last time mail of an enrolment
   // links to the unsubscribe page: 30 days after the last enrolment ended,
   // or after the last step still to go out is due. Null when that is past.
@@ -487,6 +500,57 @@ export class SeriesQueries extends Context.Service<SeriesQueries, SeriesQueriesS
             ).pipe(Effect.map((rows) => rows.length > 0))
         ),
 
+        deleteOrphanStepsBefore: timed(
+          'deleteOrphanStepsBefore',
+          (createdBefore: string, limit: number) =>
+            sql<{ id: string }>`
+              DELETE FROM enrollment_steps WHERE id IN (
+                SELECT id FROM enrollment_steps
+                WHERE created_at <= ${createdBefore}
+                  AND NOT EXISTS (
+                    SELECT 1 FROM enrollments WHERE enrollments.id = enrollment_steps.enrollment_id
+                  )
+                LIMIT ${limit}
+              )
+              RETURNING id
+            `.pipe(Effect.map((rows) => rows.length))
+        ),
+
+        existingEnrollments: timed('existingEnrollments', (ids: readonly string[]) =>
+          Effect.gen(function* () {
+            const found = new Set<string>()
+
+            for (let start = 0; start < ids.length; start += maxBoundIds) {
+              const rows = yield* sql<{ id: string }>`
+                SELECT id FROM enrollments
+                WHERE ${sql.in('id', ids.slice(start, start + maxBoundIds))}
+              `
+
+              for (const row of rows) {
+                found.add(row.id)
+              }
+            }
+
+            return found
+          })
+        ),
+
+        setSweepPosition: timed('setSweepPosition', (key: string | null) =>
+          (key === null
+            ? sql`DELETE FROM deployment_settings WHERE name = 'series_sweep_after'`
+            : sql`
+                INSERT INTO deployment_settings (name, value) VALUES ('series_sweep_after', ${key})
+                ON CONFLICT (name) DO UPDATE SET value = excluded.value
+              `
+          ).pipe(Effect.asVoid)
+        ),
+
+        sweepPosition: timed('sweepPosition', () =>
+          sql<{ value: string }>`
+            SELECT value FROM deployment_settings WHERE name = 'series_sweep_after'
+          `.pipe(Effect.map((rows) => Option.fromNullishOr(rows[0]?.value)))
+        ),
+
         unsubscribePageStatus: timed('unsubscribePageStatus', (now: number) =>
           sql<{ has_enrollments: number; last_due: string | null; last_ended: string | null }>`
             SELECT
@@ -781,10 +845,10 @@ export class SeriesQueries extends Context.Service<SeriesQueries, SeriesQueriesS
             steps,
             (step) => sql`
               INSERT INTO enrollment_steps (
-                id, enrollment_id, position, due_at, subject, state
+                id, enrollment_id, position, due_at, subject, state, created_at
               ) VALUES (
                 ${step.id}, ${step.enrollmentId}, ${step.position}, ${step.dueAt},
-                ${step.subject}, ${step.state}
+                ${step.subject}, ${step.state}, ${step.createdAt}
               )
               ON CONFLICT DO NOTHING
             `,

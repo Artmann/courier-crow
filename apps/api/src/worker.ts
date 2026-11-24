@@ -17,6 +17,7 @@ import { somethingWentWrongMessage } from './http-errors'
 import { IdentityAccess } from './identity/access-jwt'
 import { expireTransactionalBodies } from './maintenance/expire-bodies'
 import { expireSeriesBodies } from './maintenance/expire-series-bodies'
+import { sweepSeriesOrphans } from './maintenance/sweep-series-orphans'
 import { sweepAbandonedUploads } from './maintenance/sweep-uploads'
 import { handleEmail } from './receiving/handle-email'
 import type { IncomingEmail, MailServices } from './receiving/handle-email'
@@ -363,6 +364,16 @@ export function createWorker(layers: WorkerLayers) {
 
             console.log(
               `Deleted the stored bodies of ${expired.expiredEnrollments} series enrolments.`
+            )
+          }
+        },
+        {
+          name: 'remove what unsaved series enrolments left behind',
+          run: async () => {
+            const swept = await runtime.runPromise(sweepSeriesOrphans())
+
+            console.log(
+              `Removed ${swept.steps} left-over series steps and ${swept.bodies} stored files.`
             )
           }
         }

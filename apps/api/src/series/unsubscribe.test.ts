@@ -46,10 +46,10 @@ const seed = Layer.effectDiscard(
       )
     `
     yield* sql`
-      INSERT INTO enrollment_steps (id, enrollment_id, position, due_at, subject, state)
+      INSERT INTO enrollment_steps (id, enrollment_id, position, due_at, subject, state, created_at)
       VALUES
-        ('step-1', 'enrollment-1', 1, '2026-11-01T00:00:00.000Z', 'Welcome', 'sent'),
-        ('step-2', 'enrollment-1', 2, '2099-11-04T00:00:00.000Z', 'Tips', 'scheduled')
+        ('step-1', 'enrollment-1', 1, '2026-11-01T00:00:00.000Z', 'Welcome', 'sent', '2026-11-01T00:00:00.000Z'),
+        ('step-2', 'enrollment-1', 2, '2099-11-04T00:00:00.000Z', 'Tips', 'scheduled', '2026-11-01T00:00:00.000Z')
     `
   })
 )

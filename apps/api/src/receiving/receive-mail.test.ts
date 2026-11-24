@@ -22,6 +22,7 @@ const failingStore = Layer.succeed(
     delete: () => Effect.void,
     deleteByPrefix: () => Effect.succeed({ isDone: true }),
     get: () => Effect.succeed(Option.none()),
+    list: () => Effect.succeed({ isTruncated: false, objects: [] }),
     put: () => Effect.fail(new StorageError({ message: 'Storage is down.' }))
   })
 )
@@ -475,6 +476,7 @@ test('a failing attachment put fails the Effect and a retry stores the message o
       return RawMailStore.of({
         delete: () => Effect.void,
         deleteByPrefix: () => Effect.succeed({ isDone: true }),
+        list: () => Effect.succeed({ isTruncated: false, objects: [] }),
         get: () => Effect.succeed(Option.none()),
         put: (key, body) => {
           if (state.failAttachments && key.startsWith('attachments/')) {

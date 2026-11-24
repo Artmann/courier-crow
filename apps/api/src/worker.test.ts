@@ -77,10 +77,10 @@ const seriesLayer = Layer.effectDiscard(
     `
     // Due a minute ago: a step more than 7 days late is not sent.
     yield* sql`
-      INSERT INTO enrollment_steps (id, enrollment_id, position, due_at, subject, state)
+      INSERT INTO enrollment_steps (id, enrollment_id, position, due_at, subject, state, created_at)
       VALUES (
         'step-1', 'enrollment-1', 1, ${new Date(Date.now() - 60_000).toISOString()},
-        'Welcome', 'scheduled'
+        'Welcome', 'scheduled', '2026-01-01T00:00:00.000Z'
       )
     `
     yield* sql`
@@ -356,6 +356,7 @@ test('an ordinary storage failure while handling a message keeps the mail runtim
     RawMailStore.of({
       delete: () => Effect.void,
       deleteByPrefix: () => Effect.succeed({ isDone: true }),
+      list: () => Effect.succeed({ isTruncated: false, objects: [] }),
       get: () => Effect.succeed(Option.none()),
       put: () =>
         Effect.fail(new StorageError({ message: 'The store is down.' }))
@@ -463,7 +464,8 @@ test('the scheduled run expires app bodies even when the sweep fails, and then f
       errors: ['The scheduled run (0 3 * * *) failed to sweep abandoned uploads'],
       logged: [
         ['Deleted the stored bodies of 0 messages sent by apps.'],
-        ['Deleted the stored bodies of 0 series enrolments.']
+        ['Deleted the stored bodies of 0 series enrolments.'],
+        ['Removed 0 left-over series steps and 0 stored files.']
       ],
       outcome: 'failed'
     })
@@ -539,6 +541,7 @@ test('the daily run does not need the series services, and the 5-minute run does
         'The scheduled run (0 3 * * *) failed to sweep abandoned uploads',
         'The scheduled run (0 3 * * *) failed to expire the bodies of mail sent by apps',
         'The scheduled run (0 3 * * *) failed to expire the bodies of ended series enrolments',
+        'The scheduled run (0 3 * * *) failed to remove what unsaved series enrolments left behind',
         'The scheduled run (*/5 * * * *) failed to send the due series mail'
       ],
       outcomes: ['failed', 'failed']
@@ -559,6 +562,7 @@ test('the scheduled run sweeps abandoned uploads and logs how many', async () =>
           swept = keys
         }),
       deleteByPrefix: () => Effect.succeed({ isDone: true }),
+      list: () => Effect.succeed({ isTruncated: false, objects: [] }),
       get: () => Effect.succeed(Option.none()),
       put: () => Effect.void
     })
@@ -602,7 +606,8 @@ test('the scheduled run sweeps abandoned uploads and logs how many', async () =>
       logged: [
         ['Deleted 1 abandoned uploads.'],
         ['Deleted the stored bodies of 0 messages sent by apps.'],
-        ['Deleted the stored bodies of 0 series enrolments.']
+        ['Deleted the stored bodies of 0 series enrolments.'],
+        ['Removed 0 left-over series steps and 0 stored files.']
       ],
       swept: ['attachments/hello@acme.dev/uploads/old']
     })
