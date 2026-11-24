@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, spyOn } from 'bun:test'
+import { afterEach, describe, expect, it, jest, spyOn } from 'bun:test'
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import createDOMPurify from 'dompurify'
@@ -651,6 +651,53 @@ describe('Failed messages', () => {
     ).not.toBeNull()
     expect(await screen.findByRole('button', { name: 'Send again' })).not.toBeNull()
     expect(writes(calls)).toEqual(['POST /api/messages/m2/give-up'])
+  })
+
+  it('asks the server again every 30 seconds while a message is sending, so Stop waiting comes without a reload', async () => {
+    jest.useFakeTimers({ now: Date.now() })
+
+    const queuedAt = new Date(Date.now() - (5 * 60_000 - 20_000)).toISOString()
+    const fixed = thread({
+      messages: [
+        message({ id: 'm1' }),
+        message({
+          from: { address: 'hello@acme.dev', name: null },
+          id: 'm2',
+          queuedAt,
+          state: 'queued',
+          to: ['sam@lee.co']
+        })
+      ]
+    })
+    const calls = serveApi({ thread: () => fixed })
+    const reads = () =>
+      calls.filter((call) => call.method === 'GET' && call.path === '/api/threads/t1')
+        .length
+    const settle = () =>
+      act(async () => {
+        for (let turn = 0; turn < 30; turn += 1) {
+          jest.advanceTimersByTime(1)
+          await Promise.resolve()
+        }
+      })
+
+    try {
+      renderThread()
+      await settle()
+      await settle()
+
+      expect(screen.queryByText('Sending…')).not.toBeNull()
+      expect(reads()).toEqual(1)
+
+      jest.advanceTimersByTime(31_000)
+      await settle()
+      await settle()
+
+      expect(reads()).toEqual(2)
+      expect(screen.queryByRole('button', { name: 'Stop waiting' })).not.toBeNull()
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   it('shows Sending… without a button for a message queued less than 5 minutes ago', async () => {

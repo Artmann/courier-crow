@@ -291,7 +291,9 @@ function ThreadContent({
   )
 
   function renderThread(data: Thread) {
-    const now = new Date()
+    // Reading dataUpdatedAt renders the thread again after every refetch,
+    // even when nothing in it changed, so a send that is now stuck shows so.
+    const now = new Date(Math.max(Date.now(), thread.dataUpdatedAt))
     // The draft that the open form edits is shown by the form, not as a row.
     // A message that has taken its id is shown: only a draft is hidden.
     const visible = data.messages.filter(

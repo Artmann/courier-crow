@@ -38,7 +38,12 @@ export function useAppMessage(name: string, id: string) {
         `/api/apps/${encodeURIComponent(name)}/messages/${encodeURIComponent(id)}`,
         { signal }
       ),
-    queryKey: ['app-message', name, id]
+    queryKey: ['app-message', name, id],
+    // A message that is sending is read again until it is not. The server
+    // reports a send that never finished as failed after 5 minutes.
+    refetchInterval: (query) =>
+      query.state.data?.state === 'queued' ? sendingIntervalInMilliseconds : false,
+    refetchIntervalInBackground: false
   })
 }
 
@@ -73,11 +78,22 @@ export function useAppMessages(
   })
 }
 
+// While a message of the thread is sending, the thread is read again this
+// often, so the result, or Stop waiting for a send that never finished, shows
+// without a reload.
+const sendingIntervalInMilliseconds = 30_000
+
 export function useThread(id: string) {
   return useQuery({
     queryFn: ({ signal }) =>
       apiFetch<Thread>(`/api/threads/${encodeURIComponent(id)}`, { signal }),
-    queryKey: ['thread', id]
+    queryKey: ['thread', id],
+    refetchInterval: (query) =>
+      query.state.data?.messages.some((message) => message.state === 'queued') ===
+      true
+        ? sendingIntervalInMilliseconds
+        : false,
+    refetchIntervalInBackground: false
   })
 }
 

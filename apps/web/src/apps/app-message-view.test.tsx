@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'bun:test'
-import { screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, jest } from 'bun:test'
+import { act, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Route, Routes } from 'react-router'
 
@@ -105,6 +105,45 @@ describe('AppMessageView', () => {
     expect(screen.getByRole('list', { name: 'Details' }).textContent).toContain(
       'StateMay have been sent'
     )
+  })
+
+  it('reads a message that is sending again every 30 seconds', async () => {
+    jest.useFakeTimers({ now: Date.now() })
+
+    let answer = message({ sentAt: null, state: 'queued' })
+    const requests = mockFetch(() => jsonResponse(answer))
+    const settle = () =>
+      act(async () => {
+        for (let turn = 0; turn < 30; turn += 1) {
+          jest.advanceTimersByTime(1)
+          await Promise.resolve()
+        }
+      })
+
+    try {
+      renderWithProviders(
+        <Routes>
+          <Route element={<AppMessageView />} path="/apps/:name/:id" />
+        </Routes>,
+        '/apps/shop/m1'
+      )
+      await settle()
+
+      expect(screen.getByRole('list', { name: 'Details' }).textContent).toContain(
+        'StateSending…'
+      )
+
+      answer = message()
+      jest.advanceTimersByTime(31_000)
+      await settle()
+
+      expect(requests.length).toEqual(2)
+      expect(screen.getByRole('list', { name: 'Details' }).textContent).toContain(
+        'StateSent'
+      )
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   it('says when the content is no longer stored', async () => {
