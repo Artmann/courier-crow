@@ -471,7 +471,7 @@ A contact's page has the status, a note (at most 2,000 characters, saved two sec
 
 ### Statuses
 
-A status is one of `No status`, `Contacted`, `Replied`, `Interested`, `Not interested` and `Customer`. You set it. One change is made for you: when mail arrives from someone whose status is `Contacted`, it becomes `Replied`. Mailbox never changes any other status.
+A status is one of `No status`, `Contacted`, `Replied`, `Interested`, `Not interested` and `Customer`. You set it. One change is made for you: when mail arrives from someone whose status is `Contacted`, it becomes `Replied`. An automatic reply, such as an out-of-office message (`Auto-Submitted`, or `Precedence: bulk`, `junk`, `list` or `auto_reply`), does not count; it shows `Automatic reply` in the thread. Mailbox never changes any other status.
 
 ### Waiting for a reply
 

@@ -51,6 +51,26 @@ describe('Contacts in the thread view', () => {
     ).toEqual('/hello%40acme.dev/contacts/sam%40lee.co')
   })
 
+  it('labels an automatic reply, and only that one', async () => {
+    serveApi({
+      thread: () =>
+        thread({
+          messages: [
+            message({ id: 'm1', isAutomatic: true, text: 'I am out of the office.' }),
+            message({ id: 'm2', text: 'Back now.' })
+          ]
+        })
+    })
+
+    renderWithProviders(<AppRoutes />, '/hello@acme.dev/t1')
+
+    const cards = await screen.findAllByRole('article', { name: 'Message from Sam Lee' })
+
+    expect(
+      cards.map((card) => within(card).queryByText('Automatic reply') !== null)
+    ).toEqual([true, false])
+  })
+
   it('shows no contact link for an address the mailbox has no contact for', async () => {
     serveApi({ thread: () => thread({ messages: [message()] }) })
 

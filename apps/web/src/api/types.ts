@@ -169,6 +169,9 @@ export type Message = {
   from: Sender
   html: string | null
   id: string
+  // Received mail a program sent, such as an out-of-office reply. Absent
+  // from older servers.
+  isAutomatic?: boolean
   isOutcomeUncertain: boolean
   isParsed: boolean
   isTruncated: boolean

@@ -15,6 +15,7 @@ const empty = {
   from: { address: 'a@example.com', name: null },
   html: null,
   inReplyTo: null,
+  isAutomatic: false,
   messageId: null,
   references: [],
   replyTo: [],
@@ -22,6 +23,41 @@ const empty = {
   text: 'Body\n',
   to: ['b@example.com']
 }
+
+test('an out-of-office reply is automatic', async () => {
+  const raw = await Bun.file(new URL('./fixtures/out-of-office.eml', import.meta.url)).bytes()
+
+  expect((await parseMail(raw, null)).isAutomatic).toEqual(true)
+})
+
+test('Auto-Submitted other than no, and Precedence bulk, junk, list or auto_reply, make mail automatic', async () => {
+  const automatic = (header: string | null) =>
+    parseMail(
+      mail(
+        'From: a@example.com',
+        'To: b@example.com',
+        ...(header === null ? [] : [header]),
+        '',
+        'Body'
+      ),
+      null
+    ).then((parsed) => parsed.isAutomatic)
+
+  expect(
+    await Promise.all([
+      automatic(null),
+      automatic('Auto-Submitted: no'),
+      automatic('Auto-Submitted: No (a person wrote this)'),
+      automatic('Auto-Submitted: auto-generated'),
+      automatic('Auto-Submitted: auto-replied; owner-email="a@example.com"'),
+      automatic('Precedence: bulk'),
+      automatic('Precedence: Junk'),
+      automatic('Precedence: list'),
+      automatic('Precedence: auto_reply'),
+      automatic('Precedence: first-class')
+    ])
+  ).toEqual([false, false, false, true, true, true, true, true, true, false])
+})
 
 test('reads the Reply-To addresses, groups included', async () => {
   const parsed = await parseMail(

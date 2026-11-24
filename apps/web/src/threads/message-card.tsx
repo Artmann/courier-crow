@@ -136,6 +136,15 @@ export function MessageCard({
           </span>
         ) : null}
 
+        {message.isAutomatic === true ? (
+          <span
+            className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
+            title="Sent by a program, such as an out-of-office reply. It does not count as a reply."
+          >
+            Automatic reply
+          </span>
+        ) : null}
+
         <MessageTime now={now} value={time} />
       </button>
 

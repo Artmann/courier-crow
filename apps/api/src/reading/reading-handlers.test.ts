@@ -309,6 +309,7 @@ test('a thread is returned with its messages', async () => {
           from: { address: 'support@stripe.com', name: 'Stripe' },
           html: '<p>Your <b>invoice</b> is attached.</p>',
           id: billing.messageId,
+          isAutomatic: false,
           isOutcomeUncertain: false,
           isParsed: true,
           isTruncated: false,

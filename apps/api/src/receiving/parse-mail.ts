@@ -16,6 +16,9 @@ export interface ParsedMail {
   from: { address: string; name: string | null } | null
   html: string | null
   inReplyTo: string | null
+  // Sent by a program, not a person: an out-of-office reply, a list or bulk
+  // mail (RFC 3834 Auto-Submitted, or Precedence).
+  isAutomatic: boolean
   messageId: string | null
   references: readonly string[]
   // The Reply-To addresses, groups flattened, not checked yet.
@@ -117,6 +120,27 @@ function readAuthentication(
       }
 }
 
+const automaticPrecedences = new Set(['auto_reply', 'bulk', 'junk', 'list'])
+
+// The first word of a header value, lower case, without parameters or
+// comments: "auto-replied; owner=..." is auto-replied.
+function firstWord(value: string): string {
+  return (/^[^\s;(]+/.exec(value.trim())?.[0] ?? '').toLowerCase()
+}
+
+// RFC 3834: Auto-Submitted with any value but "no" means a program sent it.
+// Precedence is older and not standard, but out-of-office programs and lists
+// still set it.
+function isAutomaticMail(headers: readonly { key: string; value: string }[]): boolean {
+  return headers.some(
+    (header) =>
+      (header.key === 'auto-submitted' &&
+        firstWord(header.value) !== '' &&
+        firstWord(header.value) !== 'no') ||
+      (header.key === 'precedence' && automaticPrecedences.has(firstWord(header.value)))
+  )
+}
+
 // Rejects when the message cannot be parsed. The caller keeps the raw bytes.
 export async function parseMail(
   raw: Uint8Array,
@@ -145,6 +169,7 @@ export async function parseMail(
     from: from ?? null,
     html: email.html ?? null,
     inReplyTo: firstRfcId(email.inReplyTo),
+    isAutomatic: isAutomaticMail(email.headers),
     messageId: toRfcId(email.messageId),
     references: (email.references ?? '')
       .split(/\s+/)

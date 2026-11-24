@@ -41,8 +41,9 @@ import type {
 //      removed, that message's thread update is finished (see 6) and the
 //      result is 'duplicate'.
 //   6. Update the thread's last_message_at and flags from the message row;
-//      set its party rows' counts and time from it; for received mail, turn
-//      a 'contacted' status of the sender into 'replied'; then set the
+//      set its party rows' counts and time from it; for received mail that
+//      a person wrote (not an automatic reply), turn a 'contacted' status of
+//      the sender into 'replied'; then set the
 //      message's thread_updated to 1. A message with
 //      thread_updated = 0 was committed but its thread was not updated yet
 //      (the save died in between); whoever finds it, a retry or a duplicate
@@ -115,6 +116,7 @@ interface MessageRow {
   from_name: string | null
   html: string | null
   id: string
+  is_automatic: number
   is_parsed: number
   is_truncated: number
   outcome_uncertain: number
@@ -164,6 +166,7 @@ function toStoredMessage(
     },
     html: row.html,
     id: row.id as MessageId,
+    isAutomatic: row.is_automatic === 1,
     isOutcomeUncertain: row.outcome_uncertain === 1,
     isParsed: row.is_parsed === 1,
     isTruncated: row.is_truncated === 1,
@@ -422,6 +425,7 @@ export class ThreadRepository extends Context.Service<
                 AND mailbox_address = (
                   SELECT mailbox_address FROM messages
                   WHERE id = ${messageId} AND thread_updated = 0 AND state = 'received'
+                    AND is_automatic = 0
                 )
                 AND address = (
                   SELECT from_address FROM messages WHERE id = ${messageId}
@@ -452,8 +456,8 @@ export class ThreadRepository extends Context.Service<
               const messages = yield* sql<MessageRow>`
                 SELECT id, thread_id, state, rfc_message_id, from_address, from_name,
                   to_json, cc_json, reply_to_json, subject, text, html, is_parsed,
-                  is_truncated, authentication_json, failure_reason, outcome_uncertain,
-                  queued_at, created_at, sent_at
+                  is_truncated, is_automatic, authentication_json, failure_reason,
+                  outcome_uncertain, queued_at, created_at, sent_at
                 FROM messages
                 WHERE thread_id = ${id} AND mailbox_address = ${thread.mailbox_address}
                 ORDER BY created_at, id
@@ -779,7 +783,7 @@ export class ThreadRepository extends Context.Service<
                     id, thread_id, mailbox_address, state, rfc_message_id, in_reply_to,
                     references_json, from_address, from_name, to_json, cc_json,
                     reply_to_json, subject, text, html, raw_key, is_parsed, is_truncated,
-                    authentication_json, provider_message_id, failure_reason,
+                    is_automatic, authentication_json, provider_message_id, failure_reason,
                     outcome_uncertain, created_by, created_at, sent_at
                   ) VALUES (
                     ${message.id}, ${message.threadId}, ${message.mailbox}, ${message.state},
@@ -792,6 +796,7 @@ export class ThreadRepository extends Context.Service<
                     ${extra.rawKey},
                     ${message.state === 'received' ? (message.isParsed ? 1 : 0) : 1},
                     ${isTruncated ? 1 : 0},
+                    ${message.state === 'received' && extra.isAutomatic === true ? 1 : 0},
                     ${authentication === null ? null : JSON.stringify(authentication)},
                     ${providerMessageId},
                     ${failureReason},
@@ -814,6 +819,7 @@ export class ThreadRepository extends Context.Service<
                     raw_key = excluded.raw_key,
                     is_parsed = excluded.is_parsed,
                     is_truncated = excluded.is_truncated,
+                    is_automatic = excluded.is_automatic,
                     authentication_json = excluded.authentication_json,
                     provider_message_id = excluded.provider_message_id,
                     failure_reason = excluded.failure_reason,

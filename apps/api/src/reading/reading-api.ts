@@ -35,6 +35,8 @@ const Message = Schema.Struct({
   }),
   html: Schema.NullOr(Schema.String),
   id: Schema.String,
+  // Received mail a program sent, such as an out-of-office reply.
+  isAutomatic: Schema.Boolean,
   isOutcomeUncertain: Schema.Boolean,
   isParsed: Schema.Boolean,
   isTruncated: Schema.Boolean,

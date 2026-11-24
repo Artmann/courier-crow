@@ -504,6 +504,43 @@ test('mail from a contacted address makes them replied; another status is kept',
   })
 })
 
+test('an out-of-office reply is stored as automatic and does not make a contacted address replied', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const contacts = yield* ContactQueries
+      const sql = yield* SqlClient
+      const raw = yield* Effect.promise(() =>
+        Bun.file(new URL('../receiving/fixtures/out-of-office.eml', import.meta.url)).bytes()
+      )
+
+      yield* send('s1', { to: [ada] }, at(1))
+      yield* contacts.saveNote(hello, ada, { status: 'contacted' }, chris)
+      yield* receiveMail({
+        raw,
+        receivedAt: at(2),
+        recipient: 'hello@acme.dev',
+        sender: 'ada@outside.com',
+        trustedAuthenticationHost: null
+      })
+
+      return {
+        messages: yield* sql<{ is_automatic: number; state: string }>`
+          SELECT state, is_automatic FROM messages ORDER BY state
+        `,
+        status: Option.getOrThrow(yield* contacts.findContact(hello, ada)).status
+      }
+    })
+  )
+
+  expect(result).toEqual({
+    messages: [
+      { is_automatic: 1, state: 'received' },
+      { is_automatic: 0, state: 'sent' }
+    ],
+    status: 'contacted'
+  })
+})
+
 test('the replied step runs when a delivery finds a save that died after its message row', async () => {
   const result = await run(
     Effect.gen(function* () {

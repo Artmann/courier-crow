@@ -272,6 +272,10 @@ CREATE TABLE messages (
   raw_key TEXT,
   is_parsed INTEGER NOT NULL DEFAULT 1,
   is_truncated INTEGER NOT NULL DEFAULT 0,
+  -- 1 for received mail a program sent: Auto-Submitted other than "no", or
+  -- Precedence bulk, junk, list or auto_reply (an out-of-office reply). It
+  -- does not turn a contacted address into replied.
+  is_automatic INTEGER NOT NULL DEFAULT 0,
   thread_updated INTEGER NOT NULL DEFAULT 0,
   authentication_json TEXT,
   provider_message_id TEXT,
