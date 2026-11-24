@@ -191,6 +191,7 @@ test('losing a race for the same mail is a duplicate and leaves the first thread
       const snapshot = Effect.all({
         attachments: sql<Record<string, unknown>>`SELECT * FROM attachments`,
         messages: sql<Record<string, unknown>>`SELECT id, thread_id FROM messages`,
+        parties: sql<Record<string, unknown>>`SELECT * FROM message_parties`,
         threads: sql<Record<string, unknown>>`SELECT * FROM threads`
       })
 
@@ -216,6 +217,14 @@ test('losing a race for the same mail is a duplicate and leaves the first thread
           );
         END
       `
+      // Records the party rows this save wrote before it lost the race.
+      yield* sql`CREATE TABLE parties_seen (message_id TEXT, address TEXT)`
+      yield* sql`
+        CREATE TRIGGER party_written AFTER INSERT ON message_parties
+        BEGIN
+          INSERT INTO parties_seen VALUES (new.message_id, new.address);
+        END
+      `
       const before = yield* snapshot
 
       const outcome = yield* repository.saveMessage(
@@ -227,14 +236,23 @@ test('losing a race for the same mail is a duplicate and leaves the first thread
       )
       const after = yield* snapshot
 
-      return { after, before, outcome }
+      return {
+        after,
+        before,
+        outcome,
+        partiesWritten: yield* sql`SELECT message_id, address FROM parties_seen`
+      }
     })
   )
 
   expect<unknown>(result.outcome).toEqual('duplicate')
+  expect<unknown>(result.partiesWritten).toEqual([
+    { address: 'support@stripe.com', message_id: 'message-1' }
+  ])
   expect<unknown>(result.after).toEqual({
     attachments: [],
     messages: [{ id: 'message-first', thread_id: 'thread-first' }],
+    parties: [],
     threads: result.before.threads
   })
 })

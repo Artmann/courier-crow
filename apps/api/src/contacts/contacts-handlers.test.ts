@@ -4,6 +4,7 @@ import type { MessageId, ThreadId } from '@mailbox/core'
 import { Effect, Schema } from 'effect'
 
 import { ThreadRepository } from '../database/thread-repository'
+import { unknownClientMessage } from '../identity/identity'
 import { chris, sam, setupOutreach } from '../testing/outreach-world'
 
 const decodeEmail = Schema.decodeUnknownSync(EmailAddress)
@@ -276,6 +277,42 @@ test('a note written over a version the writer did not see is refused with 409',
       status: 422
     }
   })
+})
+
+test('apps, the deploy client, unknown clients and a mailbox being purged are refused on every outreach endpoint', async () => {
+  const { json, sql } = await setupOutreach()
+  const base = '/api/mailboxes/billing@acme.dev'
+  const endpoints: readonly [string, string, unknown?][] = [
+    ['GET', `${base}/snippets`],
+    ['POST', `${base}/snippets`, { name: 'Intro', text: 'Hi' }],
+    ['PUT', `${base}/snippets/s1`, { name: 'Intro', text: 'Hi', updatedAt: '2026-01-01T00:00:00.000Z' }],
+    ['DELETE', `${base}/snippets/s1`],
+    ['GET', `${base}/contacts`],
+    ['GET', `${base}/contacts.csv`],
+    ['GET', `${base}/contacts/ada@outside.com`],
+    ['PUT', `${base}/contacts/ada@outside.com`, { status: 'contacted' }],
+    ['GET', `${base}/outreach-today`]
+  ]
+  const forPeople = { message: 'These endpoints are for people.' }
+  const answers: unknown[] = []
+  const expected: unknown[] = []
+
+  // Chris has access to billing@acme.dev while it is not being purged.
+  await sql((client) => client`UPDATE mailboxes SET state = 'purging' WHERE address = 'billing@acme.dev'`)
+
+  for (const [caller, body] of [
+    [{ _tag: 'SendingApp', name: 'shop' }, forPeople],
+    [{ _tag: 'DeployClient' }, forPeople],
+    [{ _tag: 'UnknownClient' }, { message: unknownClientMessage }],
+    [chris, { message: 'You do not have access to billing@acme.dev. Ask the owner to add you to that mailbox in mail.config.ts.' }]
+  ] as const) {
+    for (const [method, path, payload] of endpoints) {
+      answers.push({ answer: await json(caller, method, path, payload), caller: caller._tag, method, path })
+      expected.push({ answer: { body, status: 403 }, caller: caller._tag, method, path })
+    }
+  }
+
+  expect(answers).toEqual(expected)
 })
 
 test('the contacts of an archived mailbox can be read but not changed', async () => {

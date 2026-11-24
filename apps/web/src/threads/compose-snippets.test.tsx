@@ -248,6 +248,28 @@ describe('Snippets in compose', () => {
     })
   })
 
+  it('asks before Ctrl or Cmd and Enter send a message with a placeholder left', async () => {
+    const calls = serve()
+
+    renderForm()
+
+    const user = userEvent.setup()
+
+    for (const modifier of ['Control', 'Meta']) {
+      await user.type(message(), `{{{{company}} {${modifier}>}{Enter}{/${modifier}}`)
+
+      const dialog = await screen.findByRole('dialog', { name: 'Send with a placeholder?' })
+
+      expect(within(dialog).getByText('This message still contains {{company}}. Send it anyway?')).toBeTruthy()
+
+      await user.click(within(dialog).getByRole('button', { name: 'Keep editing' }))
+    }
+
+    await pause(50)
+
+    expect(writes(calls)).not.toContain('POST /api/drafts/d1/send')
+  })
+
   it('closes the list before it looks up the name, so a second Enter inserts nothing', async () => {
     const answer = Promise.withResolvers<undefined>()
 
