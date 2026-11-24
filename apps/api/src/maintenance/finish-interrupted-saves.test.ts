@@ -148,6 +148,183 @@ test('finishes the save of mail that stopped after its message row, once it is a
   })
 })
 
+function runWithClock<Value, Failure>(
+  program: Effect.Effect<Value, Failure, Layer.Success<typeof layer> | TestClock.TestClock>
+): Promise<Value> {
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* seedExampleDirectory
+        yield* TestClock.setTime(Date.UTC(2026, 0, 1))
+
+        return yield* program
+      }).pipe(Effect.provide(Layer.mergeAll(layer, TestClock.layer(), Logger.layer([]))))
+    ) as Effect.Effect<Value, Failure, never>
+  )
+}
+
+// A draft to Stripe, claimed for a send.
+const claimedDraft = Effect.gen(function* () {
+  const repository = yield* ThreadRepository
+  const sql = yield* SqlClient
+
+  yield* repository.saveMessage(draft(1), details)
+  yield* sql`UPDATE messages SET state = 'queued', queued_at = 'claim' WHERE id = 'draft-1'`
+})
+
+const partyRows = Effect.gen(function* () {
+  const sql = yield* SqlClient
+
+  return yield* sql<{ address: string; counts: number; sent_or_received_at: string }>`
+    SELECT address, counts, sent_or_received_at FROM message_parties ORDER BY address
+  `
+})
+
+test('after the outcome of a send stopped while removing the draft\'s party rows, the repair leaves only the sent ones', async () => {
+  const result = await runWithClock(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+      const contacts = yield* ContactQueries
+      const sql = yield* SqlClient
+
+      yield* claimedDraft
+      yield* sql.unsafe(`
+        CREATE TRIGGER broken_prune BEFORE DELETE ON message_parties BEGIN
+          SELECT RAISE(ABORT, 'The database went away.');
+        END
+      `)
+
+      const failure = yield* Effect.flip(
+        repository.saveMessage(
+          {
+            ...draft(1),
+            providerMessageId: 'provider-1',
+            sentAt: new Date(sentAt),
+            state: 'sent',
+            to: [chris]
+          },
+          { ...details, claimedAt: 'claim' }
+        )
+      )
+      const afterFailure = yield* partyRows
+
+      yield* sql.unsafe('DROP TRIGGER broken_prune')
+      yield* TestClock.setTime(sentAt + 90 * minute)
+
+      const finished = yield* finishInterruptedSaves()
+
+      return {
+        afterFailure,
+        afterRepair: yield* partyRows,
+        chris: Option.map(yield* contacts.findContact(hello, chris), (found) => found.sentCount),
+        failed: failure._tag,
+        finished,
+        stripe: yield* contacts.findContact(hello, stripe)
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    afterFailure: [
+      { address: 'chris@example.com', counts: 1, sent_or_received_at: '2026-01-02T00:00:00.000Z' },
+      { address: 'support@stripe.com', counts: 0, sent_or_received_at: '2026-01-01T00:00:00.000Z' }
+    ],
+    afterRepair: [
+      { address: 'chris@example.com', counts: 1, sent_or_received_at: '2026-01-02T00:00:00.000Z' }
+    ],
+    chris: Option.some(1),
+    failed: 'SqlError',
+    finished: { failedSaves: 0, finishedSaves: 1 },
+    stripe: Option.none()
+  })
+})
+
+test('the repair finishes a failed send: the thread is reopened and unread, and no party row counts', async () => {
+  const result = await runWithClock(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+      const sql = yield* SqlClient
+
+      yield* claimedDraft
+      yield* repository.setFlags('thread-1' as ThreadId, { isArchived: true, isRead: true })
+      yield* sql.unsafe(`
+        CREATE TRIGGER broken_threads BEFORE UPDATE ON threads BEGIN
+          SELECT RAISE(ABORT, 'The database went away.');
+        END
+      `)
+
+      yield* Effect.flip(
+        repository.saveMessage(
+          { ...draft(1), reason: 'The address does not exist.', state: 'failed' },
+          { ...details, claimedAt: 'claim' }
+        )
+      )
+
+      yield* sql.unsafe('DROP TRIGGER broken_threads')
+
+      const before = yield* sql<{ is_archived: number; is_read: number }>`
+        SELECT is_read, is_archived FROM threads
+      `
+
+      yield* TestClock.setTime(Date.UTC(2026, 0, 1, 2))
+
+      return {
+        before,
+        finished: yield* finishInterruptedSaves(),
+        messages: yield* sql<{ state: string; thread_updated: number }>`
+          SELECT state, thread_updated FROM messages
+        `,
+        parties: yield* partyRows,
+        threads: yield* sql<{ is_archived: number; is_read: number }>`
+          SELECT is_read, is_archived FROM threads
+        `
+      }
+    })
+  )
+
+  expect(result).toEqual({
+    before: [{ is_archived: 1, is_read: 1 }],
+    finished: { failedSaves: 0, finishedSaves: 1 },
+    messages: [{ state: 'failed', thread_updated: 1 }],
+    parties: [
+      { address: 'support@stripe.com', counts: 0, sent_or_received_at: '2026-01-01T00:00:00.000Z' }
+    ],
+    threads: [{ is_archived: 0, is_read: 0 }]
+  })
+})
+
+test('the repair never picks a draft or a queued message', async () => {
+  const result = await runWithClock(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+      const sql = yield* SqlClient
+
+      yield* repository.saveMessage(draft(1), details)
+      yield* repository.saveMessage(draft(2), details)
+      yield* sql`UPDATE messages SET state = 'queued', queued_at = 'claim' WHERE id = 'draft-2'`
+      // As if their saves had stopped after the message row, a day ago.
+      yield* sql`UPDATE messages SET thread_updated = 0`
+
+      yield* TestClock.setTime(Date.UTC(2026, 0, 2))
+
+      return {
+        finished: yield* finishInterruptedSaves(),
+        messages: yield* sql<{ id: string; state: string; thread_updated: number }>`
+          SELECT id, state, thread_updated FROM messages ORDER BY id
+        `
+      }
+    })
+  )
+
+  expect(result).toEqual({
+    finished: { failedSaves: 0, finishedSaves: 0 },
+    messages: [
+      { id: 'draft-1', state: 'draft', thread_updated: 0 },
+      { id: 'draft-2', state: 'queued', thread_updated: 0 }
+    ]
+  })
+})
+
 const receivedMessage = {
   cc: [],
   from: { address: stripe, name: 'Stripe' },

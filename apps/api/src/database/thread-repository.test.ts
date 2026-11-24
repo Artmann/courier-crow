@@ -1510,64 +1510,71 @@ test('a send outcome that fails after its message row leaves the attachment rows
   })
 })
 
-test('a party write that fails leaves the old or the new set of party rows, never none', async () => {
+test('a party write that fails in the outcome of a send leaves the old or the new set of party rows, never none', async () => {
   const result = await run(
     Effect.gen(function* () {
       const repository = yield* ThreadRepository
       const sql = yield* SqlClient
-      const parties = sql<{ address: string }>`
-        SELECT address FROM message_parties ORDER BY address
+      const parties = (id: string) => sql<{ address: string }>`
+        SELECT address FROM message_parties WHERE message_id = ${id} ORDER BY address
       `
-      const failure = () =>
-        repository
-          .saveMessage({ ...draft(), to: [chris] }, details({ createdBy: chris }))
-          .pipe(
-            Effect.match({
-              onFailure: (error) => error._tag,
-              onSuccess: (outcome) => outcome
-            })
+      // A draft to Stripe, claimed, whose send went to Chris instead.
+      const failedOutcome = (id: string, trigger: string) =>
+        Effect.gen(function* () {
+          const drafted = {
+            ...draft(),
+            id: id as MessageId,
+            threadId: `thread-${id}` as ThreadId
+          }
+
+          yield* repository.saveMessage(drafted, details({ createdBy: chris }))
+          yield* sql`UPDATE messages SET state = 'queued', queued_at = 'claim-a' WHERE id = ${id}`
+          yield* sql.unsafe(trigger)
+
+          const failure = yield* Effect.flip(
+            repository.saveMessage(
+              {
+                ...drafted,
+                providerMessageId: `provider-${id}`,
+                sentAt: new Date(Date.UTC(2026, 0, 2)),
+                state: 'sent',
+                to: [chris]
+              },
+              details({ claimedAt: 'claim-a', createdBy: chris })
+            )
           )
 
-      yield* repository.saveMessage(draft(), details({ createdBy: chris }))
+          yield* sql.unsafe('DROP TRIGGER broken')
 
-      yield* sql.unsafe(`
-        CREATE TRIGGER broken_insert BEFORE INSERT ON message_parties BEGIN
-          SELECT RAISE(ABORT, 'The database went away.');
-        END
-      `)
-
-      const failedInsert = yield* failure()
-      const afterFailedInsert = yield* parties
-
-      yield* sql.unsafe('DROP TRIGGER broken_insert')
-      yield* sql.unsafe(`
-        CREATE TRIGGER broken_delete BEFORE DELETE ON message_parties BEGIN
-          SELECT RAISE(ABORT, 'The database went away.');
-        END
-      `)
-
-      const failedDelete = yield* failure()
-      const afterFailedDelete = yield* parties
-
-      yield* sql.unsafe('DROP TRIGGER broken_delete')
-      yield* repository.saveMessage({ ...draft(), to: [chris] }, details({ createdBy: chris }))
+          return { failed: failure._tag, parties: yield* parties(id) }
+        })
 
       return {
-        afterFailedDelete,
-        afterFailedInsert,
-        afterSave: yield* parties,
-        failedDelete,
-        failedInsert
+        failedDelete: yield* failedOutcome(
+          'draft-delete',
+          `CREATE TRIGGER broken BEFORE DELETE ON message_parties BEGIN
+            SELECT RAISE(ABORT, 'The database went away.');
+          END`
+        ),
+        failedInsert: yield* failedOutcome(
+          'draft-insert',
+          `CREATE TRIGGER broken BEFORE INSERT ON message_parties BEGIN
+            SELECT RAISE(ABORT, 'The database went away.');
+          END`
+        )
       }
     })
   )
 
   expect<unknown>(result).toEqual({
-    afterFailedDelete: [{ address: 'chris@example.com' }, { address: 'support@stripe.com' }],
-    afterFailedInsert: [{ address: 'support@stripe.com' }],
-    afterSave: [{ address: 'chris@example.com' }],
-    failedDelete: 'SqlError',
-    failedInsert: 'SqlError'
+    failedDelete: {
+      failed: 'SqlError',
+      parties: [{ address: 'chris@example.com' }, { address: 'support@stripe.com' }]
+    },
+    failedInsert: {
+      failed: 'SqlError',
+      parties: [{ address: 'support@stripe.com' }]
+    }
   })
 })
 
