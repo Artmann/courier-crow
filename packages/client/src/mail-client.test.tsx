@@ -253,6 +253,33 @@ test('a client without its settings cannot be made', () => {
   expect(() => createMailClient({ ...options, url: undefined })).toThrow(missing)
 })
 
+test('MAILBOX_URL must be https and the address of the app only', () => {
+  const insecure = new MailClientError('MAILBOX_URL must start with https://.')
+  const withPath = new MailClientError(
+    'MAILBOX_URL must be the address of the app only, for example https://mail.acme.dev.'
+  )
+
+  expect(() => createMailClient({ ...options, url: 'http://mail.acme.dev' })).toThrow(
+    insecure
+  )
+  expect(() => createMailClient({ ...options, url: 'mail.acme.dev' })).toThrow(insecure)
+  expect(() =>
+    createMailClient({ ...options, url: 'https://mail.acme.dev/api' })
+  ).toThrow(withPath)
+  expect(() =>
+    createMailClient({ ...options, url: 'https://mail.acme.dev/?x=1' })
+  ).toThrow(withPath)
+
+  for (const url of [
+    'https://mail.acme.dev',
+    'https://mail.acme.dev/',
+    'http://localhost:8787',
+    'http://127.0.0.1:8787/'
+  ]) {
+    expect(typeof createMailClient({ ...options, url }).send).toEqual('function')
+  }
+})
+
 function Welcome({ name }: { name: string }) {
   return (
     <html lang="en">

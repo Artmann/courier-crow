@@ -116,6 +116,36 @@ async function messageOf(response: Response): Promise<string | null> {
   }
 }
 
+// The origin of the app, from MAILBOX_URL. The service token secret goes in
+// every request, so only https is taken, except for a local test server.
+function appAddress(value: string): string {
+  let parsed: URL
+
+  try {
+    parsed = new URL(value)
+  } catch {
+    throw new MailClientError('MAILBOX_URL must start with https://.')
+  }
+
+  const isLocal =
+    parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1'
+
+  if (
+    parsed.protocol !== 'https:' &&
+    !(parsed.protocol === 'http:' && isLocal)
+  ) {
+    throw new MailClientError('MAILBOX_URL must start with https://.')
+  }
+
+  if (parsed.pathname !== '/' || parsed.search !== '' || parsed.hash !== '') {
+    throw new MailClientError(
+      'MAILBOX_URL must be the address of the app only, for example https://mail.acme.dev.'
+    )
+  }
+
+  return parsed.origin
+}
+
 function notOurAnswer(status: number): MailClientError {
   return new MailClientError(
     `Mailbox answered with status ${status} but not in the expected form. Check MAILBOX_URL.`
@@ -202,7 +232,7 @@ export function createMailClient(options: MailClientOptions): MailClient {
     throw new MailClientError(missingSettingsMessage)
   }
 
-  const base = url.trim().replace(/\/+$/, '')
+  const base = appAddress(url.trim())
   const send = options.fetch ?? globalThis.fetch
 
   // No answer at all, or one that broke off.
