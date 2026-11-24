@@ -35,6 +35,18 @@ describe('EmailAddress', () => {
 
     expect(result._tag).toEqual('SchemaError')
   })
+
+  test('takes at most 254 characters, the longest address mail can carry', () => {
+    const decode = Schema.decodeUnknownOption(EmailAddress)
+    const local = 'a'.repeat(64)
+    const domain = `${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(57)}.dev`
+
+    expect(`${local}@${domain}`.length).toEqual(254)
+    expect([
+      Option.isSome(decode(`${local}@${domain}`)),
+      Option.isSome(decode(`${local}x@${domain}`))
+    ]).toEqual([true, false])
+  })
 })
 
 describe('mailboxAddress', () => {

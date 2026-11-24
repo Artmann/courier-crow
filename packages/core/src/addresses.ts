@@ -23,7 +23,10 @@ export const EmailAddress = Schema.String.pipe(
   Schema.check(
     Schema.isPattern(emailPattern, {
       message: 'Expected a valid email address'
-    })
+    }),
+    // RFC 5321 limits a path to 256 characters, brackets included. A longer
+    // value cannot be mail, and it keeps a stored row small.
+    Schema.isMaxLength(254, { message: 'Expected a valid email address' })
   ),
   Schema.brand('EmailAddress')
 )

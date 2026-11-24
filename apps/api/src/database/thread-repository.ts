@@ -217,6 +217,9 @@ function limitBytes(value: string): { isTruncated: boolean; value: string } {
 // The headers count against D1's 2 MB row limit too. A single header value is
 // cut at the RFC 5322 line limit.
 const maxHeaderLength = 998
+// A filename or a content type of an attachment. The receiving code cuts a
+// filename with care for its extension first; this is the last line.
+const maxAttachmentNameLength = 255
 const maxRecipients = 200
 const maxReferences = 50
 const maxSubjectLength = sendLimits.subjectLength
@@ -601,6 +604,12 @@ export class ThreadRepository extends Context.Service<
                 const references = limitItems(extra.references, maxReferences, 'last')
                 const fromName = limitHeader(message.from.name)
                 const inReplyTo = limitHeader(extra.inReplyTo)
+                const failureReason = limitHeader(
+                  message.state === 'failed' ? message.reason : null
+                )
+                const providerMessageId = limitHeader(
+                  message.state === 'sent' ? message.providerMessageId : null
+                )
                 const authentication =
                   extra.authentication === null
                     ? null
@@ -636,7 +645,8 @@ export class ThreadRepository extends Context.Service<
                       size_in_bytes, storage_key
                     ) VALUES (
                       ${attachment.id}, ${message.id}, ${message.mailbox},
-                      ${attachment.filename}, ${attachment.contentType},
+                      ${limitCharacters(attachment.filename, maxAttachmentNameLength).value},
+                      ${limitCharacters(attachment.contentType, maxAttachmentNameLength).value},
                       ${attachment.sizeInBytes}, ${attachment.storageKey}
                     )
                   `
@@ -661,8 +671,8 @@ export class ThreadRepository extends Context.Service<
                     ${message.state === 'received' ? (message.isParsed ? 1 : 0) : 1},
                     ${isTruncated ? 1 : 0},
                     ${authentication === null ? null : JSON.stringify(authentication)},
-                    ${message.state === 'sent' ? message.providerMessageId : null},
-                    ${message.state === 'failed' ? message.reason : null},
+                    ${providerMessageId},
+                    ${failureReason},
                     ${message.state === 'failed' && extra.isOutcomeUncertain === true ? 1 : 0},
                     ${extra.createdBy}, ${createdAt}, ${sentAt}
                   )

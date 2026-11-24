@@ -1233,6 +1233,69 @@ test('a long sender name, In-Reply-To and authentication result are cut at 998 c
   ])
 })
 
+test('a long failure reason, provider id and attachment type are cut too', async () => {
+  const long = 'x'.repeat(5000)
+
+  const rows = await run(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+      const sql = yield* SqlClient
+
+      yield* repository.saveMessage(
+        { ...draft(), reason: long, state: 'failed' },
+        details({
+          attachments: [
+            {
+              contentType: `text/${long}`,
+              filename: long,
+              id: 'attachment-long',
+              sizeInBytes: 1,
+              storageKey: 'attachments/hello@acme.dev/uploads/long'
+            }
+          ]
+        })
+      )
+      yield* repository.saveMessage(
+        {
+          ...draft(),
+          id: 'draft-2' as MessageId,
+          providerMessageId: long,
+          sentAt: new Date(0),
+          state: 'sent'
+        },
+        details()
+      )
+
+      return {
+        attachments: yield* sql<{ content_type: string; filename: string }>`
+          SELECT content_type, filename FROM attachments
+        `,
+        messages: yield* sql<{
+          failure_reason: string | null
+          provider_message_id: string | null
+        }>`SELECT failure_reason, provider_message_id FROM messages ORDER BY id`
+      }
+    })
+  )
+
+  expect({
+    attachments: rows.attachments.map((row) => [
+      row.content_type.length,
+      row.filename.length
+    ]),
+    messages: rows.messages.map((row) => [
+      row.failure_reason?.length ?? null,
+      row.provider_message_id?.length ?? null
+    ])
+  }).toEqual({
+    attachments: [[255, 255]],
+    messages: [
+      [998, null],
+      [null, 998]
+    ]
+  })
+})
+
 test('a duplicate delivery also finishes the update of the message that won the race', async () => {
   const result = await run(
     Effect.gen(function* () {
