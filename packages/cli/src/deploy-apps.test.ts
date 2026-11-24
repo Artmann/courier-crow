@@ -348,6 +348,43 @@ test('unused app tokens are shown in the plan and deleted by a deploy that chang
   )
 })
 
+test('an app whose domain changed is planned as a move', async () => {
+  const twoDomains: MailConfig = await Effect.runPromise(
+    validateMailConfig({
+      ...exampleConfig,
+      apps: { shop: { domain: 'other.dev', senders: ['no-reply'], viewers: ['chris'] } },
+      domains: {
+        ...exampleConfig.domains,
+        'other.dev': { mailboxes: {} }
+      }
+    })
+  )
+  const { layer } = setup({
+    api: {
+      state: Option.some(deployedState(withShop, 'client-shop')),
+      version: Option.some(appVersion)
+    },
+    cloudflare: {
+      ...settled,
+      domains: {
+        ...settled.domains,
+        'other.dev': {
+          catchAllPointsToWorker: true,
+          routingEnabled: true,
+          sendingOnboarded: true
+        }
+      }
+    }
+  })
+  const plan = await Effect.runPromise(
+    buildPlan(twoDomains, { appVersion, takeOver: false }).pipe(Effect.provide(layer))
+  )
+
+  expect(renderPlan(plan, twoDomains).split('\n\n').find((part) => part.startsWith('Apps'))).toEqual(
+    'Apps\n  ~ move shop to other.dev\n  ~ change senders of shop'
+  )
+})
+
 // The rotate command against the fakes.
 function rotateWorld(
   terminal: TerminalFakeOptions,

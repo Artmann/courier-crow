@@ -343,6 +343,30 @@ test('renders apps in their own section, a new app as one line with its senders'
   )
 })
 
+test('an app that changes domain is moved, not added', () => {
+  const other = Schema.decodeUnknownSync(DomainName)('other.dev')
+  const plan: DeployPlan = {
+    app: 'unchanged',
+    appsWithoutCredentials: [],
+    cloudflare: [],
+    currentPeople: [],
+    mail: [
+      { _tag: 'AddApp', domain: other, name: 'shop' },
+      {
+        _tag: 'SetAppSenders',
+        name: 'shop',
+        senders: [email('no-reply@other.dev')]
+      }
+    ],
+    movedApps: ['shop'],
+    resources: []
+  }
+
+  expect(renderPlan(plan, config)).toEqual(
+    ['Apps', '  ~ move shop to other.dev', '  ~ change senders of shop'].join('\n')
+  )
+})
+
 test('notes an app whose domain has no sending yet, and an app that needs new credentials', async () => {
   const withApps = await Effect.runPromise(
     validateMailConfig({

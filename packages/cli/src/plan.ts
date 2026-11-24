@@ -45,6 +45,9 @@ export interface DeployPlan {
   // People the app has now, so a removal can show the name.
   currentPeople: readonly { email: EmailAddress; name: string }[]
   mail: readonly Change[]
+  // Apps the plan adds again because their domain changed: they keep their
+  // log and credentials, so the plan says "move". Absent when there are none.
+  movedApps?: readonly string[]
   // Mailboxes that `mailbox purge` started deleting and has not finished.
   // Absent when there are none.
   purgingMailboxes?: readonly EmailAddress[]
@@ -272,8 +275,16 @@ export function buildPlan(
     const purging = current.mailboxes
       .filter((mailbox) => mailbox.state === 'purging')
       .map((mailbox) => mailbox.address)
+    const mail = planChanges(desired, current)
+    const currentAppNames = new Set(current.apps.map((app) => app.name))
+    const moved = mail.flatMap((change) =>
+      change._tag === 'AddApp' && currentAppNames.has(change.name)
+        ? [change.name]
+        : []
+    )
 
     return {
+      ...(moved.length === 0 ? {} : { movedApps: moved }),
       ...(purging.length === 0 ? {} : { purgingMailboxes: purging }),
       ...(unusedTokens.length === 0 ? {} : { unusedAppTokens: unusedTokens }),
       app: deploysApp ? 'deploy' : 'unchanged',
@@ -282,7 +293,7 @@ export function buildPlan(
         .map((app) => app.name),
       cloudflare: changes,
       currentPeople: current.people,
-      mail: planChanges(desired, current),
+      mail,
       resources
     }
   })

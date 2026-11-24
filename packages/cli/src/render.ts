@@ -95,8 +95,12 @@ function isAppChange(change: Change): change is AppChange {
 // a domain whose sending is not set up gets a note.
 function appLines(plan: DeployPlan, config: MailConfig): string[] {
   const changes = plan.mail.filter(isAppChange)
+  // An app that is there already and gets AddApp moves to another domain.
+  const moved = new Set(plan.movedApps ?? [])
   const added = new Set(
-    changes.flatMap((change) => (change._tag === 'AddApp' ? [change.name] : []))
+    changes.flatMap((change) =>
+      change._tag === 'AddApp' && !moved.has(change.name) ? [change.name] : []
+    )
   )
   const withoutSending = new Set<string>(
     plan.cloudflare.flatMap((change) =>
@@ -146,6 +150,10 @@ function changeLines(
   return changes.flatMap((change) => {
     switch (change._tag) {
       case 'AddApp': {
+        if (!added.has(change.name)) {
+          return [`~ move ${change.name} to ${change.domain}`]
+        }
+
         const senders = changes.find(
           (other) => other._tag === 'SetAppSenders' && other.name === change.name
         )
