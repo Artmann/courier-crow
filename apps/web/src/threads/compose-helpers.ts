@@ -15,6 +15,12 @@ type ReplyTarget = {
   to: string[]
 }
 
+// The most file bytes a message can carry, in whole MiB. Files are sent
+// base64-encoded, so 3 bytes of file count as 4 against the limit.
+export const largestFilesInMebibytes = Math.floor(
+  (attachmentLimitInBytes * 3) / 4 / mebibyte
+)
+
 // The message for a file or a set of files that is past the limit, or null.
 // The total is the size as sent: see sentAttachmentSize.
 export function attachmentLimitMessage(totalInBytes: number): string | null {

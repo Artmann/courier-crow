@@ -2,7 +2,7 @@ import { cn } from '@mailbox/ui'
 import { Paperclip, X } from 'lucide-react'
 import { useState } from 'react'
 
-import { formatSize } from './compose-helpers'
+import { formatSize, largestFilesInMebibytes } from './compose-helpers'
 import type { UploadEntry } from './use-attachments'
 
 type AttachmentPickerProps = {
@@ -56,7 +56,8 @@ export function AttachmentPicker({
       </label>
 
       <p className="text-xs text-muted-foreground">
-        Or drop files here. Up to 25 MiB in total.
+        Or drop files here. Up to {largestFilesInMebibytes} MiB of files in
+        total.
       </p>
 
       {limitError === null ? null : (

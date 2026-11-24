@@ -1162,7 +1162,9 @@ describe('ComposeForm attachments', () => {
       }
     })
 
-    const zone = screen.getByText('Or drop files here. Up to 25 MiB in total.').parentElement
+    const zone = screen.getByText(
+      'Or drop files here. Up to 18 MiB of files in total.'
+    ).parentElement
 
     if (zone === null) {
       throw new Error('The drop zone is missing.')
