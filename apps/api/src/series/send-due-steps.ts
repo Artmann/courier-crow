@@ -139,13 +139,6 @@ export function sendDueSteps(options: {
         }
 
         const { appName, domain, to } = enrollment.value
-
-        if (yield* queries.isSuppressed(appName, to)) {
-          yield* queries.unsubscribe(appName, to, yield* isoNow())
-
-          return { _tag: 'Skipped' } satisfies Outcome
-        }
-
         const app = yield* queries.findSeriesApp(appName)
         const series = Option.isSome(app) ? app.value.series : null
 
@@ -190,6 +183,20 @@ export function sendDueSteps(options: {
           subject: step.subject,
           text: withTextFooter(textBody, series.postalAddress, url),
           to: [to]
+        }
+
+        // The last look before the send, so only the send itself is in the
+        // race with a cancel or an unsubscribe.
+        const current = yield* queries.findEnrollmentById(step.enrollmentId)
+
+        if (Option.isNone(current) || current.value.state !== 'active') {
+          return { _tag: 'Skipped' } satisfies Outcome
+        }
+
+        if (yield* queries.isSuppressed(appName, to)) {
+          yield* queries.unsubscribe(appName, to, yield* isoNow())
+
+          return { _tag: 'Skipped' } satisfies Outcome
         }
 
         return { _tag: 'Prepared', mail } as const

@@ -22,6 +22,8 @@ function runAt(
   options: {
     afterClaim?: Effect.Effect<void>
     failingKeys?: (key: string) => boolean
+    // Runs on every read of a stored body.
+    onRead?: Effect.Effect<void>
     withoutKey?: boolean
   } = {}
 ) {
@@ -38,17 +40,16 @@ function runAt(
           RawMailStore,
           Effect.gen(function* () {
             const store = yield* RawMailStore
-            const failing = options.failingKeys
+            const failing = options.failingKeys ?? (() => false)
+            const onRead = options.onRead ?? Effect.void
 
-            return failing === undefined
-              ? store
-              : RawMailStore.of({
-                  ...store,
-                  get: (key) =>
-                    failing(key)
-                      ? Effect.fail(new StorageError({ message: 'The bucket is down.' }))
-                      : store.get(key)
-                })
+            return RawMailStore.of({
+              ...store,
+              get: (key) =>
+                failing(key)
+                  ? Effect.fail(new StorageError({ message: 'The bucket is down.' }))
+                  : onRead.pipe(Effect.andThen(store.get(key)))
+            })
           })
         )
       ),
@@ -562,6 +563,27 @@ test('a step whose bodies cannot be read goes back 15 minutes later and the othe
     expect.objectContaining({ failure_reason: 'could not be prepared', outcome_uncertain: 0, state: 'failed' })
   )
   expect(lee.id).not.toEqual(kim.id)
+})
+
+test('an unsubscribe or a cancel while the bodies are read stops the step', async () => {
+  for (const change of [
+    // Each body read runs it, so it must be safe to repeat.
+    "INSERT INTO suppressions (app_name, address, reason, created_at) VALUES ('shop', 'kim@example.com', 'unsubscribed', '2026-11-24T00:00:00.000Z') ON CONFLICT DO NOTHING",
+    "UPDATE enrollments SET state = 'cancelled', ended_at = '2026-11-24T00:00:00.000Z'"
+  ]) {
+    const world = await setupSeries()
+    const { createdAt } = await enrolled(world)
+
+    const result = await runAt(world, createdAt + minute, {
+      onRead: Effect.promise(() => world.sql((client) => client.unsafe(change))).pipe(Effect.asVoid)
+    })
+
+    expect({ change, result, sent: (await world.sent()).length }).toEqual({
+      change,
+      result: { failed: 0, postponed: 0, sent: 0, skipped: 1 },
+      sent: 0
+    })
+  }
 })
 
 test('a run stops claiming steps 4 minutes after it started', async () => {
