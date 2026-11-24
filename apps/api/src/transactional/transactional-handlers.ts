@@ -231,6 +231,12 @@ export const TransactionalHandlers = HttpApiBuilder.group(
             )
           )
 
+          // A retry after the daily run expired the bodies has just written
+          // them again.
+          if (isStored) {
+            yield* queries.markBodiesStored(id)
+          }
+
           const outcome: Outcome = !isStored
             ? { _tag: 'Refused', reason: 'the message could not be stored' }
             : yield* restore(

@@ -118,6 +118,8 @@ interface TransactionalQueriesShape {
   >
   // Marks the bodies of these rows as no longer kept.
   markBodiesExpired: (ids: readonly string[]) => Effect.Effect<void, Failure>
+  // Marks the bodies of a row as kept again: a retry wrote them anew.
+  markBodiesStored: (id: string) => Effect.Effect<void, Failure>
   // Saves a failed send of a queued row. Only a send that worked clears the
   // uncertain flag: a refused retry of an uncertain message may still have
   // been sent the first time.
@@ -416,6 +418,13 @@ export class TransactionalQueries extends Context.Service<
               `,
               { discard: true }
             )
+          ),
+
+          markBodiesStored: timed('markBodiesStored', (id: string) =>
+            sql`
+              UPDATE transactional_messages SET body_expired = 0
+              WHERE id = ${id} AND body_expired = 1
+            `.pipe(Effect.asVoid)
           ),
 
           markFailed: timed(

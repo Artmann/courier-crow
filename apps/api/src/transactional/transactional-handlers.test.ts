@@ -290,6 +290,27 @@ test('two sends with one key at the same time send once; the second is told to w
   expect((await sent()).length).toEqual(1)
 })
 
+test('a retry after the bodies expired stores them again and marks them kept', async () => {
+  const { failWith, rows, send, sql, stored } = await setup()
+
+  await failWith('the recipient is not allowed')
+
+  const failed = await send(welcome)
+  const id = String(failed.body.id)
+
+  // The daily run expired the bodies of the failed message.
+  await sql((client) =>
+    client`UPDATE transactional_messages SET body_expired = 1 WHERE id = ${id}`
+  )
+  await failWith(null)
+  await send(welcome)
+
+  expect({
+    expired: (await rows()).map((row) => row.body_expired),
+    html: await stored(`transactional/acme.dev/${id}.html`)
+  }).toEqual({ expired: [0], html: '<p>Welcome, Kim</p>' })
+})
+
 test('a definite failure says why, and the same key sends it again', async () => {
   const { failWith, rows, send, sent } = await setup()
 
