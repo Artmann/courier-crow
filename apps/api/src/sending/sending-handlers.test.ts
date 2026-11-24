@@ -1838,6 +1838,46 @@ test('a discard that comes after the claim of a send is a 409 and deletes nothin
   })
 })
 
+test('an update that a discard overtakes is a 404, before or after its text was written', async () => {
+  for (const step of ['updateDraft', 'replaceDraftAttachments'] as const) {
+    const context = await setup()
+    const written = await context.writeDraft(chris, 'hello@acme.dev')
+    let isFirstCall = true
+
+    context.useQueries((real) => ({
+      ...real,
+      [step]: (...args: never[]) => {
+        const run = (real[step] as (...args: never[]) => Effect.Effect<unknown, unknown>)(
+          ...args
+        )
+
+        if (!isFirstCall) {
+          return run
+        }
+
+        isFirstCall = false
+
+        return Effect.promise(() =>
+          context.json(chris, 'DELETE', `/api/drafts/${written.id}`)
+        ).pipe(Effect.andThen(run))
+      }
+    }))
+
+    expect({
+      answer: await context.json(
+        chris,
+        'PUT',
+        `/api/drafts/${written.id}`,
+        context.draft({ text: 'Too late' })
+      ),
+      step
+    }).toEqual({
+      answer: { body: { message: 'This draft no longer exists.' }, status: 404 },
+      step
+    })
+  }
+})
+
 test('a second discard of the same draft is a 404', async () => {
   const context = await setup()
   const { remains, written } = await draftWithAttachment(context)

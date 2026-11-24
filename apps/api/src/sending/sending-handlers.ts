@@ -581,8 +581,17 @@ export const SendingHandlers = HttpApiBuilder.group(
               to: content.to
             })
 
+            // A discard deletes the row: then the draft is gone, not sent.
+            const isGone = queries
+              .findOutgoing(row.id)
+              .pipe(Effect.map(Option.isNone))
+
             if (!isUpdated) {
-              return yield* Effect.fail(alreadySent)
+              return yield* Effect.fail(
+                (yield* isGone)
+                  ? new NotFound({ message: draftGone })
+                  : alreadySent
+              )
             }
 
             const attachments = yield* queries.replaceDraftAttachments(
@@ -595,10 +604,12 @@ export const SendingHandlers = HttpApiBuilder.group(
 
             if (!attachments.isApplied) {
               return yield* Effect.fail(
-                new Conflict({
-                  message:
-                    'A send started while you were editing. The text you saved is part of it, but your attachment changes may not be.'
-                })
+                (yield* isGone)
+                  ? new NotFound({ message: draftGone })
+                  : new Conflict({
+                      message:
+                        'A send started while you were editing. The text you saved is part of it, but your attachment changes may not be.'
+                    })
               )
             }
 
