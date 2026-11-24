@@ -275,6 +275,94 @@ describe('validateMailConfig', () => {
     expect(await failureMessage({ ...exampleConfig, apps })).toEqual(expected)
   })
 
+  test.each([
+    ['.hello', 'Mailbox name ".hello" on acme.dev is not valid. Start and end it with a letter or digit, and do not put two dots in a row.'],
+    ['hello-', 'Mailbox name "hello-" on acme.dev is not valid. Start and end it with a letter or digit, and do not put two dots in a row.'],
+    ['he..llo', 'Mailbox name "he..llo" on acme.dev is not valid. Start and end it with a letter or digit, and do not put two dots in a row.']
+  ])('rejects the mailbox name %p that does not start and end well', async (name, expected) => {
+    expect(
+      await failureMessage({
+        ...exampleConfig,
+        domains: { 'acme.dev': { mailboxes: { [name]: { people: ['chris'] } } } }
+      })
+    ).toEqual(expected)
+  })
+
+  test.each([
+    [
+      'a sender that ends with a dot',
+      { shop: { domain: 'acme.dev', senders: ['no-reply.'], viewers: [] } },
+      'Sender "no-reply." of app shop is not valid. Start and end it with a letter or digit, and do not put two dots in a row.'
+    ],
+    [
+      'a sender with two dots in a row',
+      { shop: { domain: 'acme.dev', senders: ['no..reply'], viewers: [] } },
+      'Sender "no..reply" of app shop is not valid. Start and end it with a letter or digit, and do not put two dots in a row.'
+    ],
+    [
+      'a viewer named after an inherited property',
+      { shop: { domain: 'acme.dev', senders: ['no-reply'], viewers: ['constructor'] } },
+      'App shop lists "constructor" as a viewer, but there is no person named "constructor" under people. Add them or remove the name.'
+    ],
+    [
+      'an app name that starts with a dash',
+      { '-shop': { domain: 'acme.dev', senders: ['no-reply'], viewers: [] } },
+      'App name "-shop" is not valid. Start and end it with a letter or digit.'
+    ]
+  ])('rejects %s', async (_situation, apps, expected) => {
+    expect(await failureMessage({ ...exampleConfig, apps })).toEqual(expected)
+  })
+
+  test.each([
+    ['', 'Person "chris" needs a name, for example name: \'Chris\'.'],
+    ['   ', 'Person "chris" needs a name, for example name: \'Chris\'.'],
+    ['Chris\nEvil', 'The name of person "chris" must fit on one line.'],
+    ['C'.repeat(101), 'The name of person "chris" is longer than 100 characters. Shorten it.']
+  ])('rejects the person name %p', async (name, expected) => {
+    expect(
+      await failureMessage({
+        ...exampleConfig,
+        people: { ...exampleConfig.people, chris: { email: 'chris@example.com', name } }
+      })
+    ).toEqual(expected)
+  })
+
+  test.each(['__proto__', 'constructor', 'prototype'])(
+    'refuses %p as a key anywhere',
+    async (key) => {
+      const message = `"${key}" cannot be used as a name in mail.config.ts. Choose another name.`
+      const withPerson = JSON.parse(
+        JSON.stringify({ ...exampleConfig, people: { ...exampleConfig.people } }).replace(
+          '"sam":',
+          `"${key}":`
+        )
+      ) as unknown
+      const withMailbox = JSON.parse(
+        JSON.stringify(exampleConfig).replace('"billing":', `"${key}":`)
+      ) as unknown
+      const withApp = JSON.parse(
+        JSON.stringify({
+          ...exampleConfig,
+          apps: { shop: { domain: 'acme.dev', senders: ['no-reply'], viewers: [] } }
+        }).replace('"shop":', `"${key}":`)
+      ) as unknown
+
+      expect([
+        await failureMessage(withPerson),
+        await failureMessage(withMailbox),
+        await failureMessage(withApp)
+      ]).toEqual([message, message, message])
+    }
+  )
+
+  test('refuses an app hostname that is a mail domain', async () => {
+    expect(
+      await failureMessage({ ...exampleConfig, app: { hostname: 'acme.dev' } })
+    ).toEqual(
+      'app.hostname cannot be the same as a mail domain (acme.dev). Use a subdomain such as mail.acme.dev.'
+    )
+  })
+
   test('explains input that is not an object', async () => {
     const message = await failureMessage('nope')
 

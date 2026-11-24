@@ -6,6 +6,22 @@ import { ConfigError } from './errors'
 const appNamePattern = /^[a-z0-9-]+$/
 const mailboxNamePattern = /^[a-z0-9._-]+$/
 
+// Names that would reach an object's prototype when used as a key.
+const reservedKeys = new Set(['__proto__', 'constructor', 'prototype'])
+
+const maxPersonNameLength = 100
+
+// Control characters, and the line and paragraph separators.
+const lineBreakPattern = /[\p{Cc}\p{Zl}\p{Zp}]/u
+
+// A local part (or an app name) starts and ends with a letter or digit and
+// has no two dots in a row, so the address it makes is a real one.
+function isWellFormed(name: string): boolean {
+  return /^[a-z0-9]/.test(name) && /[a-z0-9]$/.test(name) && !name.includes('..')
+}
+
+const badEnds = 'Start and end it with a letter or digit, and do not put two dots in a row.'
+
 const mailConfigSchema = Schema.Struct({
   app: Schema.Struct({ hostname: DomainName }),
   // Apps that send transactional mail through the deployment. The key is the
@@ -176,6 +192,21 @@ export function validateMailConfig(
 }
 
 function findProblem(config: MailConfig): string | undefined {
+  // A key that names a property of every object is refused before anything
+  // looks a name up.
+  const keys = [
+    ...Object.keys(config.people),
+    ...Object.values(config.domains).flatMap(({ mailboxes }) =>
+      Object.keys(mailboxes)
+    ),
+    ...Object.keys(config.apps ?? {})
+  ]
+  const reserved = keys.find((key) => reservedKeys.has(key))
+
+  if (reserved !== undefined) {
+    return `"${reserved}" cannot be used as a name in mail.config.ts. Choose another name.`
+  }
+
   // The Access policy allows exactly these people, and an allow policy with
   // nobody in it is not valid. Domains and mailboxes may be empty: that
   // removes everything.
@@ -183,10 +214,35 @@ function findProblem(config: MailConfig): string | undefined {
     return 'mail.config.ts needs at least one person under people. Add yourself.'
   }
 
+  // The app's hostname gets an Access application and a Worker route; mail
+  // for a domain goes to its apex.
+  if (Object.hasOwn(config.domains, config.app.hostname)) {
+    return `app.hostname cannot be the same as a mail domain (${config.app.hostname}). Use a subdomain such as mail.${config.app.hostname}.`
+  }
+
+  // The name is the sender name on mail, a header of one line.
+  for (const [key, person] of Object.entries(config.people)) {
+    if (person.name.trim() === '') {
+      return `Person "${key}" needs a name, for example name: 'Chris'.`
+    }
+
+    if (lineBreakPattern.test(person.name)) {
+      return `The name of person "${key}" must fit on one line.`
+    }
+
+    if ([...person.name].length > maxPersonNameLength) {
+      return `The name of person "${key}" is longer than ${maxPersonNameLength} characters. Shorten it.`
+    }
+  }
+
   for (const [domain, { mailboxes }] of Object.entries(config.domains)) {
     for (const [name, mailbox] of Object.entries(mailboxes)) {
       if (!mailboxNamePattern.test(name)) {
         return `Mailbox name "${name}" on ${domain} is not valid. Use lower-case letters, digits, dots, dashes or underscores.`
+      }
+
+      if (!isWellFormed(name)) {
+        return `Mailbox name "${name}" on ${domain} is not valid. ${badEnds}`
       }
 
       const seen = new Set<string>()
@@ -226,6 +282,10 @@ function findAppProblem(config: MailConfig): string | undefined {
       return `App name "${name}" is not valid. Use lower-case letters, digits and dashes.`
     }
 
+    if (!isWellFormed(name)) {
+      return `App name "${name}" is not valid. Start and end it with a letter or digit.`
+    }
+
     if (!Object.hasOwn(config.domains, app.domain)) {
       return `App ${name} uses the domain ${app.domain}, which is not under domains. Add the domain or fix the name.`
     }
@@ -237,6 +297,10 @@ function findAppProblem(config: MailConfig): string | undefined {
     for (const sender of app.senders) {
       if (!mailboxNamePattern.test(sender)) {
         return `Sender "${sender}" of app ${name} is not valid. Use lower-case letters, digits, dots, dashes or underscores.`
+      }
+
+      if (!isWellFormed(sender)) {
+        return `Sender "${sender}" of app ${name} is not valid. ${badEnds}`
       }
     }
 
