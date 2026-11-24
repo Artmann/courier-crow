@@ -11,6 +11,9 @@ export interface OutgoingMail {
   cc: readonly EmailAddress[]
   // An empty name sends the bare address.
   from: { address: EmailAddress; name: string }
+  // Extra headers. Only series mail has them (List-Unsubscribe).
+  headers?: Readonly<Record<string, string>>
+
   // Only mail sent by apps has HTML. People's mail is plain text.
   html?: string
   inReplyTo: string | null

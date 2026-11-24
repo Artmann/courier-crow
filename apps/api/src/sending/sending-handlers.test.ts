@@ -27,6 +27,7 @@ import { seedMail } from '../testing/seed-mail'
 import { makeWebHandler } from '../web-handler'
 import type { ApiServices } from '../web-handler'
 import { claimAndDeliver } from './deliver-mail'
+import { SeriesServicesWithoutKey } from '../testing/series-services'
 import { MailSenderRecording, SentMailLog } from './mail-sender'
 import { contentOf } from './outgoing-message'
 
@@ -41,6 +42,7 @@ const baseLayer = Layer.mergeAll(
   RawMailStoreMemory,
   ReadingQueries.layer,
   SendingQueries.layer,
+  SeriesServicesWithoutKey,
   ThreadRepository.layer,
   TransactionalQueries.layer
 ).pipe(Layer.provideMerge(TestDatabase))

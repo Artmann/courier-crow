@@ -25,6 +25,7 @@ import {
   StorageError
 } from '../storage/raw-mail-store'
 import { MailSenderRecording } from '../sending/mail-sender'
+import { SeriesServicesWithoutKey } from '../testing/series-services'
 import { IdentityFixed } from '../testing/identity-fixed'
 import { seedMail } from '../testing/seed-mail'
 import { makeWebHandler } from '../web-handler'
@@ -58,6 +59,7 @@ const baseLayer = Layer.mergeAll(
   RawMailStoreMemory,
   ReadingQueries.layer,
   SendingQueries.layer,
+  SeriesServicesWithoutKey,
   ThreadRepository.layer,
   TransactionalQueries.layer
 ).pipe(Layer.provideMerge(TestDatabase))

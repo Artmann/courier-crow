@@ -3,6 +3,7 @@ import { HttpApi } from 'effect/http-api'
 import { AdministrationApi } from './administration/administration-api'
 import { ReadingApi } from './reading/reading-api'
 import { SendingApi } from './sending/sending-api'
+import { SeriesApi } from './series/series-api'
 import { AppLogApi } from './transactional/app-log-api'
 import { TransactionalApi } from './transactional/transactional-api'
 
@@ -12,4 +13,5 @@ export class Api extends HttpApi.make('mailbox')
   .add(AppLogApi)
   .add(ReadingApi)
   .add(SendingApi)
+  .add(SeriesApi)
   .add(TransactionalApi) {}

@@ -67,6 +67,20 @@ export function formatDuration(milliseconds: number): string {
   return `${count} ${name}${count === 1 ? '' : 's'}`
 }
 
+// What the client and the API say about the key and the series name of an
+// enrolment.
+export const enrollmentMessages = {
+  keyTooLong: `The key is too long. Keep it to ${seriesLimits.keyLength} characters or fewer.`,
+  missingKey:
+    'Give every enrolment a key, for example onboarding-<user id>. It makes retries safe and lets you cancel it.',
+  missingSeries: "Name the series, for example series: 'onboarding'.",
+  seriesTooLong: `The series name is too long. Keep it to ${seriesLimits.nameLength} characters or fewer.`
+} as const
+
+export function keyReusedMessage(key: string): string {
+  return `key "${key}" was already used for a different enrolment. Use a new key.`
+}
+
 export function notADurationMessage(value: string): string {
   return `"${value}" is not a duration. Use minutes, hours or days, for example "3 days".`
 }

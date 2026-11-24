@@ -110,6 +110,91 @@ CREATE INDEX transactional_messages_by_age ON transactional_messages (created_at
 WHERE body_expired = 0;
 -- statement-breakpoint
 
+-- One row per person an app enrolled in a series. The row is written last,
+-- after the bodies and the steps: it is what makes an enrolment exist.
+-- Steps without their enrolment row are invisible and are cleaned up by the
+-- request that wrote them. domain is the app's domain at enrolment; the bodies
+-- are under series/<domain>/<id>/. ended_at is when the enrolment left
+-- active; its bodies are deleted 30 days later.
+CREATE TABLE enrollments (
+  id TEXT PRIMARY KEY,
+  app_name TEXT NOT NULL,
+  key TEXT NOT NULL,
+  series_name TEXT NOT NULL,
+  to_address TEXT NOT NULL,
+  domain TEXT NOT NULL,
+  -- SHA-256 of the series name, the recipient and every step, so a key used
+  -- again for a different enrolment is refused.
+  content_hash TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('active', 'cancelled', 'finished', 'unsubscribed')),
+  body_expired INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  ended_at TEXT,
+  UNIQUE (app_name, key)
+);
+-- statement-breakpoint
+
+CREATE INDEX enrollments_by_app ON enrollments (app_name, created_at DESC, id);
+-- statement-breakpoint
+
+CREATE INDEX enrollments_by_recipient ON enrollments (app_name, to_address);
+-- statement-breakpoint
+
+-- The enrolments whose bodies the daily run still has to delete.
+CREATE INDEX enrollments_ended ON enrollments (ended_at)
+WHERE body_expired = 0 AND ended_at IS NOT NULL;
+-- statement-breakpoint
+
+-- The mails of an enrolment. scheduled: waits for due_at. queued: the
+-- scheduler claimed it and is sending it; a step queued for more than 5
+-- minutes counts as failed and uncertain and is never sent again. skipped:
+-- the enrolment was cancelled or the person unsubscribed before it went out.
+CREATE TABLE enrollment_steps (
+  id TEXT PRIMARY KEY,
+  enrollment_id TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  due_at TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('failed', 'queued', 'scheduled', 'sent', 'skipped')),
+  outcome_uncertain INTEGER NOT NULL DEFAULT 0,
+  failure_reason TEXT,
+  provider_message_id TEXT,
+  queued_at TEXT,
+  sent_at TEXT,
+  UNIQUE (enrollment_id, position)
+);
+-- statement-breakpoint
+
+CREATE INDEX enrollment_steps_due ON enrollment_steps (due_at)
+WHERE state = 'scheduled';
+-- statement-breakpoint
+
+CREATE INDEX enrollment_steps_queued ON enrollment_steps (queued_at)
+WHERE state = 'queued';
+-- statement-breakpoint
+
+-- Addresses that unsubscribed from an app's series. Transactional mail still
+-- goes to them.
+CREATE TABLE suppressions (
+  app_name TEXT NOT NULL,
+  address TEXT NOT NULL,
+  reason TEXT NOT NULL CHECK (reason IN ('unsubscribed')),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (app_name, address)
+);
+-- statement-breakpoint
+
+-- One token per app and address, made before the first series mail to it.
+-- The token is 32 random bytes, base64url.
+CREATE TABLE unsubscribe_tokens (
+  token TEXT PRIMARY KEY,
+  app_name TEXT NOT NULL,
+  address TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (app_name, address)
+);
+-- statement-breakpoint
+
 CREATE TABLE threads (
   id TEXT PRIMARY KEY,
   mailbox_address TEXT NOT NULL,

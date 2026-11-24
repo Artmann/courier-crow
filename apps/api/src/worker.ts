@@ -10,6 +10,7 @@ import { appVersionLayer } from './app-version'
 import { DirectoryRepository } from './database/directory-repository'
 import { ReadingQueries } from './database/reading-queries'
 import { SendingQueries } from './database/sending-queries'
+import { SeriesQueries } from './database/series-queries'
 import { ThreadRepository } from './database/thread-repository'
 import { TransactionalQueries } from './database/transactional-queries'
 import { somethingWentWrongMessage } from './http-errors'
@@ -19,6 +20,7 @@ import { sweepAbandonedUploads } from './maintenance/sweep-uploads'
 import { handleEmail } from './receiving/handle-email'
 import type { IncomingEmail, MailServices } from './receiving/handle-email'
 import { MailSenderCloudflare } from './sending/mail-sender'
+import { SeriesSender } from './series/series-sender'
 import { RawMailStoreR2 } from './storage/raw-mail-store'
 import { makeWebHandler } from './web-handler'
 import type { ApiServices } from './web-handler'
@@ -36,6 +38,9 @@ export interface Environment {
   DATABASE: D1Database
   DEPLOY_CLIENT_ID: string
   MAIL_STORE: R2Bucket
+  // The Worker secret set with `mailbox set-secret RESEND_API_KEY`. Absent:
+  // series are refused and nothing is sent through Resend.
+  RESEND_API_KEY?: string
   SEND_EMAIL: SendEmail
 }
 
@@ -109,6 +114,8 @@ export const productionLayers: WorkerLayers = {
       RawMailStoreR2(environment.MAIL_STORE),
       ReadingQueries.layer,
       SendingQueries.layer,
+      SeriesQueries.layer,
+      SeriesSender.fromKey(environment.RESEND_API_KEY),
       ThreadRepository.layer,
       TransactionalQueries.layer
     ).pipe(Layer.provide(databaseLayer(environment)))

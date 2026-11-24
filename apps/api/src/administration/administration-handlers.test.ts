@@ -13,6 +13,7 @@ import { NotSignedIn } from '../http-errors'
 import { Identity } from '../identity/identity'
 import type { Caller } from '../identity/identity'
 import { MailSenderRecording } from '../sending/mail-sender'
+import { SeriesServicesWithoutKey } from '../testing/series-services'
 import { RawMailStore, RawMailStoreMemory } from '../storage/raw-mail-store'
 import { IdentityFixed } from '../testing/identity-fixed'
 import { seedMail } from '../testing/seed-mail'
@@ -45,6 +46,7 @@ const baseLayer = Layer.mergeAll(
   RawMailStoreMemory,
   ReadingQueries.layer,
   SendingQueries.layer,
+  SeriesServicesWithoutKey,
   ThreadRepository.layer,
   TransactionalQueries.layer
 ).pipe(Layer.provideMerge(TestDatabase))

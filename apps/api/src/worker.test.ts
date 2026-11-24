@@ -4,12 +4,14 @@ import { Effect, Layer, Option } from 'effect'
 import { DirectoryRepository } from './database/directory-repository'
 import { ReadingQueries } from './database/reading-queries'
 import { SendingQueries } from './database/sending-queries'
+import { SeriesQueries } from './database/series-queries'
 import { seedExampleDirectory, TestDatabase } from './database/test-database'
 import { ThreadRepository } from './database/thread-repository'
 import { TransactionalQueries } from './database/transactional-queries'
 import { NotSignedIn } from './http-errors'
 import { Identity } from './identity/identity'
 import { MailSenderRecording } from './sending/mail-sender'
+import { SeriesSenderMissing } from './series/series-sender'
 import {
   RawMailStore,
   RawMailStoreMemory,
@@ -33,6 +35,8 @@ const webLayer = Layer.mergeAll(
   RawMailStoreMemory,
   ReadingQueries.layer,
   SendingQueries.layer,
+  SeriesQueries.layer,
+  SeriesSenderMissing,
   ThreadRepository.layer,
   TransactionalQueries.layer
 ).pipe(Layer.provideMerge(TestDatabase), Layer.provideMerge(notSignedIn))

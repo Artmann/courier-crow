@@ -7,12 +7,15 @@ import { Api } from './api'
 import { DirectoryRepository } from './database/directory-repository'
 import { ReadingQueries } from './database/reading-queries'
 import { SendingQueries } from './database/sending-queries'
+import { SeriesQueries } from './database/series-queries'
 import { ThreadRepository } from './database/thread-repository'
 import { TransactionalQueries } from './database/transactional-queries'
 import { Identity } from './identity/identity'
 import { ReadingHandlers } from './reading/reading-handlers'
 import { MailSender } from './sending/mail-sender'
 import { SendingHandlers } from './sending/sending-handlers'
+import { SeriesHandlers } from './series/series-handlers'
+import { SeriesSender } from './series/series-sender'
 import { RawMailStore } from './storage/raw-mail-store'
 import { AppLogHandlers } from './transactional/app-log-handlers'
 import { TransactionalHandlers } from './transactional/transactional-handlers'
@@ -25,6 +28,8 @@ export type ApiServices =
   | RawMailStore
   | ReadingQueries
   | SendingQueries
+  | SeriesQueries
+  | SeriesSender
   | ThreadRepository
   | TransactionalQueries
 
@@ -65,6 +70,7 @@ export function makeWebHandler<Failure>(
     Layer.provide(AppLogHandlers),
     Layer.provide(ReadingHandlers),
     Layer.provide(SendingHandlers),
+    Layer.provide(SeriesHandlers),
     Layer.provide(TransactionalHandlers),
     Layer.provide(services)
   )

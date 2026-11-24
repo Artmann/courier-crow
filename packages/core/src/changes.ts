@@ -21,6 +21,8 @@ export const AppSeriesSettings = Schema.Struct({
   )
 })
 
+export type AppSeriesSettings = typeof AppSeriesSettings.Type
+
 export const SeriesProviderName = Schema.Literal('resend')
 
 export const CurrentState = Schema.Struct({

@@ -12,6 +12,7 @@ import { TransactionalQueries } from '../database/transactional-queries'
 import { AccessKeys, IdentityAccessWithKeys } from '../identity/access-jwt'
 import type { Caller } from '../identity/identity'
 import { MailSenderRecording, SentMailLog } from '../sending/mail-sender'
+import { SeriesServicesWithoutKey } from '../testing/series-services'
 import { RawMailStore, RawMailStoreMemory } from '../storage/raw-mail-store'
 import { IdentityFixed } from '../testing/identity-fixed'
 import { makeWebHandler } from '../web-handler'
@@ -30,6 +31,7 @@ const baseLayer = Layer.mergeAll(
   RawMailStoreMemory,
   ReadingQueries.layer,
   SendingQueries.layer,
+  SeriesServicesWithoutKey,
   ThreadRepository.layer,
   TransactionalQueries.layer
 ).pipe(Layer.provideMerge(TestDatabase))
