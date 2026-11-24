@@ -104,7 +104,7 @@ const result = await mail.send({
 
 ### API (`apps/api`)
 
-- Identity gains a third caller: `SendingApp { name }`, a service token whose client id matches an app row. `DeployClient` and `Person` are unchanged.
+- Identity gains two callers: `SendingApp { name }`, a service token whose client id matches an app row, and `UnknownClient`, a valid service token that is neither the deploy command's nor an app's, which every endpoint refuses with 403. `DeployClient` and `Person` are unchanged.
 - `POST /api/transactional/messages` (caller must be a `SendingApp`):
   body `{ allowDuplicate?, from, html, idempotencyKey, replyTo?, subject, templateName, text, to }`.
   - `from` must be `<sender>@<app domain>` for a sender listed for that app, else 422.
@@ -115,14 +115,14 @@ const result = await mail.send({
 - `GET /api/transactional/messages/:id` (the same app): the stored row.
 - Log for people: `GET /api/apps` (apps the person may view) and `GET /api/apps/:name/messages?cursor&state&search` (50 per page, newest first, search on recipient and subject), `GET /api/apps/:name/messages/:id` (row plus the stored HTML and text if still kept).
 - Admin: `CurrentState` and `Change` gain apps: `AddApp`, `RemoveApp`, `SetAppSenders`, `SetAppViewers`, `SetAppClient` (which service-token client id the app uses).
-- Retention: the daily scheduled handler deletes stored bodies older than 30 days and marks the row's body as expired. Rows are kept.
+- Retention: the daily scheduled handler deletes stored bodies 30 days after they were last written (a retry writes them again), at most 500 a day, and marks the row's body as expired. Rows are kept.
 - Removing an app from config deletes its client id (it can no longer send). Removing an app keeps its log rows; they are visible again if the app is added back under the same name.
 
 ### CLI (`packages/cli`)
 
 - `planChanges` and `renderPlan` learn apps: `+ add app shop (sends as no-reply@acme.dev, receipts@acme.dev)`, `~ change senders of shop`, `- remove app shop (its log is kept)`.
 - `deploy` creates one Access service token per new app (`mailbox app <name> <hostname>`), adds it to a non-identity Access policy `Mailbox apps`, tells the API the client id, and prints the three environment lines once. The secret is not stored anywhere by the CLI.
-- `mailbox rotate-app-secret <name>`: creates a new token, switches the app to it, deletes the old one, prints the new values. Asks for confirmation.
+- `mailbox rotate-app-secret <name>`: creates a new token, adds it to the `Mailbox apps` policy beside the old one, switches the app to it, prints the new values, then takes the old token out of the policy and deletes it (a failure there is only a warning). A failure at any step leaves the app able to send with the old secret or the printed new one. Asks for confirmation.
 - A domain used by an app must have sending set up; if sending is not onboarded, the plan says so next to the app.
 
 ### Web (`apps/web`)
@@ -155,3 +155,26 @@ const result = await mail.send({
 - Web tests for the log list, filters, details and the expired-body state.
 - An example app under `examples/shop` (a ten-line Bun script and one React Email template) that the README points to.
 - Not verified: anything against real Cloudflare. Added to the spike list: a service token in a second non-identity policy; the size limit of `send_email` HTML bodies.
+
+## Changes made while building
+
+- `UnknownClient` is a caller of its own, refused with 403 and `These credentials are not in use. ...`: a removed app or a rotated-away secret otherwise got a message meant for people.
+- When saving an app's client id fails, deploy reads the state again and prints the credentials if the save did land: a lost answer otherwise left the app on a token whose secret was never shown.
+- Rotate adds the new token before it removes the old one and deletes the old token last, as a warning on failure: a failure at any step left the app without a working secret.
+- Rotate says `Could not confirm that the new credentials of <app> were saved. ...` when neither the save nor the check answered, and keeps `The current secret still works.` for a definite failure: the old message could be false.
+- Deploy's message for a lost save names the app: `Could not save the credentials of <app>. Run deploy again. If it prints no credentials for <app>, run mailbox rotate-app-secret <app>.`
+- The daily jobs run each in its own error boundary and the run fails at the end: one failed job skipped the rest.
+- The client returns an uncertain result when reading the answer fails, and throws for a 2xx that is not Mailbox's JSON: it threw on a network failure.
+- Outcome writes are bound to their claim (`queued_at`), for app mail and for mailbox mail: a stalled attempt could overwrite a later one.
+- A retry that writes the bodies again resets `body_expired` and sets `body_written_at`, which the expiry respects: a body could be marked expired while it was stored.
+- Tokens named for an app of this deployment that no app uses are shown as `- delete unused credentials of <app>` and deleted: a removed app or a failed clean-up left them.
+- The client refuses a `MAILBOX_URL` that is not `https://` (except `localhost`) or has a path: a typo could send the secret in clear text or to the wrong place.
+- The R2 writes of one send share one 20 second timeout, so a request stays under the client's 90 seconds.
+- `MailClientError` has the HTTP `status`, and the README says to always pass `templateName`: a minified build can rename a component, which changes the content hash.
+- One address pattern for every caller refuses control characters, `< > , ; "`, dots at the ends or twice in a row, zero-width, bidirectional and soft-hyphen characters: an address could look like another one or break a header.
+- App names are at most 100 characters and sender names follow the mailbox-name rule, at most 64; an address over 254 characters is refused in the config.
+- A changed domain shows `~ move <app> to <domain>`, and a changed `app.hostname` shows `~ give <app> new credentials (the app moved to <hostname>)`: the new Access application lets no old token through.
+- The Access application update sends only the writable fields, without `policies`, ids, `aud`, timestamps or the SCIM, OAuth and MFA settings: writing back the whole record could be refused or change the policies.
+- An empty `email` claim counts as none: service tokens may carry one.
+- Stored addresses are read leniently: a stricter pattern must not make stored mail unreadable.
+- The config refuses entries whose prototype was changed with a `__proto__` key: such an entry was dropped without a word.

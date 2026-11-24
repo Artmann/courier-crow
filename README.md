@@ -4,6 +4,10 @@
 
 Mailbox is a shared inbox for your side projects that runs in your own Cloudflare account. You list your domains, mailboxes, people and apps in one file, `mail.config.ts`, and one command sets up receiving, sending, sign-in, storage and the web app. Your people read and answer mail in the browser, and your apps send transactional mail through it; it is not a mail server, so there is no IMAP, POP or SMTP.
 
+## Project status
+
+Mailbox is built and tested locally and in CI. It has never been deployed to a real Cloudflare account yet, so parts of it rest on Cloudflare's and Resend's documentation only. The open questions are listed in `docs/superpowers/specs/2026-11-23-mailbox-design.md`, under "Open questions for the Cloudflare spike".
+
 ## What you need before you start
 
 What it costs: receiving mail with Cloudflare Email Routing is free. Sending needs the Workers Paid plan ($5 a month). That plan includes a sending quota (3,000 messages a month when this was written; check Cloudflare's pricing page), and messages past it are billed by Cloudflare. Cloudflare Access, which handles sign-in, is free for up to 50 people. D1 and R2 storage fit in the included amounts for a few mailboxes.
@@ -52,7 +56,7 @@ The CLI reads both from the environment, as `CLOUDFLARE_API_TOKEN` and `CLOUDFLA
 ### 1. Build Mailbox
 
 ```bash
-git clone <this repository> mailbox
+git clone https://github.com/Artmann/mailbox-next mailbox
 cd mailbox
 bun install
 bun run build
@@ -162,7 +166,7 @@ The first deploy creates, in your account:
 
 - a D1 database `mailbox` and an R2 bucket `mailbox`, which hold all mail;
 - a Cloudflare Access application on `app.hostname`, with a policy that allows exactly your people and a service token the CLI uses to reach the app;
-- a Worker `mailbox` on `app.hostname` that serves the web app and its API, receives mail, and once a day deletes uploads that no draft used and the stored content of app mail older than 30 days;
+- a Worker `mailbox` on `app.hostname` that serves the web app and its API and receives mail. Every 5 minutes it sends the series steps that are due. Once a day, at 03:00 UTC, it deletes uploads that no draft used for 24 hours and the stored content of app mail and of ended series enrolments after 30 days, removes what unsaved series enrolments and unsaved messages left behind, finishes enrolments with no step left, and finishes the save of any message that stopped halfway (more than an hour ago), so its conversation, its counts and its contact are right. Each job does a bounded amount per day;
 - for each domain: Email Routing with its MX and SPF records, a catch-all rule that sends all mail to the Worker, and the sending setup with its DKIM records;
 - your domains, mailboxes and people in the app.
 
@@ -213,7 +217,7 @@ Reply opens a form under the conversation, addressed to the sender (or to the me
 
 ### Drafts
 
-What you type is saved as a draft as you go. Drafts are shared: everyone in the mailbox sees them in the conversation, can open them with Edit draft, send them or discard them. The person who presses Send is the sender. Close keeps the draft; Discard deletes it, after asking when it has text or an attachment. If a save fails, the app keeps your text in the browser tab and offers Reopen draft and Discard.
+What you type is saved as a draft as you go. Drafts are shared: everyone in the mailbox sees them in the conversation, can open them with Edit draft, send them or discard them. The person who presses Send is the sender. Close keeps the draft; Discard deletes it, after asking when it has text or an attachment. If a save fails, the app keeps your text in the browser tab and offers Reopen draft and Discard. A tab keeps up to 10 such drafts and, apart from them, up to 10 contact notes.
 
 ### What Sent means
 
@@ -240,7 +244,7 @@ Edit `mail.config.ts`, run `bunx mailbox plan` to check, then `bunx mailbox depl
 - Remove a mailbox: remove it from the config. It is archived, never deleted. Its mail stays readable for its people. Put it back in the config to restore it.
 - Remove a domain: it stops receiving mail (the catch-all rule is removed) and its mailboxes are archived with their mail.
 - A domain that already has mail set up elsewhere: if it has MX records or Email Routing rules that Mailbox did not create, plan and deploy stop and list them. Run `bunx mailbox deploy --take-over` to replace exactly the records and rules the plan shows; it stops if new ones appear while you confirm. Mail from the old provider is not imported.
-- Move to a new hostname: change `app.hostname` and run `bunx mailbox deploy --take-over`. Deploy sets up Access and the Worker on the new hostname, gives every app new credentials (`~ apps get new credentials (the app moves to <hostname>)`), and then removes what Mailbox made for the old hostname: its Access application, its deploy service token and the `mailbox app <name> <old hostname>` tokens. The plan lists each of them with a `-` line first. Access applications and tokens without Mailbox's names are never touched. `--take-over` also replaces a Worker named `mailbox` that is not a Mailbox app.
+- Move to a new hostname: change `app.hostname` and run `bunx mailbox deploy --take-over`. Deploy sets up Access and the Worker on the new hostname, gives every app new credentials (`~ apps get new credentials (the app moves to <hostname>)`), and then removes what Mailbox made for the old hostname: its Access application, its deploy service token and the `mailbox app <name> <old hostname>` tokens. The plan lists each of them with a `-` line first. Access applications and tokens without Mailbox's names are never touched. If a move stops halfway, the next `bunx mailbox deploy` finishes it: once the app answers at the new hostname, deploy also plans to remove the deploy and app tokens and the `Mailbox` Access applications that are named for another hostname, with the same `-` lines. `--take-over` also replaces a Worker named `mailbox` that is not a Mailbox app.
 
 ## Deleting mail
 
@@ -392,7 +396,7 @@ A series is a few mails that go out over days to one person, for example a welco
 
    `from` must be one of the app's senders. An app with `series` needs `series: { provider: 'resend' }`.
 
-3. Deploy. The plan shows `+ send series through Resend`, a line for each app's series, and `+ open the unsubscribe page at mail.acme.dev/u/ to everyone`: deploy adds a second Access application for `mail.acme.dev/u/*` with a bypass policy, because the people who get your mail are not signed in. Nothing else of the app is open. When no app has series any more, deploy removes it.
+3. Deploy. The plan shows `+ send series through Resend`, a line for each app's series, and `+ open the unsubscribe page at mail.acme.dev/u/ to everyone`: deploy adds a second Access application for `mail.acme.dev/u/*` with a bypass policy, because the people who get your mail are not signed in. Nothing else of the app is open. Every deploy checks that this application covers `mail.acme.dev/u/*` and nothing more. If it covers more (for example after someone changed it in the Cloudflare dashboard), the plan shows `- remove the open-to-everyone rule of the unsubscribe page at mail.acme.dev/u/ (its application covers …)`, and deploy removes that rule and stops with `The unsubscribe page application covered more than /u/. Its open-to-everyone rule was removed. Run deploy again to recreate it.` When no app has series any more, deploy keeps the page open while mail already sent links to it (`~ keep the unsubscribe page open until <date> (mail already sent links to it)`), and removes it after that.
 
 4. Store the key once:
 
@@ -427,13 +431,13 @@ await mail.cancelEnrollment(`onboarding-${user.id}`)
 
 ### What recipients see
 
-Steps go out every 5 minutes: a step is at most about 5 minutes late. The steps of one enrolment go out in order, one per run, so a step that is held back holds the later ones too. A step more than 7 days late (after a long outage) is skipped with `too late to send`; a later step still goes out on its own time. Time series spent paused (no key, a refused key, a used-up quota) does not count: those steps go out when the pause ends. A missing-key pause ends on the first run after `mailbox set-secret RESEND_API_KEY`; the others end with the first mail that goes out. Every mail has a footer with your postal address and an `Unsubscribe` link, and the headers `List-Unsubscribe` (the page and an `unsubscribe+…@acme.dev` address) and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`, so mail programs show their own unsubscribe button.
+Steps go out every 5 minutes: a step is at most about 5 minutes late. The steps of one enrolment go out in order, one per run, so a step that is held back holds the later ones too. A step more than 7 days late (after a long outage) is skipped with `too late to send`; a later step still goes out on its own time. Time series spend paused (no key, a refused key, a used-up quota, a 429 that Mailbox cannot read) does not count toward the 7 days: a step due during the pause is late only from the moment the pause ended, and a step due before it is late by the time before the pause plus the time since. So a step that was already more than 7 days late when the pause began is still skipped. A missing-key pause ends on the first run after `mailbox set-secret RESEND_API_KEY`; the others end with the first mail that goes out. Any pause also ends at the start of a run when no active enrolment has a step left to send. While series are paused, the app's Series tab says `Series are paused: <reason>. Nothing is lost; steps go out when this is fixed.` Every mail has a footer with your postal address and an `Unsubscribe` link, and the headers `List-Unsubscribe` (the page and an `unsubscribe+…@acme.dev` address) and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`, so mail programs show their own unsubscribe button.
 
 The link opens a small page on `mail.acme.dev/u/…` that asks `Unsubscribe kim@example.com from shop mail?` with one button. After the button, or a one-click unsubscribe from the mail program, or a mail to the unsubscribe address, it says `You are unsubscribed. You will still get mail about your account.` An unsubscribe stops every series of that app for that address. It does not stop transactional mail: a password reset still arrives. Enrolling an address that unsubscribed is accepted, but the enrolment is `unsubscribed` and nothing is sent, so your app does not need to know.
 
 ### In the web app
 
-The app's page has three tabs. **Sent** is the log. **Series** lists the enrolments with recipient, series, state (Active, Finished, Cancelled, Unsubscribed) and the time of the next step; an enrolment opens with each step's time, state and stored content. A step that failed says why; a failed step is not tried again, and the series goes on with the next step. The exception is Resend's rate limit: such a step goes back to scheduled 15 minutes later, up to 5 times, and fails only after that, and the run stops there. A used-up daily or monthly quota pauses series instead (`Resend's sending quota is used up`): no step is used up, and they go out once Resend takes mail again. A step whose outcome is not known shows `May have been sent` and is never sent again. **Unsubscribed** lists the addresses that unsubscribed, with **Allow again** behind the question `Only do this if the person asked to get these mails again.` Mailbox records who allowed an address again.
+The app's page has three tabs. **Sent** is the log. **Series** lists the enrolments with recipient, series, state (Active, Finished, Cancelled, Unsubscribed) and the time of the next step; an enrolment opens with each step's time, state and stored content. A step that failed says why; a failed step is not tried again, and the series goes on with the next step. The exception is Resend's rate limit (a 429 whose answer names `rate_limit_exceeded`): such a step goes back to scheduled 15 minutes later, up to 5 times, and fails only after that, and the run stops there. A used-up daily or monthly quota pauses series instead (`Resend's sending quota is used up`), and so does any other 429 (`Resend is refusing sends (HTTP 429)`): no step is used up, and they go out once Resend takes mail again. A step whose outcome is not known shows `May have been sent` and is never sent again. **Unsubscribed** lists the addresses that unsubscribed, with **Allow again** behind the question `Only do this if the person asked to get these mails again.` Mailbox records who allowed an address again.
 
 The stored content of an enrolment is deleted 30 days after it finished, was cancelled or was unsubscribed. The rows stay.
 
@@ -453,7 +457,7 @@ In the sidebar, the open mailbox has two pages under its name: **Contacts** and 
 
 ### Snippets
 
-A snippet is a saved piece of text, such as an opener or an answer you give often. Add, change and delete them on the **Snippets** page. A name is at most 60 characters and unique in the mailbox: `Intro` and `intro` are the same name, and so are `Follow up` and `Follow   up` (runs of spaces become one). The text is at most 10,000 characters.
+A snippet is a saved piece of text, such as an opener or an answer you give often. Add, change and delete them on the **Snippets** page. A name is at most 60 characters and unique in the mailbox: `Intro` and `intro` are the same name, also for letters outside ASCII (`Éclair` and `éclair`), and so are `Follow up` and `Follow   up` (runs of spaces become one). Names are compared in Unicode's NFKC form, so an accented letter typed as one character or as a letter plus an accent is the same, and so are the `ﬁ` ligature and `fi`. The text is at most 10,000 characters.
 
 In a mail, type `/` at the start of a line, or press the **Snippets** button under the text. A list opens; type to narrow it, move with the arrow keys, press Enter to insert the snippet and Escape to close the list. A `/` that opened the list is replaced by the snippet.
 
@@ -471,15 +475,15 @@ A contact's page has the status, a note (at most 2,000 characters, saved two sec
 
 ### Statuses
 
-A status is one of `No status`, `Contacted`, `Replied`, `Interested`, `Not interested` and `Customer`. You set it. One change is made for you: when mail arrives from someone whose status is `Contacted`, it becomes `Replied`. An automatic reply, such as an out-of-office message (`Auto-Submitted`, or `Precedence: bulk`, `junk`, `list` or `auto_reply`), does not count; it shows `Automatic reply` in the thread. Mailbox never changes any other status.
+A status is one of `No status`, `Contacted`, `Replied`, `Interested`, `Not interested` and `Customer`. You set it. One change is made for you: when mail arrives from someone whose status is `Contacted`, it becomes `Replied`. An automatic reply, such as an out-of-office message (`Auto-Submitted` with any value but `no`, or `Precedence: auto_reply`), does not count; it shows `Automatic reply` in the thread. List or bulk mail (`Precedence: bulk`, `junk` or `list` alone) shows `List mail` and does count, because a person can answer through a list. Mailbox never changes any other status.
 
 ### Waiting for a reply
 
-The filters at the top of the Contacts page are **All contacts**, **Waiting for reply**, **Wrote back** and one per status. **Waiting for reply** lists the contacts whose last mail was yours and is older than the number of days you choose (5 unless you change it): your follow-up list. **Wrote back** lists the people you wrote to first who have written back, whatever their status; the **Replied** filter lists the status. You can also search names and addresses. The filter and the search are part of the page's address, so you can bookmark them.
+The filters at the top of the Contacts page are **All contacts**, **Waiting for reply**, **Wrote back** and one per status. **Waiting for reply** lists the contacts whose last mail was yours and is older than the number of days you choose (5 unless you change it): your follow-up list. **Wrote back** lists the people you wrote to first who have written back, whatever their status; the **Replied** filter lists the status. An automatic reply from someone, such as an out-of-office message, is not them writing back: it does not put them under **Wrote back**, and it does not take them off **Waiting for reply**. You can also search names and addresses. The filter and the search are part of the page's address, so you can bookmark them.
 
 ### Export
 
-**Export CSV** downloads the contacts the page shows, with the same filter and search, as a CSV file in UTF-8 that spreadsheets open with accents intact. A cell that starts with `=`, `+`, `-` or `@` gets a `'` in front, so a spreadsheet does not run it as a formula. An export holds at most 10,000 contacts; a larger list asks you to narrow it first.
+**Export CSV** downloads the contacts the page shows, with the same filter and search, as a CSV file in UTF-8 that spreadsheets open with accents intact. A cell that starts with `=`, `+`, `-` or `@` gets a `'` in front, so a spreadsheet does not run it as a formula. An export holds at most 10,000 contacts; a larger list asks you to narrow it first. The export is taken as of the moment it starts: mail that comes in while it downloads is not in it, so no contact is left out or listed twice.
 
 ### What is stored about people
 
@@ -487,7 +491,7 @@ For every outside address, Mailbox keeps what the mail itself holds (the address
 
 To remove what you noted about one person, open their contact page, set the status to `No status` and clear the note. The mail with them stays, so they stay in the list; only purging the mailbox removes the mail.
 
-When two people change the same note or snippet at once, the second save is refused with `Someone else changed this while you were editing. Reload to see their version, then make your change again.` Your text stays in the field so you can copy it before you reload.
+When two people change the same note or snippet at once, the second save is refused with `Someone else changed this while you were editing. Reload to see their version, then make your change again.` Your text stays in the field so you can copy it before you reload. For a note, the message stays too, and nothing more is saved, also as you type on, until you reload the page.
 
 ### The volume notice
 
@@ -517,6 +521,8 @@ When a mailbox has written to 20 or more new addresses today (UTC), compose show
 | `shop is not set up for series. ...` | Add `series: { from, postalAddress }` to the app and deploy. |
 | `The mailbox app is not deployed yet, so it has nowhere to keep the key. ...` | Run deploy first, then set-secret. |
 | A series step `failed` with Resend's message, for example that the domain is not verified | Fix it in Resend. The failed step is not sent again; later steps go out. |
+| `Series are paused: <reason>. ...` on the app's Series tab | Fix what the reason names (the key, the domain in Resend, the quota). Nothing is lost: the steps go out once a mail is sent again. |
+| `The unsubscribe page application covered more than /u/. Its open-to-everyone rule was removed. Run deploy again to recreate it.` | Someone widened the `<hostname>/u/*` Access application in Cloudflare. Delete that application, or set it back to `<hostname>/u/*` only, then run deploy again. While it covers more, deploy stops with `Cloudflare did not create the unsubscribe page as a path-only application ...` and opens nothing. |
 
 ## Known gaps
 
@@ -543,7 +549,7 @@ The repository is a Bun workspace:
 - `apps/api`: the Cloudflare Worker: receiving, reading, sending, sign-in checks, the admin endpoints for the CLI, D1 and R2 storage.
 - `apps/web`: the React web app.
 - `packages/ui`: shared React components.
-- `packages/cli`: the `mailbox` command (`plan`, `deploy`, `purge`, `rotate-app-secret`).
+- `packages/cli`: the `mailbox` command (`plan`, `deploy`, `purge`, `rotate-app-secret`, `set-secret`).
 - `packages/client`: `@mailbox/client`, the library apps send transactional mail with. No Effect, plain `fetch`.
 - `examples/shop`: a small app that sends a React Email template with the client. It is type-checked with the rest, not run.
 - `docs/superpowers/specs/`: the design.

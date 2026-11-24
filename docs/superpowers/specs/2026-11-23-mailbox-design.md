@@ -4,7 +4,7 @@
 
 Email is a recurring hurdle for side projects. Each project needs mailboxes, transactional mail and some outreach, and the usual answer is several paid services (Google Workspace per seat, a transactional provider, a mailbox API). The goal is a TypeScript library, in the style of SST or Alchemy, where one repo declares domains, mailboxes, people, templates and sequences, and a `deploy` command makes it real in the owner's own Cloudflare account for about $5 a month.
 
-This document is the design for the whole product and the scope for the first slice. Slice 1 is built on the branch `mailboxes-slice-1`, but it has not run against a real Cloudflare account yet: the spike (Build order, step 0) is still open, and its questions are listed under "Open questions for the Cloudflare spike". Where building changed the design, the text below says what was built, and "Changes made while building" at the end lists each change with its reason.
+This document is the design for the whole product and the scope for the first slice. All four slices are built on `main`, but nothing has run against a real Cloudflare account yet: the spike (Build order, step 0) is still open, and its questions are listed under "Open questions for the Cloudflare spike". Where building changed the design, the text below says what was built, and "Changes made while building" at the end lists each change with its reason.
 
 ## Decisions made with Chris
 
@@ -59,12 +59,14 @@ This document is the design for the whole product and the scope for the first sl
 
 ## Slices
 
-1. **Foundation and mailboxes** (this plan). Built.
-2. **Transactional:** templates in code (React Email), send API, typed client (`mail.send('reset-password', { to, data })`), delivery log. Built; its design is `2026-11-24-transactional-design.md`. The client takes the rendered template (`template: <ResetPassword … />`) instead of a template name and data, because the templates live in the app's code.
-3. **Series:** timed sequences on Cloudflare Workflows, `mail.track(user, 'signed-up')`, unsubscribe, optional second provider (Resend or SES) per domain.
-4. **Outreach helpers:** saved snippets, record of who was contacted. Built; its design is `2026-11-24-outreach-design.md`.
+All four slices are built and tested locally and in CI. None has run against a real Cloudflare account yet.
 
-Each later slice gets its own design pass.
+1. **Foundation and mailboxes:** built. Mailboxes on your domains, read and answered in the web app, set up by `mailbox deploy`. The design is this document.
+2. **Transactional:** built. Apps send mail rendered from their own templates through `@mailbox/client`, with a log per app. The design is [2026-11-24-transactional-design.md](2026-11-24-transactional-design.md).
+3. **Series:** built. Timed mails to one person through Resend, sent by a Cron Trigger every 5 minutes, with unsubscribe. The design is [2026-11-24-series-design.md](2026-11-24-series-design.md).
+4. **Outreach helpers:** built. Saved snippets and a contact list with a status and a note per person, worked out from the stored mail. The design is [2026-11-24-outreach-design.md](2026-11-24-outreach-design.md).
+
+Each later slice got its own design pass.
 
 ## Slice 1 design
 
@@ -135,7 +137,7 @@ SPF, DKIM and DMARC results are read only from the `Authentication-Results` head
 
 ### Storage without transactions
 
-D1 has no transactions. Every write path is ordered so a failure at any step leaves nothing visible that is wrong, and running it again completes it. For a message: raw bytes in R2, then the thread row (invisible until it has a message), then the attachment rows, then the message row, which is the commit marker. Every read needs a message row. The thread's time and flags are updated last, and a flag on the message row says whether that happened, so a retry or a duplicate delivery finishes it. Header values that are stored are capped (subject 1000 characters, 200 recipients, 50 references, sender name, `In-Reply-To`, authentication results, a failure reason and the provider's message id 998 characters, an attachment's filename and content type 255, text and HTML 500 KB; an address longer than 254 characters is not an address) so a row stays under D1's row limit.
+D1 has no transactions. Every write path is ordered so a failure at any step leaves nothing visible that is wrong, and running it again completes it. For a message: raw bytes in R2, then the thread row (invisible until it has a message), then the attachment rows, then the message row, which is the commit marker. Every read needs a message row. The thread's time and flags are updated last, and a flag on the message row says whether that happened, so a retry or a duplicate delivery finishes it. A save that nothing retries (the outcome of a send) is finished by the daily run, at most 500 a day, once it is an hour old. The comment at the top of `apps/api/src/database/thread-repository.ts` has the full order. Header values that are stored are capped (subject 1000 characters, 200 recipients, 50 references, sender name, `In-Reply-To`, authentication results, a failure reason and the provider's message id 998 characters, an attachment's filename and content type 255, text and HTML 500 KB; an address longer than 254 characters is not an address) so a row stays under D1's row limit.
 
 Mail rows are deleted in five places only, and `deploy` is not one of them:
 
@@ -198,7 +200,7 @@ HTML mail is prepared in the page, because the frame runs no scripts, in layers:
 
 Remote images stay blocked until the reader allows them.
 
-Text that could not be saved (the last save failed, or the session expired and the page reloads) is kept in `sessionStorage`, at most 10 entries, and offered again with Reopen draft and Discard. In an archived mailbox it is shown read-only, to be copied, with Discard. A From mailbox that is archived while the form is open stays shown as `(archived)` and Send is disabled.
+Text that could not be saved (the last save failed, or the session expired and the page reloads) is kept in `sessionStorage`, at most 10 drafts and, apart from them, 10 contact notes, and offered again with Reopen draft and Discard. In an archived mailbox it is shown read-only, to be copied, with Discard. A From mailbox that is archived while the form is open stays shown as `(archived)` and Send is disabled.
 
 ### `mailbox plan` and `mailbox deploy` (`packages/cli`)
 
@@ -292,32 +294,73 @@ Before step 1, save this design to `docs/superpowers/specs/2026-11-23-mailbox-de
 
 ## Open questions for the Cloudflare spike
 
-Collected while building. Each is answered on a spare domain before the first real deploy, and the answer goes back into this document.
+Collected while building, from all four designs and the build log. Each is answered on a spare domain before the first real deploy, and the answer goes back into this document. For each: what in the code depends on the answer, and what to change if the answer is "no".
 
-1. Can one Worker both receive (`email()`) and send (`send_email`)?
-2. What does the sending server see when `email()` throws? Does it retry? (Storage failures throw today.)
-3. Can a sending domain be onboarded through the API, and does `GET /email/sending/subdomains` name the apex as the domain? If not, `OnboardSending` repeats on every plan and "a second plan shows no changes" fails.
-4. Can bounce or delivery events be read through an API or binding?
-5. Can Access applications and per-application policies be managed through the API as the CLI does it?
-6. Does Access accept an allow policy with an empty include?
-7. What SameSite value does `CF_Authorization` have by default, and does `same_site_cookie_attribute: 'lax'` take effect?
-8. The real authserv-id of Email Routing's `Authentication-Results` header (the value for `AUTHENTICATION_HOST`). Does Cloudflare strip a sender-supplied header that names that id, or put its own above it? Send a forged one and inspect the raw message.
-9. Does `send_email` accept `In-Reply-To` and `References`, `Uint8Array` attachment content, and what is the format of the returned `messageId`? What are the real error codes for the daily limit and the rate limit?
-10. What is the longest `References` header `send_email` accepts?
-11. The Email Routing MX host names; the token permissions that are actually needed (DNS read); what routing and catch-all reads return on a zone that never enabled Email Routing.
-12. The real Cloudflare error codes for an invalid token and for a missing permission.
-13. Does Workers static assets apply `_headers`? Check with `curl -I` after the first deploy.
-14. Do the D1 FTS5 triggers run under `wrangler d1 migrations apply`, and survive an export and import?
-15. Does the Workers Free CPU limit let `email()` hash and parse a 5 to 25 MiB message? The Workers Paid message says receiving works without it.
-16. `PUT /access/apps/:app` has no partial form. Does it keep settings that are not in the body (for example identity providers chosen by hand), or reset them? Deploy sends the same body it creates the application with.
-17. (Slice 2) Does Access let a service token through when it is in a second non-identity policy (`Mailbox apps`) beside the deploy token's own policy, and is `common_name` in its JWT the token's client id?
-18. (Slice 2) How large an HTML body does `send_email` accept? The API takes up to 500 KB of HTML and 500 KB of text per message.
-19. (Slice 3) Resend's real answers to `POST https://api.resend.com/emails`: the success body (`{ id }`), the error body (`{ statusCode, name, message }`), and which status a quota, a rate limit, an unverified domain and an invalid key give. The sender treats 4xx as definite, 429 as definite with the limit's reason, 5xx and network errors as uncertain. Does Resend send the `List-Unsubscribe` and `List-Unsubscribe-Post` headers we pass unchanged? What is its default rate limit per second (the scheduler pauses 600 ms between sends)?
-20. (Slice 3) Does an Access application on `mail.acme.dev/u/*` with a `bypass` policy (`include: [{ everyone: {} }]`) win over the app's own application on `mail.acme.dev`, so recipients reach the unsubscribe page and its one-click POST without signing in, while every other path still needs Access? Does `GET /access/apps?domain=mail.acme.dev/u/*&exact=true` find it?
-21. (Slice 3) Does `wrangler secret put RESEND_API_KEY --name mailbox` with the value on stdin (not a TTY) store the secret on the deployed Worker without a prompt, from an empty folder? Does the Worker see it as `env.RESEND_API_KEY` at once, also in the scheduled handler?
-22. `PUT /access/apps/:app` with only the writable fields and no `policies`: does Cloudflare keep the policies that are attached (the people, deploy and apps policies), and does it accept the body without `id`, `aud` and timestamps?
-23. Which claims does the Access JWT of a service token carry: is `common_name` the client id, is `email` absent or an empty string, and is there a `sub`? The Worker treats an empty `email` as none.
-24. `PUT /access/apps/:app` without `scim_config`, `oauth_configuration` and `mfa_config`: does Cloudflare keep the SCIM, OAuth and MFA settings an application already has, or clear them? Deploy leaves them out because they hold secrets or a shape a read does not give back as written.
+### Receiving
+
+1. What does the sending server see when `email()` throws, and does it retry later? Depends: `handle-email.ts` throws when R2 or D1 fails, so the sender tries again. If not: reject with a temporary error instead of throwing, or keep the raw message somewhere first.
+2. What is the real authserv-id of Email Routing's `Authentication-Results` header (the value for `AUTHENTICATION_HOST`), and does Cloudflare strip a forged header with that id or put its own above it? Send a forged one and inspect the raw message. Depends: `readAuthentication` in `parse-mail.ts` trusts only the topmost header with that id. If not: leave the variable empty, so every message shows `Not checked`.
+3. Does the Workers Free CPU limit let `email()` hash and parse a 5 to 25 MiB message? Depends: `receive-mail.ts` hashes and parses in one call, and the Workers Paid warning says receiving works without it. If not: say that large mail needs Workers Paid, or lower the receive limit.
+
+### Sending through Cloudflare
+
+4. Can one Worker both receive (`email()`) and send (`send_email`)? Depends: the one Worker in `worker.ts` with the `SEND_EMAIL` binding. If not: send from a second Worker reached through a service binding.
+5. Does `send_email` accept `In-Reply-To` and `References`, and `Uint8Array` attachment content, and what is the format of the returned `messageId`? Depends: `outgoing-message.ts` and `mail-sender.ts` (threading, `withBrackets`). If not: leave out what it refuses (threads then split on the other side) and encode attachments the way it wants.
+6. What are the real error codes for the daily limit and the rate limit, and what does `E_DELIVERY_FAILED` mean? Depends: the refusal codes and the limit notices in `mail-sender.ts`; `E_DELIVERY_FAILED` counts as uncertain. If they differ: change those lists and notices.
+7. What is the longest `References` header `send_email` accepts? Depends: `outgoing-message.ts` sends the first id and the last 10. If shorter: keep fewer ids.
+8. How large an HTML body does `send_email` accept? Depends: the 500 KB limit for HTML and for text in `sendLimits` (`packages/core`), used by the transactional API. If smaller: lower the limit and its message.
+9. Can a sending domain be onboarded through the API, and does `GET /email/sending/subdomains` name the apex as the domain? Depends: `OnboardSending` in `plan.ts` and `cloudflare-live-zone.ts`. If not: `OnboardSending` repeats on every plan, so read the onboarded state another way and keep the warning with the dashboard link.
+10. Can bounce or delivery events be read through an API or binding? Depends: nothing yet; "Sent" means Cloudflare accepted the mail. If not: bounces stay a known gap.
+
+### Access and service tokens
+
+11. Can Access applications and per-application policies be managed through the API as the CLI does it? Depends: `cloudflare-live-access.ts` and `first-run.ts`. If not: deploy prints the dashboard steps and the README describes them.
+12. Does Access accept an allow policy with an empty include? Depends: nothing; the config needs at least one person, and the `Mailbox apps` policy is deleted when no app has a token. If not: nothing changes.
+13. What SameSite value does `CF_Authorization` have by default, and does `same_site_cookie_attribute: 'lax'` take effect? Depends: the application deploy creates and the `UpdateAccessApplication` plan line. If not: drop that plan line; the Worker's `Sec-Fetch-Site` check still refuses cross-site writes.
+14. `PUT /access/apps/:app` has no partial form. Sent with only the writable fields, and without `policies`, `scim_config`, `oauth_configuration` and `mfa_config`, does it keep what is left out (the attached people, deploy and apps policies, identity providers chosen by hand, SCIM, OAuth and MFA settings), and does it accept a body without `id`, `aud` and timestamps? Depends: the writable-field list in `cloudflare-client.ts` and `updateAccessApplication` in `cloudflare-live-access.ts`. If not: send back what was read for those parts, or stop changing the cookie and ask for it in the dashboard.
+15. Does Access let a service token through when it is in a second non-identity policy (`Mailbox apps`) beside the deploy token's own policy? Depends: `setAppsPolicy` in `app-credentials.ts`. If not: put the app tokens in the deploy token's policy.
+16. Which claims does the Access JWT of a service token carry: is `common_name` the client id, is `email` absent or an empty string, and is there a `sub`? Depends: `access-jwt.ts` and `identity.ts`, which tell the deploy client, a sending app and an unknown client apart by `common_name` and treat an empty `email` as none. If not: read the client id from the claim that carries it.
+17. Does an Access application on `mail.acme.dev/u/*` with a `bypass` policy (`include: [{ everyone: {} }]`) win over the app's own application, so recipients reach the unsubscribe page and its one-click POST without signing in while every other path still needs Access? Does `GET /access/apps?domain=mail.acme.dev/u/*&exact=true` find it, and do its `domain`, `destinations` and `self_hosted_domains` read back as the coverage check expects? Depends: `OpenUnsubscribePage` and `RemoveUnsubscribeBypass` in `plan.ts` and `deploy.ts`, and `coversExactly` in `cloudflare-client.ts`. If not: unsubscribe works by mail only (the mailto in `List-Unsubscribe`), and the page needs a hostname of its own.
+18. Do the README's Zero Trust steps (a team name, the Free plan, the One-time PIN login method) let people outside the Cloudflare account sign in? Depends: the README only. If not: rewrite those steps.
+
+### DNS and routing API
+
+19. What are the Email Routing MX host names, and what do the routing and catch-all reads return on a zone that never enabled Email Routing? Depends: `cloudflare-live-zone.ts` (which MX records count as foreign, `EnableRouting`, `SetCatchAll`). If they differ: change that host list and how those reads are parsed.
+20. Which token permissions are really needed, and is reading DNS enough for some of the calls? Depends: `permissions.ts`, which the error messages and the README list use (a test keeps the README in step). If fewer: shorten that list.
+21. What are the real Cloudflare error codes for an invalid token and for a missing permission? Depends: the error mapping in `cloudflare-live-api.ts`, which picks the messages in the error table. If they differ: change the mapping so each case gets its message.
+
+### Workers, assets and secrets
+
+22. Does Workers static assets apply `_headers`? Check with `curl -I` after the first deploy. Depends: `apps/web/public/_headers` (the CSP and frame headers of the web app). If not: the Worker sets those headers on asset responses itself.
+23. Do the D1 FTS5 triggers run under `wrangler d1 migrations apply`, and survive an export and import? Depends: the `messages_search` table and its triggers in `0001_initial.sql`, used by search. If not: write the search rows in `saveMessage`.
+24. Does `wrangler secret put RESEND_API_KEY --name mailbox` with the value on stdin (not a TTY) store the secret on the deployed Worker without a prompt, from an empty folder, and does the Worker see `env.RESEND_API_KEY` at once, also in the scheduled handler? Depends: `set-secret.ts` and `wrangler.ts`. If not: store the secret through the Cloudflare API instead.
+25. When `app.hostname` changes, does Wrangler detach the old custom domain from the Worker? Depends: the `custom_domain` route in `build-config.ts`. If not: deploy removes the old route itself.
+26. Does `HTMLRewriter` in Workers place the series footer the way it does in Bun, where the tests run? Depends: `withHtmlFooter` in `footer.ts`. If not: the code falls back to putting the footer before `</body>`; fix the rewriter path.
+
+### Resend
+
+27. What does `POST https://api.resend.com/emails` really answer: the success body (`{ id }`), the error body (`{ statusCode, name, message }`), and which status and name a used-up quota, the rate limit (`rate_limit_exceeded`), an unverified domain, test mode and an invalid key give? Depends: `outcomeOf` in `resend-sender.ts`: 401 and 403 pause series, a named quota pauses them, only `rate_limit_exceeded` is a counted retry, any other 429 pauses them, 5xx and network errors are uncertain. If they differ: change that mapping.
+28. Does Resend send the `List-Unsubscribe` and `List-Unsubscribe-Post` headers we pass unchanged? Depends: `unsubscribeHeaders` in `footer.ts`. If not: mail programs show no unsubscribe button (the footer link still works); use Resend's own field for it if it has one.
+29. What is Resend's default rate limit per second? Depends: the 600 ms pause between series sends (`pauseBetweenSeriesSends` in `worker.ts`). If lower: make the pause longer.
+
+## Known gaps
+
+The same list as the README's "Known gaps".
+
+- Nothing has been run against a real Cloudflare account yet. The open questions are above.
+- There is no spam filter.
+- There are no notifications for new mail. The browser tab shows the unread count.
+- Bounces are not shown. "Sent" means Cloudflare accepted the message for delivery. This holds for mail apps send too.
+- Two parts of sending from apps are not checked against Cloudflare yet: that a service token in a second non-identity policy (`Mailbox apps`) is let through, and how large an HTML body `send_email` takes (questions 15 and 8).
+- The log of a removed app cannot be read until the app is added back under the same name.
+- Series: there is no bounce or complaint handling from Resend yet. A bounced address keeps getting the next steps, and a spam complaint does not unsubscribe.
+- Series: a step's content is fixed at enrolment. Cancel and enrol again with a new key to change it.
+- Unsubscribe links appear in the Cloudflare Workers logs. A link can only unsubscribe its own address.
+- Series: after `app.hostname` changes, the unsubscribe links in mail already sent point to the old hostname and stop working. Unsubscribing by mail still works.
+- Series: Resend's answers, an Access bypass application on a path, and `wrangler secret put` against the deployed Worker are not checked against the real services yet (questions 27, 17 and 24).
+- SPF, DKIM and DMARC show "Not checked" until `AUTHENTICATION_HOST` is set (question 2).
+- One Mailbox app per Cloudflare account, deployed by one person at a time.
+- The packages are not published to npm; they are used with `bun link`.
 
 ## Changes made while building
 
@@ -340,3 +383,7 @@ Collected while building. Each is answered on a spare domain before the first re
 - `bun run build` builds the CLI bundle: nothing built it before, so deploy could not run from a checkout.
 - The config needs at least one person: the Access policy cannot be empty.
 - The error table gained the messages for account permissions, take-over of a Worker, the hostname move, the rate limit, uncertain sends, people not listed, archived mailboxes, cross-site requests and the 25 MiB receive limit.
+- The outcome of a send never deletes and re-inserts rows after its commit point, and a daily job finishes a save that stopped after it: nothing else retries the outcome of a send, so a failure there left a sent message without its rows.
+- A deploy finishes a hostname move that stopped halfway: once the app answers at the new hostname, what Mailbox made for another hostname is removed, so a failed move does not leave old tokens and applications behind.
+- Unsaved text keeps 10 drafts and 10 contact notes apart: many of one kind pushed out the other.
+- The address pattern writes its invisible characters as `\u` escapes: the source could not be read or reviewed.

@@ -69,7 +69,7 @@ export interface AccessPolicyInput {
 // `policies`: sent as objects they would be taken as changes to them.
 // `mfa_config`, `oauth_configuration` and `scim_config` are left out too:
 // they hold secrets or a shape of their own that a read does not give back
-// as written (spike question 24 checks that a PUT without them keeps them).
+// as written (spike question 14 checks that a PUT without them keeps them).
 export const writableApplicationFields = [
   'allow_authenticate_via_warp',
   'allow_iframe',
