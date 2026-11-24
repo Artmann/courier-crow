@@ -90,13 +90,54 @@ function isAppChange(change: Change): change is AppChange {
   )
 }
 
-// The lines of the Apps section. A new app is one line with its senders; its
-// own sender and viewer changes are part of that line.
-function appLines(changes: readonly AppChange[]): string[] {
+// The lines of the Apps section, app by app. A new app is one line with its
+// senders; its own sender and viewer changes are part of that line. An app on
+// a domain whose sending is not set up gets a note.
+function appLines(plan: DeployPlan, config: MailConfig): string[] {
+  const changes = plan.mail.filter(isAppChange)
   const added = new Set(
     changes.flatMap((change) => (change._tag === 'AddApp' ? [change.name] : []))
   )
+  const withoutSending = new Set<string>(
+    plan.cloudflare.flatMap((change) =>
+      change._tag === 'OnboardSending' ? [change.domain] : []
+    )
+  )
+  const configured = Object.entries(config.apps ?? {})
+  const names = [
+    ...new Set([
+      ...plan.appsWithoutCredentials,
+      ...changes.map((change) => change.name),
+      ...configured
+        .filter(([, app]) => withoutSending.has(app.domain))
+        .map(([name]) => name)
+    ])
+  ].sort(compare)
 
+  return names.flatMap((name) => {
+    const domain = configured.find(([candidate]) => candidate === name)?.[1].domain
+
+    return [
+      ...(plan.appsWithoutCredentials.includes(name)
+        ? [`~ create new credentials for ${name} (the last deploy did not finish)`]
+        : []),
+      ...changeLines(
+        changes.filter((change) => change.name === name),
+        added
+      ),
+      ...(domain !== undefined && withoutSending.has(domain)
+        ? [
+            `! sending is not set up for ${domain} yet; ${name} cannot send until it is`
+          ]
+        : [])
+    ]
+  })
+}
+
+function changeLines(
+  changes: readonly AppChange[],
+  added: ReadonlySet<string>
+): string[] {
   return changes.flatMap((change) => {
     switch (change._tag) {
       case 'AddApp': {
@@ -243,7 +284,7 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
       .sort(compare)
       .flatMap((domain) => section(domain, domainLines.get(domain) ?? [])),
     ...section('People', peopleLines),
-    ...section('Apps', appLines(plan.mail.filter(isAppChange))),
+    ...section('Apps', appLines(plan, config)),
     ...section('Access to the app', accessLines)
   ]
 

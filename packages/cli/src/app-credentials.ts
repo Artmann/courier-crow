@@ -1,0 +1,302 @@
+import type { CurrentState } from '@mailbox/core'
+import { Effect, Option } from 'effect'
+
+import { Cloudflare, CloudflareError } from './cloudflare/cloudflare-client'
+import type {
+  AccessPolicy,
+  ServiceTokenSummary
+} from './cloudflare/cloudflare-client'
+import { DeployFailed, savePolicy } from './cloudflare/first-run'
+import { MailboxApi, MailboxApiError } from './mailbox-api'
+import { printable } from './printable'
+import { Terminal } from './terminal'
+
+// Every app sends with its own Access service token. The tokens of all apps
+// are in one non-identity policy, apart from the deploy token's policy. The
+// secret of a token is shown once, when it is made, and never written to
+// disk.
+
+export const appsPolicyName = 'Mailbox apps'
+
+// Named for the app and the hostname, so the tokens of one deployment are
+// told from everything else in the account.
+export function appTokenName(app: string, hostname: string): string {
+  return `mailbox app ${app} ${hostname}`
+}
+
+export interface AppCredentials {
+  clientId: string
+  clientSecret: string
+  name: string
+}
+
+interface AppToken extends ServiceTokenSummary {
+  app: string
+}
+
+// The tokens of this deployment's apps, with the app each is named for.
+function appTokens(
+  tokens: readonly ServiceTokenSummary[],
+  hostname: string
+): AppToken[] {
+  const prefix = 'mailbox app '
+  const suffix = ` ${hostname}`
+
+  return tokens.flatMap((token) =>
+    token.name.startsWith(prefix) &&
+    token.name.endsWith(suffix) &&
+    token.name.length > prefix.length + suffix.length
+      ? [{ ...token, app: token.name.slice(prefix.length, -suffix.length) }]
+      : []
+  )
+}
+
+// The block that tells the person what to put in the app's environment.
+// The values come from Cloudflare, so they are made printable.
+export function credentialLines(
+  hostname: string,
+  credentials: AppCredentials
+): string[] {
+  return [
+    '',
+    `App ${credentials.name} can now send mail. Store these in the app's environment. The secret is shown only once.`,
+    `  MAILBOX_URL=https://${hostname}`,
+    `  MAILBOX_CLIENT_ID=${printable(credentials.clientId)}`,
+    `  MAILBOX_CLIENT_SECRET=${printable(credentials.clientSecret)}`
+  ]
+}
+
+export function printCredentials(
+  hostname: string,
+  list: readonly AppCredentials[]
+) {
+  return Effect.gen(function* () {
+    const terminal = yield* Terminal
+
+    for (const credentials of list) {
+      for (const line of credentialLines(hostname, credentials)) {
+        yield* terminal.print(line)
+      }
+    }
+  })
+}
+
+// The Access application with its policies and the account's tokens.
+function loadAccess(hostname: string) {
+  return Effect.gen(function* () {
+    const cloudflare = yield* Cloudflare
+    const application = yield* cloudflare.findAccessApplication(hostname)
+
+    if (Option.isNone(application)) {
+      return yield* new DeployFailed({
+        message: `The Access application for ${hostname} was not found. Run mailbox deploy to create it.`
+      })
+    }
+
+    const policies = yield* cloudflare.accessPolicies(application.value.id)
+    const tokens = yield* cloudflare.serviceTokens()
+
+    return { applicationId: application.value.id, policies, tokens }
+  })
+}
+
+// Makes the apps policy let exactly these tokens through. Without tokens the
+// policy goes: Access does not take a policy that includes nobody. Nothing is
+// written when the policy is right already.
+function setAppsPolicy(
+  applicationId: string,
+  policies: readonly AccessPolicy[],
+  tokenIds: readonly string[]
+) {
+  return Effect.gen(function* () {
+    const cloudflare = yield* Cloudflare
+    const found = policies.find(
+      (policy) =>
+        policy.name === appsPolicyName && policy.decision === 'non_identity'
+    )
+    const wanted = new Set(tokenIds)
+
+    if (
+      found !== undefined &&
+      found.serviceTokenIds.length === wanted.size &&
+      found.serviceTokenIds.every((id) => wanted.has(id))
+    ) {
+      return
+    }
+
+    if (wanted.size === 0) {
+      if (found !== undefined) {
+        yield* skipGone(cloudflare.deleteAccessPolicy(applicationId, found.id))
+      }
+
+      return
+    }
+
+    yield* savePolicy(applicationId, policies, {
+      decision: 'non_identity',
+      include: [...wanted].map((tokenId) => ({
+        _tag: 'ServiceToken' as const,
+        tokenId
+      })),
+      name: appsPolicyName
+    })
+  })
+}
+
+// Something that is gone already does not need deleting.
+function skipGone(effect: Effect.Effect<void, CloudflareError>) {
+  return effect.pipe(
+    Effect.catchIf(
+      (error) => error.kind === 'notFound',
+      () => Effect.void
+    )
+  )
+}
+
+function deleteTokens(tokens: readonly ServiceTokenSummary[]) {
+  return Effect.gen(function* () {
+    const cloudflare = yield* Cloudflare
+
+    for (const token of tokens) {
+      yield* skipGone(cloudflare.deleteServiceToken(token.id))
+    }
+  })
+}
+
+// Runs after deploy posted the mail changes, so the API knows every app.
+// An app without a client id gets a new token in the apps policy, and the
+// API is told its client id. Tokens no app uses go: those of removed apps,
+// and those of a deploy that stopped before the API knew them. Gives the
+// credentials the API now uses. When saving one fails, the ones saved before
+// it are printed, so no working secret is lost, and the run fails.
+export function applyAppCredentials(hostname: string) {
+  return Effect.gen(function* () {
+    const api = yield* MailboxApi
+    const cloudflare = yield* Cloudflare
+    const terminal = yield* Terminal
+    const state = yield* api.currentState()
+
+    if (Option.isNone(state)) {
+      return yield* new MailboxApiError({
+        message: `The mailbox app at ${hostname} did not answer, so no app got credentials. Run deploy again.`
+      })
+    }
+
+    const access = yield* loadAccess(hostname)
+    const ours = appTokens(access.tokens, hostname)
+    const inUse = new Set(
+      state.value.apps.flatMap((app) => (app.clientId === null ? [] : [app.clientId]))
+    )
+    const stale = ours.filter((token) => !inUse.has(token.clientId))
+    const kept = ours.filter((token) => inUse.has(token.clientId))
+    const issued: AppCredentials[] = []
+
+    for (const app of state.value.apps.filter((candidate) => candidate.clientId === null)) {
+      if (stale.some((token) => token.app === app.name)) {
+        yield* terminal.print(
+          `App ${app.name} got new credentials because the previous deploy did not finish.`
+        )
+      }
+
+      const token = yield* cloudflare.createServiceToken(
+        appTokenName(app.name, hostname)
+      )
+
+      issued.push({
+        clientId: token.clientId,
+        clientSecret: token.clientSecret,
+        name: app.name
+      })
+
+      kept.push({
+        app: app.name,
+        clientId: token.clientId,
+        id: token.id,
+        name: appTokenName(app.name, hostname)
+      })
+    }
+
+    yield* setAppsPolicy(
+      access.applicationId,
+      access.policies,
+      kept.map((token) => token.id)
+    )
+    yield* deleteTokens(stale)
+
+    const saved: AppCredentials[] = []
+
+    for (const credentials of issued) {
+      yield* api
+        .applyChanges([
+          {
+            _tag: 'SetAppClient',
+            clientId: credentials.clientId,
+            name: credentials.name
+          }
+        ])
+        .pipe(
+          Effect.catch((error) =>
+            printCredentials(hostname, saved).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new MailboxApiError({
+                    message: `The credentials of ${credentials.name} could not be saved. ${error.message} Run deploy again; ${credentials.name} gets new credentials then.`
+                  })
+                )
+              )
+            )
+          )
+        )
+
+      saved.push(credentials)
+    }
+
+    return saved
+  })
+}
+
+// Gives one app a new token: the new token goes into the apps policy in
+// place of the old one, the API is told, then the old token is deleted.
+// `apps` are the apps the API has now.
+export function replaceAppToken(
+  name: string,
+  hostname: string,
+  apps: CurrentState['apps']
+) {
+  return Effect.gen(function* () {
+    const api = yield* MailboxApi
+    const cloudflare = yield* Cloudflare
+    const inUse = new Set(
+      apps.flatMap((app) =>
+        app.clientId === null || app.name === name ? [] : [app.clientId]
+      )
+    )
+    const access = yield* loadAccess(hostname)
+    const ours = appTokens(access.tokens, hostname)
+    const token = yield* cloudflare.createServiceToken(appTokenName(name, hostname))
+
+    yield* setAppsPolicy(access.applicationId, access.policies, [
+      ...ours
+        .filter((candidate) => inUse.has(candidate.clientId))
+        .map((candidate) => candidate.id),
+      token.id
+    ])
+    yield* api
+      .applyChanges([{ _tag: 'SetAppClient', clientId: token.clientId, name }])
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new MailboxApiError({
+              message: `The new secret of ${name} could not be saved. ${error.message} The old secret no longer works. Run mailbox rotate-app-secret ${name} again.`
+            })
+        )
+      )
+    yield* deleteTokens(ours.filter((candidate) => candidate.app === name))
+
+    return {
+      clientId: token.clientId,
+      clientSecret: token.clientSecret,
+      name
+    } satisfies AppCredentials
+  })
+}

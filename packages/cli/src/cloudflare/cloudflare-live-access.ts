@@ -103,6 +103,7 @@ export function accessMethods(
   | 'createAccessApplication'
   | 'createAccessPolicy'
   | 'createServiceToken'
+  | 'deleteAccessPolicy'
   | 'deleteServiceToken'
   | 'findAccessApplication'
   | 'revokeAccessSessions'
@@ -263,6 +264,12 @@ export function accessMethods(
           })),
           Effect.mapError(tokensError)
         ),
+
+    // DELETE /accounts/:account/access/apps/:app/policies/:policy
+    deleteAccessPolicy: (applicationId, policy) =>
+      api
+        .remove(`${apps}/${segment(applicationId)}/policies/${segment(policy)}`)
+        .pipe(Effect.mapError(accessError)),
 
     // DELETE /accounts/:account/access/service_tokens/:token
     deleteServiceToken: (token) =>

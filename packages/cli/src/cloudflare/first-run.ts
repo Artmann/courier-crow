@@ -141,7 +141,7 @@ export function ensureIgnored(
 }
 
 // Creates the policy or updates the one with the same name.
-function savePolicy(
+export function savePolicy(
   application: string,
   existing: readonly AccessPolicy[],
   policy: AccessPolicyInput

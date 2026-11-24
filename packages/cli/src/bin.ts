@@ -19,6 +19,7 @@ import { buildPlan } from './plan'
 import { printable } from './printable'
 import { purgeWithConfirmation } from './purge'
 import { renderPlan } from './render'
+import { rotateAppSecret } from './rotate-app-secret'
 import { TerminalLive } from './terminal'
 import { WranglerLive } from './wrangler'
 
@@ -27,7 +28,8 @@ export const usage = `Usage: mailbox <command> [--config <path>]
 Commands:
   plan [--take-over]           Show what deploy would change. Nothing is changed.
   deploy [--take-over] [--yes] Apply the changes. --yes skips the question.
-  purge <address>              Delete an archived mailbox and all its mail for good.`
+  purge <address>              Delete an archived mailbox and all its mail for good.
+  rotate-app-secret <name>     Give an app a new secret. The old one stops working at once.`
 
 export const configNeedsPath =
   '--config needs a path, for example --config ./mail.config.ts'
@@ -35,12 +37,23 @@ export const configNeedsPath =
 export const purgeNeedsAddress =
   'purge needs the address of an archived mailbox, for example: mailbox purge hello@acme.dev'
 
+export const rotateNeedsName =
+  'rotate-app-secret needs the name of an app in mail.config.ts, for example: mailbox rotate-app-secret shop'
+
 export type Command =
   | { _tag: 'Deploy'; configPath: string; takeOver: boolean; yes: boolean }
   | { _tag: 'Plan'; configPath: string; takeOver: boolean }
   | { _tag: 'Purge'; address: EmailAddress; configPath: string }
+  | { _tag: 'RotateAppSecret'; configPath: string; name: string }
   | { _tag: 'Usage'; message: string }
 
+const commands = ['deploy', 'plan', 'purge', 'rotate-app-secret'] as const
+
+function isCommand(value: string | undefined): value is (typeof commands)[number] {
+  return commands.some((command) => command === value)
+}
+
+const appNamePattern = /^[a-z0-9-]+$/
 const decodeEmailAddress = Schema.decodeUnknownOption(EmailAddress)
 
 // The app's files: built by bun run build in the repository, shipped inside
@@ -58,10 +71,11 @@ export function defectMessage(defect: unknown): string {
 export function parseArguments(argv: readonly string[]): Command {
   const [command, ...rest] = argv
 
-  if (command !== 'plan' && command !== 'deploy' && command !== 'purge') {
+  if (!isCommand(command)) {
     return { _tag: 'Usage', message: usage }
   }
 
+  const takesName = command === 'purge' || command === 'rotate-app-secret'
   let configPath = defaultConfigPath
   let takeOver = false
   let yes = false
@@ -70,7 +84,7 @@ export function parseArguments(argv: readonly string[]): Command {
   for (let index = 0; index < rest.length; index += 1) {
     const argument = rest[index] ?? ''
 
-    if (argument === '--take-over' && command !== 'purge') {
+    if (argument === '--take-over' && !takesName) {
       takeOver = true
     } else if (argument === '--yes' && command === 'deploy') {
       yes = true
@@ -83,7 +97,7 @@ export function parseArguments(argv: readonly string[]): Command {
 
       configPath = value
       index += 1
-    } else if (command === 'purge' && !argument.startsWith('--')) {
+    } else if (takesName && !argument.startsWith('--')) {
       positional.push(argument)
     } else {
       return { _tag: 'Usage', message: usage }
@@ -96,6 +110,14 @@ export function parseArguments(argv: readonly string[]): Command {
 
   if (command === 'deploy') {
     return { _tag: 'Deploy', configPath, takeOver, yes }
+  }
+
+  if (command === 'rotate-app-secret') {
+    const [name] = positional
+
+    return positional.length === 1 && name !== undefined && appNamePattern.test(name)
+      ? { _tag: 'RotateAppSecret', configPath, name }
+      : { _tag: 'Usage', message: rotateNeedsName }
   }
 
   const address = decodeEmailAddress(positional[0])
@@ -207,6 +229,36 @@ function runPurge(command: Extract<Command, { _tag: 'Purge' }>) {
   })
 }
 
+function runRotateAppSecret(
+  command: Extract<Command, { _tag: 'RotateAppSecret' }>
+) {
+  return Effect.gen(function* () {
+    const config = yield* loadConfig(command.configPath)
+    const settings = yield* readCloudflareSettings(process.env)
+    const directory = dirname(resolve(command.configPath))
+
+    yield* rotateAppSecret(command.name, config.app.hostname).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mergeAll(
+            CloudflareLive({ ...settings, hostname: config.app.hostname }),
+            MailboxApiLive({
+              credentials: () => readCredentialsSync(directory),
+              hostname: config.app.hostname
+            })
+          ).pipe(Layer.provide(FetchHttpClient.layer)),
+          TerminalLive
+        )
+      )
+    )
+
+    // The command printed the new values itself.
+    const outcome: Outcome = { text: undefined, warnings: [] }
+
+    return outcome
+  })
+}
+
 async function main(): Promise<void> {
   const command = parseArguments(process.argv.slice(2))
 
@@ -221,7 +273,9 @@ async function main(): Promise<void> {
         ? runPlan(command)
         : command._tag === 'Deploy'
           ? runDeploy(command)
-          : runPurge(command)
+          : command._tag === 'Purge'
+            ? runPurge(command)
+            : runRotateAppSecret(command)
 
     const result = await Effect.runPromise(
       running.pipe(

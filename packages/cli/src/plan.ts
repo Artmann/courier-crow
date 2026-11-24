@@ -37,6 +37,9 @@ export interface AppResource {
 
 export interface DeployPlan {
   app: 'deploy' | 'unchanged'
+  // Apps that are deployed but have no service token: a deploy stopped after
+  // adding them. Deploy gives them credentials.
+  appsWithoutCredentials: readonly string[]
   cloudflare: readonly CloudflareChange[]
   // People the app has now, so a removal can show the name.
   currentPeople: readonly { email: EmailAddress; name: string }[]
@@ -233,8 +236,13 @@ export function buildPlan(
       }
     }
 
+    const desiredApps = new Set(desired.apps.map((app) => app.name))
+
     return {
       app: deploysApp ? 'deploy' : 'unchanged',
+      appsWithoutCredentials: current.apps
+        .filter((app) => app.clientId === null && desiredApps.has(app.name))
+        .map((app) => app.name),
       cloudflare: changes,
       currentPeople: current.people,
       mail: planChanges(desired, current),

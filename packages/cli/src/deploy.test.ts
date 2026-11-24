@@ -112,6 +112,7 @@ test('applies a first deploy in order and leaves nothing to plan', async () => {
   expect(again).toEqual({
     app: 'unchanged',
     cloudflare: [],
+    appsWithoutCredentials: [],
     currentPeople: desired.people,
     mail: [],
     resources: []
@@ -351,6 +352,7 @@ test('applies Cloudflare and mail changes without the app when it is current', a
   ).toEqual({
     app: 'unchanged',
     cloudflare: [],
+    appsWithoutCredentials: [],
     currentPeople: desired.people,
     mail: [],
     resources: []

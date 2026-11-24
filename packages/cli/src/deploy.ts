@@ -2,6 +2,8 @@ import { desiredState } from '@mailbox/core'
 import type { Change, DomainName, MailConfig } from '@mailbox/core'
 import { Effect, Option } from 'effect'
 
+import { applyAppCredentials, printCredentials } from './app-credentials'
+import type { AppCredentials } from './app-credentials'
 import { checkBundle, readAppVersion, writeBuildConfig } from './build-config'
 import { Cloudflare, CloudflareError } from './cloudflare/cloudflare-client'
 import type { Zone } from './cloudflare/cloudflare-client'
@@ -73,8 +75,19 @@ const defaultAppWait = { everyMilliseconds: 5000, upToMilliseconds: 120_000 }
 function isEmpty(plan: DeployPlan): boolean {
   return (
     plan.app === 'unchanged' &&
+    plan.appsWithoutCredentials.length === 0 &&
     plan.cloudflare.length === 0 &&
     plan.mail.length === 0
+  )
+}
+
+// Whether apps get or lose service tokens in this plan.
+function changesAppTokens(plan: DeployPlan): boolean {
+  return (
+    plan.appsWithoutCredentials.length > 0 ||
+    plan.mail.some(
+      (change) => change._tag === 'AddApp' || change._tag === 'RemoveApp'
+    )
   )
 }
 
@@ -588,7 +601,22 @@ export function deploy(
       yield* postMail(remaining)
     }
 
+    // Apps get their tokens once the API knows them. The secrets are printed
+    // last, in a block of their own, so they are not lost in the output.
+    let credentials: readonly AppCredentials[] = []
+
+    if (changesAppTokens(plan)) {
+      if (remaining.length === 0 && first.app === 'deploy' && !appAnswered) {
+        yield* waitForApp(hostname, appVersion, appWait)
+      }
+
+      yield* terminal.print('Applying credentials for apps.')
+
+      credentials = yield* applyAppCredentials(hostname)
+    }
+
     yield* terminal.print('Deploy finished.')
+    yield* printCredentials(hostname, credentials)
 
     return { applied: true, plan, warnings }
   })

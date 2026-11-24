@@ -23,6 +23,7 @@ const hello = email('hello@acme.dev')
 test('renders a first deploy', () => {
   const plan: DeployPlan = {
     app: 'deploy',
+    appsWithoutCredentials: [],
     currentPeople: [],
     cloudflare: [
       { _tag: 'EnableRouting', domain },
@@ -84,6 +85,7 @@ test('renders a removed mailbox as one archive line: its people keep reading it'
   const plan: DeployPlan = {
     app: 'unchanged',
     cloudflare: [],
+    appsWithoutCredentials: [],
     currentPeople: desired.people,
     mail: planChanges(
       {
@@ -113,6 +115,7 @@ test('renders a removed mailbox as one archive line: its people keep reading it'
 test('renders removals, restores and renames', () => {
   const plan: DeployPlan = {
     app: 'unchanged',
+    appsWithoutCredentials: [],
     currentPeople: [{ email: sam, name: 'Sam' }],
     resources: [],
     cloudflare: [
@@ -154,6 +157,7 @@ test('renders an empty plan', () => {
       {
         app: 'unchanged',
         cloudflare: [],
+        appsWithoutCredentials: [],
         currentPeople: [],
         mail: [],
         resources: []
@@ -172,6 +176,7 @@ test('renders a change to the Access application settings with the access change
           { _tag: 'UpdateAccessPolicy', add: [sam], remove: [] },
           { _tag: 'UpdateAccessApplication', applicationId: 'application-0' }
         ],
+        appsWithoutCredentials: [],
         currentPeople: [],
         mail: [],
         resources: []
@@ -211,6 +216,7 @@ test('says what --take-over replaces', () => {
           },
           { _tag: 'EnableRouting', domain }
         ],
+        appsWithoutCredentials: [],
         currentPeople: [],
         mail: [],
         resources: []
@@ -237,6 +243,7 @@ test('says what --take-over replaces', () => {
             rules: [{ description: 'a@acme.dev → drop', id: 'a' }]
           }
         ],
+        appsWithoutCredentials: [],
         currentPeople: [],
         mail: [],
         resources: []
@@ -265,6 +272,7 @@ test('prints no control characters from Cloudflare or the API', () => {
         },
         { _tag: 'UpdateAccessPolicy', add: [], remove: [sam] }
       ],
+      appsWithoutCredentials: [],
       currentPeople: [{ email: sam, name: `Sam${hostile}` }],
       mail: [{ _tag: 'RemovePerson', email: sam }],
       resources: []
@@ -285,6 +293,7 @@ test('falls back to the email when the name of a removed person is unknown', () 
       {
         app: 'unchanged',
         cloudflare: [],
+        appsWithoutCredentials: [],
         currentPeople: [],
         resources: [],
         mail: [{ _tag: 'RemovePerson', email: sam }]
@@ -300,6 +309,7 @@ test('renders apps in their own section, a new app as one line with its senders'
   const plan: DeployPlan = {
     app: 'unchanged',
     cloudflare: [],
+    appsWithoutCredentials: [],
     currentPeople: [],
     mail: [
       { _tag: 'AddApp', domain, name: 'shop' },
@@ -315,10 +325,50 @@ test('renders apps in their own section, a new app as one line with its senders'
   expect(renderPlan(plan, config)).toEqual(
     [
       'Apps',
-      '  + add app shop (sends as no-reply@acme.dev, receipts@acme.dev)',
       '  ~ change senders of blog',
       '  ~ change viewers of blog',
-      '  - remove app old (its log is kept)'
+      '  - remove app old (its log is kept)',
+      '  + add app shop (sends as no-reply@acme.dev, receipts@acme.dev)'
+    ].join('\n')
+  )
+})
+
+test('notes an app whose domain has no sending yet, and an app that needs new credentials', async () => {
+  const withApps = await Effect.runPromise(
+    validateMailConfig({
+      ...exampleConfig,
+      apps: {
+        blog: { domain: 'acme.dev', senders: ['news'], viewers: [] },
+        shop: { domain: 'acme.dev', senders: ['no-reply'], viewers: [] }
+      }
+    })
+  )
+  const plan: DeployPlan = {
+    app: 'unchanged',
+    appsWithoutCredentials: ['blog'],
+    cloudflare: [{ _tag: 'OnboardSending', domain }],
+    currentPeople: [],
+    mail: [
+      { _tag: 'AddApp', domain, name: 'shop' },
+      {
+        _tag: 'SetAppSenders',
+        name: 'shop',
+        senders: [email('no-reply@acme.dev')]
+      }
+    ],
+    resources: []
+  }
+
+  expect(renderPlan(plan, withApps)).toEqual(
+    [
+      'acme.dev',
+      '  + set up sending',
+      '',
+      'Apps',
+      '  ~ create new credentials for blog (the last deploy did not finish)',
+      '  ! sending is not set up for acme.dev yet; blog cannot send until it is',
+      '  + add app shop (sends as no-reply@acme.dev)',
+      '  ! sending is not set up for acme.dev yet; shop cannot send until it is'
     ].join('\n')
   )
 })

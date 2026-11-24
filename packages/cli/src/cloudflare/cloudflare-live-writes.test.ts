@@ -572,6 +572,22 @@ test('lists service tokens and deletes one', async () => {
   expect(sent.at(-1)?.method).toEqual('DELETE')
 })
 
+test('deletes an Access policy', async () => {
+  const sent: Sent[] = []
+  const layer = cloudflareWith(
+    {
+      'DELETE /accounts/acct/access/apps/app-1/policies/policy-1': {
+        body: { result: { id: 'policy-1' } }
+      }
+    },
+    sent
+  )
+
+  await use(layer, (cloudflare) => cloudflare.deleteAccessPolicy('app-1', 'policy-1'))
+
+  expect(sent.map((request) => request.method)).toEqual(['DELETE'])
+})
+
 test('says what is missing when service tokens are forbidden', async () => {
   const layer = cloudflareWith({
     'GET /accounts/acct/access/service_tokens': forbidden

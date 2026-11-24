@@ -95,6 +95,7 @@ test('plans everything when nothing is deployed', async () => {
       { _tag: 'OnboardSending', domain },
       { _tag: 'UpdateAccessPolicy', add: [chris, sam], remove: [] }
     ],
+    appsWithoutCredentials: [],
     currentPeople: [],
     mail: planChanges(desired, {
       apps: [],
@@ -175,6 +176,7 @@ test('plans nothing when everything is in place', async () => {
   expect(await plan(settledCloudflare, settledApi)).toEqual({
     app: 'unchanged',
     cloudflare: [],
+    appsWithoutCredentials: [],
     currentPeople: desired.people,
     mail: [],
     resources: []

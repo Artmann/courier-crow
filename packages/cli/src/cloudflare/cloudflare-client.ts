@@ -112,6 +112,10 @@ export interface CloudflareShape {
   createServiceToken: (
     name: string
   ) => Effect.Effect<ServiceToken, CloudflareError>
+  deleteAccessPolicy: (
+    application: string,
+    policy: string
+  ) => Effect.Effect<void, CloudflareError>
   // A record or rule that is gone already is not an error: notFound.
   deleteDnsRecord: (
     zone: Zone,
@@ -182,6 +186,9 @@ export interface CloudflareFakeOptions {
   // An Access application that exists already, by hostname.
   accessApplications?: Readonly<Record<string, AccessApplication>>
   accessPolicyEmails?: readonly EmailAddress[]
+  // A policy "Mailbox apps" (id policy-apps-seed) that lets these token ids
+  // through.
+  appsPolicyTokenIds?: readonly string[]
   // Names of buckets and databases that exist already.
   buckets?: readonly string[]
   databases?: readonly string[]
@@ -280,6 +287,20 @@ export function CloudflareFake(
             ],
             name: 'Mailbox deploy',
             serviceTokenIds: [options.deployPolicyTokenId]
+          }
+        ]),
+    ...(options.appsPolicyTokenIds === undefined
+      ? []
+      : [
+          {
+            decision: 'non_identity',
+            id: 'policy-apps-seed',
+            include: options.appsPolicyTokenIds.map((tokenId) => ({
+              _tag: 'ServiceToken' as const,
+              tokenId
+            })),
+            name: 'Mailbox apps',
+            serviceTokenIds: [...options.appsPolicyTokenIds]
           }
         ])
   ]
@@ -488,6 +509,17 @@ export function CloudflareFake(
             clientSecret: `secret-${id}`,
             id
           }
+        }),
+
+      deleteAccessPolicy: (application, policy) =>
+        call('deleteAccessPolicy', `${application} ${policy}`, () => {
+          const index = policies.findIndex((candidate) => candidate.id === policy)
+
+          if (index === -1) {
+            return gone()
+          }
+
+          policies.splice(index, 1)
         }),
 
       deleteDnsRecord: (zone, record) =>

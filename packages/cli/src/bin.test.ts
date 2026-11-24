@@ -7,6 +7,7 @@ import {
   defectMessage,
   parseArguments,
   purgeNeedsAddress,
+  rotateNeedsName,
   usage
 } from './bin'
 
@@ -84,6 +85,21 @@ test('parses purge with an address and has no --yes', () => {
     configPath: 'a/mail.ts'
   })
   expect(parseArguments(['purge', 'hello@acme.dev', '--yes'])).toEqual({
+    _tag: 'Usage',
+    message: usage
+  })
+})
+
+test('parses rotate-app-secret with the name of an app', () => {
+  const expected = { _tag: 'Usage' as const, message: rotateNeedsName }
+
+  expect(
+    parseArguments(['rotate-app-secret', 'shop', '--config', 'a/mail.ts'])
+  ).toEqual({ _tag: 'RotateAppSecret', configPath: 'a/mail.ts', name: 'shop' })
+  expect(parseArguments(['rotate-app-secret'])).toEqual(expected)
+  expect(parseArguments(['rotate-app-secret', 'Shop!'])).toEqual(expected)
+  expect(parseArguments(['rotate-app-secret', 'shop', 'blog'])).toEqual(expected)
+  expect(parseArguments(['rotate-app-secret', 'shop', '--yes'])).toEqual({
     _tag: 'Usage',
     message: usage
   })
