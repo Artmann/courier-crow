@@ -13,6 +13,7 @@ import { isOutsideAddress } from './outside-address'
 import { storedAddress, storedAddresses } from './stored-address'
 import type { DatabaseTimeout } from './database-timeout'
 import type {
+  AutomaticKind,
   StoredMessage,
   StoredMessageDetails,
   ThreadSummary,
@@ -126,6 +127,7 @@ const decodeAuthentication = Schema.decodeUnknownSync(Authentication)
 
 interface MessageRow {
   authentication_json: string | null
+  automatic_kind: AutomaticKind | null
   cc_json: string
   created_at: string
   failure_reason: string | null
@@ -133,7 +135,6 @@ interface MessageRow {
   from_name: string | null
   html: string | null
   id: string
-  is_automatic: number
   is_parsed: number
   is_truncated: number
   outcome_uncertain: number
@@ -174,6 +175,7 @@ function toStoredMessage(
         ? null
         : JSON.parse(row.authentication_json)
     ),
+    automatic: row.automatic_kind,
     cc: storedAddresses(row.cc_json),
     createdAt: row.created_at,
     failureReason: row.failure_reason,
@@ -183,7 +185,6 @@ function toStoredMessage(
     },
     html: row.html,
     id: row.id as MessageId,
-    isAutomatic: row.is_automatic === 1,
     isOutcomeUncertain: row.outcome_uncertain === 1,
     isParsed: row.is_parsed === 1,
     isTruncated: row.is_truncated === 1,
@@ -295,12 +296,14 @@ function limitItems<Item>(
 interface Party {
   address: EmailAddress
   direction: 'from' | 'to'
+  isAutomaticReply: boolean
   name: string | null
 }
 
 // What the party rows of a message are worked out from: the message as it is
 // saved, or its stored row.
 interface PartySource {
+  automatic: AutomaticKind | null
   cc: readonly EmailAddress[]
   from: { address: EmailAddress; name: string | null }
   isFallbackSender: boolean
@@ -317,16 +320,24 @@ function partiesOf(source: PartySource): readonly Party[] {
   if (source.state === 'received') {
     return source.isFallbackSender
       ? []
-      : [{ address: source.from.address, direction: 'from', name: source.from.name }]
+      : [
+          {
+            address: source.from.address,
+            direction: 'from',
+            isAutomaticReply: source.automatic === 'reply',
+            name: source.from.name
+          }
+        ]
   }
 
   return [...new Set([...source.to, ...source.cc])]
     .filter((address) => address !== source.mailbox)
-    .map((address) => ({ address, direction: 'to', name: null }))
+    .map((address) => ({ address, direction: 'to', isAutomaticReply: false, name: null }))
 }
 
 interface InterruptedSaveRow {
   at: string
+  automatic_kind: AutomaticKind | null
   cc_json: string
   from_address: string
   from_name: string | null
@@ -477,7 +488,7 @@ export class ThreadRepository extends Context.Service<
                 AND mailbox_address = (
                   SELECT mailbox_address FROM messages
                   WHERE id = ${messageId} AND thread_updated = 0 AND state = 'received'
-                    AND is_automatic = 0
+                    AND automatic_kind IS NOT 'reply'
                 )
                 AND address = (
                   SELECT from_address FROM messages WHERE id = ${messageId}
@@ -503,7 +514,7 @@ export class ThreadRepository extends Context.Service<
             yield* sql`
               INSERT INTO message_parties (
                 message_id, mailbox_address, address, name, direction,
-                sent_or_received_at, counts
+                sent_or_received_at, counts, is_automatic_reply
               )
               SELECT ${messageId}, ${mailbox},
                 json_extract(value, '$.address'), json_extract(value, '$.name'),
@@ -513,14 +524,16 @@ export class ThreadRepository extends Context.Service<
                   WHERE messages.id = ${messageId}
                     AND messages.state = CASE json_extract(value, '$.direction')
                       WHEN 'from' THEN 'received' ELSE 'sent' END
-                )
+                ),
+                json_extract(value, '$.isAutomaticReply')
               FROM json_each(${list})
               WHERE ${isOutsideAddress(sql, sql.literal("json_extract(value, '$.address')"))}
               ON CONFLICT (message_id, address) DO UPDATE SET
                 name = excluded.name,
                 direction = excluded.direction,
                 sent_or_received_at = excluded.sent_or_received_at,
-                counts = excluded.counts
+                counts = excluded.counts,
+                is_automatic_reply = excluded.is_automatic_reply
             `
             yield* sql`
               DELETE FROM message_parties
@@ -549,7 +562,8 @@ export class ThreadRepository extends Context.Service<
             Effect.gen(function* () {
               const rows = yield* sql<InterruptedSaveRow>`
                 SELECT id, mailbox_address, state, from_address, from_name, to_json,
-                  cc_json, is_fallback_sender, coalesce(sent_at, created_at) AS at
+                  cc_json, is_fallback_sender, automatic_kind,
+                  coalesce(sent_at, created_at) AS at
                 FROM messages
                 WHERE id = ${id} AND thread_updated = 0
               `
@@ -560,6 +574,7 @@ export class ThreadRepository extends Context.Service<
               }
 
               const parties = partiesOf({
+                automatic: row.automatic_kind,
                 cc: storedAddresses(row.cc_json),
                 from: { address: storedAddress(row.from_address), name: row.from_name },
                 isFallbackSender: row.is_fallback_sender === 1,
@@ -594,7 +609,7 @@ export class ThreadRepository extends Context.Service<
               const messages = yield* sql<MessageRow>`
                 SELECT id, thread_id, state, rfc_message_id, from_address, from_name,
                   to_json, cc_json, reply_to_json, subject, text, html, is_parsed,
-                  is_truncated, is_automatic, authentication_json, failure_reason,
+                  is_truncated, automatic_kind, authentication_json, failure_reason,
                   outcome_uncertain, queued_at, created_at, sent_at
                 FROM messages
                 WHERE thread_id = ${id} AND mailbox_address = ${thread.mailbox_address}
@@ -862,10 +877,13 @@ export class ThreadRepository extends Context.Service<
 
                 const isFallbackSender =
                   message.state === 'received' && extra.isFallbackSender === true
+                const automatic =
+                  message.state === 'received' ? (extra.automatic ?? null) : null
                 const writeMessageParties = writeParties(
                   message.id,
                   message.mailbox,
                   partiesOf({
+                    automatic,
                     cc: cc.value,
                     from: { address: message.from.address, name: fromName },
                     isFallbackSender,
@@ -907,7 +925,7 @@ export class ThreadRepository extends Context.Service<
                     id, thread_id, mailbox_address, state, rfc_message_id, in_reply_to,
                     references_json, from_address, from_name, to_json, cc_json,
                     reply_to_json, subject, text, html, raw_key, is_parsed, is_truncated,
-                    is_automatic, is_fallback_sender, authentication_json,
+                    automatic_kind, is_fallback_sender, authentication_json,
                     provider_message_id, failure_reason, outcome_uncertain, created_by,
                     created_at, sent_at
                   ) VALUES (
@@ -921,7 +939,7 @@ export class ThreadRepository extends Context.Service<
                     ${extra.rawKey},
                     ${message.state === 'received' ? (message.isParsed ? 1 : 0) : 1},
                     ${isTruncated ? 1 : 0},
-                    ${message.state === 'received' && extra.isAutomatic === true ? 1 : 0},
+                    ${automatic},
                     ${isFallbackSender ? 1 : 0},
                     ${authentication === null ? null : JSON.stringify(authentication)},
                     ${providerMessageId},
@@ -945,7 +963,7 @@ export class ThreadRepository extends Context.Service<
                     raw_key = excluded.raw_key,
                     is_parsed = excluded.is_parsed,
                     is_truncated = excluded.is_truncated,
-                    is_automatic = excluded.is_automatic,
+                    automatic_kind = excluded.automatic_kind,
                     is_fallback_sender = excluded.is_fallback_sender,
                     authentication_json = excluded.authentication_json,
                     provider_message_id = excluded.provider_message_id,

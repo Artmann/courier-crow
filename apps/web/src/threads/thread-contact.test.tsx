@@ -51,13 +51,14 @@ describe('Contacts in the thread view', () => {
     ).toEqual('/hello%40acme.dev/contacts/sam%40lee.co')
   })
 
-  it('labels an automatic reply, and only that one', async () => {
+  it('labels an automatic reply and list mail, and only those', async () => {
     serveApi({
       thread: () =>
         thread({
           messages: [
-            message({ id: 'm1', isAutomatic: true, text: 'I am out of the office.' }),
-            message({ id: 'm2', text: 'Back now.' })
+            message({ automatic: 'reply', id: 'm1', text: 'I am out of the office.' }),
+            message({ automatic: 'list', id: 'm2', text: 'This week on the list.' }),
+            message({ id: 'm3', text: 'Back now.' })
           ]
         })
     })
@@ -67,8 +68,15 @@ describe('Contacts in the thread view', () => {
     const cards = await screen.findAllByRole('article', { name: 'Message from Sam Lee' })
 
     expect(
-      cards.map((card) => within(card).queryByText('Automatic reply') !== null)
-    ).toEqual([true, false])
+      cards.map((card) => ({
+        automaticReply: within(card).queryByText('Automatic reply') !== null,
+        listMail: within(card).queryByText('List mail') !== null
+      }))
+    ).toEqual([
+      { automaticReply: true, listMail: false },
+      { automaticReply: false, listMail: true },
+      { automaticReply: false, listMail: false }
+    ])
   })
 
   it('shows no contact link for an address the mailbox has no contact for', async () => {

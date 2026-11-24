@@ -50,6 +50,7 @@ function at(day: number, hour = 9): Date {
 function receive(options: {
   at: Date
   from: string
+  headers?: readonly string[]
   messageId: string
   name?: string
   to?: string
@@ -63,6 +64,7 @@ function receive(options: {
       'Subject: Hello',
       `Message-ID: <${options.messageId}@outside.com>`,
       `Date: ${options.at.toUTCString()}`,
+      ...(options.headers ?? []),
       'Content-Type: text/plain; charset=utf-8',
       '',
       'Hi.',
@@ -564,8 +566,8 @@ test('an out-of-office reply is stored as automatic and does not make a contacte
       })
 
       return {
-        messages: yield* sql<{ is_automatic: number; state: string }>`
-          SELECT state, is_automatic FROM messages ORDER BY state
+        messages: yield* sql<{ automatic_kind: string | null; state: string }>`
+          SELECT state, automatic_kind FROM messages ORDER BY state
         `,
         status: Option.getOrThrow(yield* contacts.findContact(hello, ada)).status
       }
@@ -574,10 +576,61 @@ test('an out-of-office reply is stored as automatic and does not make a contacte
 
   expect(result).toEqual({
     messages: [
-      { is_automatic: 1, state: 'received' },
-      { is_automatic: 0, state: 'sent' }
+      { automatic_kind: 'reply', state: 'received' },
+      { automatic_kind: null, state: 'sent' }
     ],
     status: 'contacted'
+  })
+})
+
+test('an answer through a list counts as a reply; an automatic reply neither counts as writing back nor ends waiting', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const contacts = yield* ContactQueries
+      const sql = yield* SqlClient
+
+      yield* send('s1', { to: [ada, bob] }, at(1))
+      yield* contacts.saveNote(hello, ada, { status: 'contacted' }, chris)
+      yield* contacts.saveNote(hello, bob, { status: 'contacted' }, chris)
+      yield* receive({
+        at: at(2),
+        from: 'ada@outside.com',
+        headers: ['Auto-Submitted: auto-replied'],
+        messageId: 'a1'
+      })
+      yield* receive({
+        at: at(2),
+        from: 'bob@outside.com',
+        headers: ['Precedence: list'],
+        messageId: 'b1'
+      })
+
+      const addresses = (filter: ContactFilter) =>
+        Effect.map(list(filter), (page) => page.contacts.map((found) => found.address))
+
+      return {
+        messages: yield* sql<{ automatic_kind: string | null; from_address: string }>`
+          SELECT from_address, automatic_kind FROM messages
+          WHERE state = 'received' ORDER BY from_address
+        `,
+        replied: yield* addresses({ _tag: 'replied' }),
+        statuses: [
+          Option.getOrThrow(yield* contacts.findContact(hello, ada)).status,
+          Option.getOrThrow(yield* contacts.findContact(hello, bob)).status
+        ],
+        waiting: yield* addresses({ _tag: 'waiting', lastSentBefore: at(5).toISOString() })
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    messages: [
+      { automatic_kind: 'reply', from_address: 'ada@outside.com' },
+      { automatic_kind: 'list', from_address: 'bob@outside.com' }
+    ],
+    replied: [bob],
+    statuses: ['contacted', 'replied'],
+    waiting: [ada]
   })
 })
 

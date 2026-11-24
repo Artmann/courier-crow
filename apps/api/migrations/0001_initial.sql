@@ -272,10 +272,12 @@ CREATE TABLE messages (
   raw_key TEXT,
   is_parsed INTEGER NOT NULL DEFAULT 1,
   is_truncated INTEGER NOT NULL DEFAULT 0,
-  -- 1 for received mail a program sent: Auto-Submitted other than "no", or
-  -- Precedence bulk, junk, list or auto_reply (an out-of-office reply). It
-  -- does not turn a contacted address into replied.
-  is_automatic INTEGER NOT NULL DEFAULT 0,
+  -- Received mail a program sent. 'reply': an automatic reply, such as an
+  -- out-of-office reply (Auto-Submitted other than "no", or Precedence
+  -- auto_reply); it does not turn a contacted address into replied. 'list':
+  -- list or bulk mail (Precedence bulk, junk or list alone); a person
+  -- answering through a list still replies. Null: a person wrote it.
+  automatic_kind TEXT CHECK (automatic_kind IN ('list', 'reply')),
   -- 1 for received mail whose From could not be read: from_address is the
   -- envelope sender or unknown@unknown.invalid, which is never a contact.
   is_fallback_sender INTEGER NOT NULL DEFAULT 0,
@@ -377,6 +379,11 @@ CREATE TABLE message_parties (
   direction TEXT NOT NULL CHECK (direction IN ('from', 'to')),
   sent_or_received_at TEXT NOT NULL,
   counts INTEGER NOT NULL DEFAULT 0 CHECK (counts IN (0, 1)),
+  -- 1 for the sender of an automatic reply (messages.automatic_kind =
+  -- 'reply'). Such a row is still received mail, but it is not the contact
+  -- writing back: the Wrote back filter and the end of Waiting for reply
+  -- leave it out.
+  is_automatic_reply INTEGER NOT NULL DEFAULT 0 CHECK (is_automatic_reply IN (0, 1)),
   PRIMARY KEY (message_id, address)
 );
 -- statement-breakpoint
@@ -390,22 +397,24 @@ ON message_parties (mailbox_address, counts, address, sent_or_received_at);
 -- The parties of mail stored before this table existed. On a new database
 -- there is no mail yet and this inserts nothing.
 INSERT OR IGNORE INTO message_parties (
-  message_id, mailbox_address, address, name, direction, sent_or_received_at, counts
+  message_id, mailbox_address, address, name, direction, sent_or_received_at, counts,
+  is_automatic_reply
 )
 SELECT id, mailbox_address, from_address, from_name, 'from',
-  coalesce(sent_at, created_at), 1
+  coalesce(sent_at, created_at), 1, automatic_kind IS 'reply'
 FROM messages
 WHERE state = 'received'
+  AND is_fallback_sender = 0
   AND from_address NOT IN (SELECT address FROM mailboxes)
 UNION
 SELECT messages.id, messages.mailbox_address, recipient.value, NULL, 'to',
-  coalesce(messages.sent_at, messages.created_at), messages.state = 'sent'
+  coalesce(messages.sent_at, messages.created_at), messages.state = 'sent', 0
 FROM messages, json_each(messages.to_json) AS recipient
 WHERE messages.state <> 'received'
   AND recipient.value NOT IN (SELECT address FROM mailboxes)
 UNION
 SELECT messages.id, messages.mailbox_address, recipient.value, NULL, 'to',
-  coalesce(messages.sent_at, messages.created_at), messages.state = 'sent'
+  coalesce(messages.sent_at, messages.created_at), messages.state = 'sent', 0
 FROM messages, json_each(messages.cc_json) AS recipient
 WHERE messages.state <> 'received'
   AND recipient.value NOT IN (SELECT address FROM mailboxes);

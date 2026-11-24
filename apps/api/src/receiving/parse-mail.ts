@@ -1,7 +1,7 @@
 import PostalMime from 'postal-mime'
 import type { Address } from 'postal-mime'
 
-import type { Authentication } from '../database/types'
+import type { Authentication, AutomaticKind } from '../database/types'
 
 export interface ParsedAttachment {
   bytes: Uint8Array
@@ -12,13 +12,13 @@ export interface ParsedAttachment {
 export interface ParsedMail {
   attachments: readonly ParsedAttachment[]
   authentication: Authentication | null
+  // Sent by a program, not a person: an automatic reply, or list or bulk
+  // mail (RFC 3834 Auto-Submitted, or Precedence). Null: a person wrote it.
+  automatic: AutomaticKind | null
   cc: readonly string[]
   from: { address: string; name: string | null } | null
   html: string | null
   inReplyTo: string | null
-  // Sent by a program, not a person: an out-of-office reply, a list or bulk
-  // mail (RFC 3834 Auto-Submitted, or Precedence).
-  isAutomatic: boolean
   messageId: string | null
   references: readonly string[]
   // The Reply-To addresses, groups flattened, not checked yet.
@@ -120,7 +120,7 @@ function readAuthentication(
       }
 }
 
-const automaticPrecedences = new Set(['auto_reply', 'bulk', 'junk', 'list'])
+const listPrecedences = new Set(['bulk', 'junk', 'list'])
 
 // The first word of a header value, lower case, without parameters or
 // comments: "auto-replied; owner=..." is auto-replied.
@@ -128,17 +128,29 @@ function firstWord(value: string): string {
   return (/^[^\s;(]+/.exec(value.trim())?.[0] ?? '').toLowerCase()
 }
 
-// RFC 3834: Auto-Submitted with any value but "no" means a program sent it.
-// Precedence is older and not standard, but out-of-office programs and lists
-// still set it.
-function isAutomaticMail(headers: readonly { key: string; value: string }[]): boolean {
-  return headers.some(
+// RFC 3834: Auto-Submitted with any value but "no" means a program sent it,
+// and Precedence auto_reply is what out-of-office programs set: an automatic
+// reply. Precedence bulk, junk or list alone is list or bulk mail, which a
+// person may have written. Precedence is older and not standard, but
+// programs and lists still set it.
+function automaticKind(headers: readonly { key: string; value: string }[]): AutomaticKind | null {
+  const isReply = headers.some(
     (header) =>
       (header.key === 'auto-submitted' &&
         firstWord(header.value) !== '' &&
         firstWord(header.value) !== 'no') ||
-      (header.key === 'precedence' && automaticPrecedences.has(firstWord(header.value)))
+      (header.key === 'precedence' && firstWord(header.value) === 'auto_reply')
   )
+
+  if (isReply) {
+    return 'reply'
+  }
+
+  return headers.some(
+    (header) => header.key === 'precedence' && listPrecedences.has(firstWord(header.value))
+  )
+    ? 'list'
+    : null
 }
 
 // Rejects when the message cannot be parsed. The caller keeps the raw bytes.
@@ -165,11 +177,11 @@ export async function parseMail(
       email.headers,
       trustedAuthenticationHost
     ),
+    automatic: automaticKind(email.headers),
     cc: flatten(email.cc).map((entry) => entry.address),
     from: from ?? null,
     html: email.html ?? null,
     inReplyTo: firstRfcId(email.inReplyTo),
-    isAutomatic: isAutomaticMail(email.headers),
     messageId: toRfcId(email.messageId),
     references: (email.references ?? '')
       .split(/\s+/)

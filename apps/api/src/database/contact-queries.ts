@@ -53,7 +53,9 @@ export interface ContactThread {
 }
 
 // waiting: the last mail was ours and was sent before lastSentBefore.
-// replied: the mailbox wrote first and they have written since.
+// replied: the mailbox wrote first and they have written since. An
+// automatic reply from them (an out-of-office reply) is not them writing:
+// it neither counts for replied nor ends waiting.
 export type ContactFilter =
   | { _tag: 'all' }
   | { _tag: 'replied' }
@@ -142,6 +144,7 @@ function rankedParties(
       address,
       name,
       direction,
+      is_automatic_reply,
       sent_or_received_at AS at,
       row_number() OVER (
         PARTITION BY address
@@ -179,6 +182,12 @@ function selectContacts(
         max(ranked.at) AS last_message_at,
         max(CASE WHEN ranked.direction = 'to' THEN ranked.at END) AS last_sent_at,
         max(CASE WHEN ranked.direction = 'from' THEN ranked.at END) AS last_received_at,
+        -- Received mail a person wrote: an automatic reply is not the
+        -- contact writing back.
+        max(
+          CASE WHEN ranked.direction = 'from' AND ranked.is_automatic_reply = 0
+          THEN ranked.at END
+        ) AS last_written_back_at,
         sum(ranked.direction = 'to') AS sent_count,
         sum(ranked.direction = 'from') AS received_count,
         max(CASE WHEN ranked.first_rank = 1 THEN ranked.direction END) AS first_direction,
@@ -213,7 +222,7 @@ function conditionsOf(sql: SqlClient, query: Omit<ContactQuery, 'cursor'>): Frag
       break
 
     case 'replied':
-      conditions.push(sql`first_direction = 'to' AND received_count > 0`)
+      conditions.push(sql`first_direction = 'to' AND last_written_back_at IS NOT NULL`)
       break
 
     case 'status':
@@ -223,7 +232,7 @@ function conditionsOf(sql: SqlClient, query: Omit<ContactQuery, 'cursor'>): Frag
     case 'waiting':
       conditions.push(sql`(
         last_sent_at IS NOT NULL
-        AND (last_received_at IS NULL OR last_sent_at > last_received_at)
+        AND (last_written_back_at IS NULL OR last_sent_at > last_written_back_at)
         AND last_sent_at < ${query.filter.lastSentBefore}
       )`)
       break

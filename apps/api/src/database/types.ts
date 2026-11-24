@@ -6,6 +6,13 @@ export interface Authentication {
   spf: string | null
 }
 
+// Received mail a program sent. 'reply': an automatic reply, such as an
+// out-of-office reply (Auto-Submitted other than "no", or Precedence
+// auto_reply); it does not count as the sender writing back. 'list': list or
+// bulk mail (Precedence bulk, junk or list alone); a person answering through
+// a list still writes back.
+export type AutomaticKind = 'list' | 'reply'
+
 export interface StoredAttachment {
   contentType: string
   filename: string
@@ -16,14 +23,14 @@ export interface StoredAttachment {
 export interface StoredMessage {
   attachments: readonly StoredAttachment[]
   authentication: Authentication | null
+  // Received mail a program sent; null for mail a person wrote.
+  automatic: AutomaticKind | null
   cc: readonly EmailAddress[]
   createdAt: string
   failureReason: string | null
   from: { address: EmailAddress; name: string | null }
   html: string | null
   id: MessageId
-  // Received mail a program sent: an out-of-office reply, list or bulk mail.
-  isAutomatic: boolean
   // A failed send that may still have reached the recipient.
   isOutcomeUncertain: boolean
   isParsed: boolean
@@ -48,12 +55,12 @@ export interface StoredMessageDetails {
   // claim, so a stalled attempt cannot overwrite a later one.
   claimedAt?: string
   authentication: Authentication | null
+  // Only for received mail: a program sent it. Missing means a person wrote
+  // it.
+  automatic?: AutomaticKind
   // The person who wrote an outgoing message. Null for received mail.
   createdBy: EmailAddress | null
   inReplyTo: string | null
-  // Only for received mail: a program sent it (an out-of-office reply, list
-  // or bulk mail). Missing means false.
-  isAutomatic?: boolean
   // Only for received mail: the From header could not be read, so the sender
   // is the envelope sender or unknown@unknown.invalid. Such a sender is not a
   // contact. Missing means false.

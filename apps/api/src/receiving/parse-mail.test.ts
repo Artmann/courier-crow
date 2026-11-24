@@ -11,11 +11,11 @@ function mail(...lines: string[]): Uint8Array {
 const empty = {
   attachments: [],
   authentication: null,
+  automatic: null,
   cc: [],
   from: { address: 'a@example.com', name: null },
   html: null,
   inReplyTo: null,
-  isAutomatic: false,
   messageId: null,
   references: [],
   replyTo: [],
@@ -24,28 +24,22 @@ const empty = {
   to: ['b@example.com']
 }
 
-test('an out-of-office reply is automatic', async () => {
+test('an out-of-office reply is an automatic reply', async () => {
   const raw = await Bun.file(new URL('./fixtures/out-of-office.eml', import.meta.url)).bytes()
 
-  expect((await parseMail(raw, null)).isAutomatic).toEqual(true)
+  expect((await parseMail(raw, null)).automatic).toEqual('reply')
 })
 
-test('Auto-Submitted other than no, and Precedence bulk, junk, list or auto_reply, make mail automatic', async () => {
-  const automatic = (header: string | null) =>
+test('Auto-Submitted other than no and Precedence auto_reply make an automatic reply; Precedence bulk, junk or list alone make list mail', async () => {
+  const automatic = (...headers: string[]) =>
     parseMail(
-      mail(
-        'From: a@example.com',
-        'To: b@example.com',
-        ...(header === null ? [] : [header]),
-        '',
-        'Body'
-      ),
+      mail('From: a@example.com', 'To: b@example.com', ...headers, '', 'Body'),
       null
-    ).then((parsed) => parsed.isAutomatic)
+    ).then((parsed) => parsed.automatic)
 
   expect(
     await Promise.all([
-      automatic(null),
+      automatic(),
       automatic('Auto-Submitted: no'),
       automatic('Auto-Submitted: No (a person wrote this)'),
       automatic('Auto-Submitted: auto-generated'),
@@ -54,9 +48,24 @@ test('Auto-Submitted other than no, and Precedence bulk, junk, list or auto_repl
       automatic('Precedence: Junk'),
       automatic('Precedence: list'),
       automatic('Precedence: auto_reply'),
-      automatic('Precedence: first-class')
+      automatic('Precedence: first-class'),
+      automatic('Precedence: list', 'Auto-Submitted: auto-replied'),
+      automatic('Precedence: list', 'Auto-Submitted: no')
     ])
-  ).toEqual([false, false, false, true, true, true, true, true, true, false])
+  ).toEqual([
+    null,
+    null,
+    null,
+    'reply',
+    'reply',
+    'list',
+    'list',
+    'list',
+    'reply',
+    null,
+    'reply',
+    'list'
+  ])
 })
 
 test('reads the Reply-To addresses, groups included', async () => {

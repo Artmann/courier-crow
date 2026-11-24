@@ -163,15 +163,16 @@ export type Sender = {
 export type Message = {
   attachments: Attachment[]
   authentication: Authentication | null
+  // Received mail a program sent: 'reply' for an automatic reply such as an
+  // out-of-office reply, 'list' for list or bulk mail. Null for mail a person
+  // wrote. Absent from older servers.
+  automatic?: 'list' | 'reply' | null
   cc: string[]
   createdAt: string
   failureReason: string | null
   from: Sender
   html: string | null
   id: string
-  // Received mail a program sent, such as an out-of-office reply. Absent
-  // from older servers.
-  isAutomatic?: boolean
   isOutcomeUncertain: boolean
   isParsed: boolean
   isTruncated: boolean

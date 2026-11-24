@@ -136,12 +136,21 @@ export function MessageCard({
           </span>
         ) : null}
 
-        {message.isAutomatic === true ? (
+        {message.automatic === 'reply' ? (
           <span
             className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
             title="Sent by a program, such as an out-of-office reply. It does not count as a reply."
           >
             Automatic reply
+          </span>
+        ) : null}
+
+        {message.automatic === 'list' ? (
+          <span
+            className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
+            title="Sent through a mailing list or as bulk mail."
+          >
+            List mail
           </span>
         ) : null}
 

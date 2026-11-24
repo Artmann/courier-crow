@@ -45,11 +45,11 @@ const maxReplyTo = 20
 const unparsed: ParsedMail = {
   attachments: [],
   authentication: null,
+  automatic: null,
   cc: [],
   from: null,
   html: null,
   inReplyTo: null,
-  isAutomatic: false,
   messageId: null,
   references: [],
   replyTo: [],
@@ -191,9 +191,9 @@ export function receiveMail(
     const result = yield* threads.saveMessage(message, {
       attachments,
       authentication: parsed.authentication,
+      ...(parsed.automatic === null ? {} : { automatic: parsed.automatic }),
       createdBy: null,
       inReplyTo: parsed.inReplyTo,
-      isAutomatic: parsed.isAutomatic,
       isFallbackSender: Option.isNone(parsedFrom),
       rawKey,
       references: parsed.references,

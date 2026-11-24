@@ -26,6 +26,9 @@ const Message = Schema.Struct({
       spf: Schema.NullOr(Schema.String)
     })
   ),
+  // Received mail a program sent: 'reply' for an automatic reply such as an
+  // out-of-office reply, 'list' for list or bulk mail. Null otherwise.
+  automatic: Schema.NullOr(Schema.Literals(['list', 'reply'])),
   cc: Schema.Array(Schema.String),
   createdAt: Schema.String,
   failureReason: Schema.NullOr(Schema.String),
@@ -35,8 +38,6 @@ const Message = Schema.Struct({
   }),
   html: Schema.NullOr(Schema.String),
   id: Schema.String,
-  // Received mail a program sent, such as an out-of-office reply.
-  isAutomatic: Schema.Boolean,
   isOutcomeUncertain: Schema.Boolean,
   isParsed: Schema.Boolean,
   isTruncated: Schema.Boolean,
