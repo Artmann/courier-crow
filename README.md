@@ -2,20 +2,27 @@
 
 ## What it is
 
-Mailbox is a shared inbox for your side projects that runs in your own Cloudflare account. You list your domains, mailboxes and the people who may read them in one file, `mail.config.ts`, and one command sets up receiving, sending, sign-in, storage and the web app. Everyone on the list reads, replies and writes mail in the browser, on a phone or a desktop.
-
-It is not a mail server: there is no IMAP, POP or SMTP access for mail apps.
-
-What it costs: receiving mail with Cloudflare Email Routing is free. Sending needs the Workers Paid plan ($5 a month). That plan includes a sending quota (3,000 messages a month when this was written; check Cloudflare's pricing page), and messages past it are billed by Cloudflare. Cloudflare Access, which handles sign-in, is free for up to 50 people. D1 and R2 storage fit in the included amounts for a few mailboxes.
+Mailbox is a shared inbox for your side projects that runs in your own Cloudflare account. You list your domains, mailboxes, people and apps in one file, `mail.config.ts`, and one command sets up receiving, sending, sign-in, storage and the web app. Your people read and answer mail in the browser, and your apps send transactional mail through it; it is not a mail server, so there is no IMAP, POP or SMTP.
 
 ## What you need before you start
 
+What it costs: receiving mail with Cloudflare Email Routing is free. Sending needs the Workers Paid plan ($5 a month). That plan includes a sending quota (3,000 messages a month when this was written; check Cloudflare's pricing page), and messages past it are billed by Cloudflare. Cloudflare Access, which handles sign-in, is free for up to 50 people. D1 and R2 storage fit in the included amounts for a few mailboxes.
+
+You need:
+
 - A Cloudflare account, and every domain you want mail for added to it as a zone that uses Cloudflare's nameservers.
 - The Workers Paid plan on that account, if you want to send mail. Receiving works without it.
-- Zero Trust set up once in that account: open Zero Trust in the dashboard and choose a team name (the Free plan is enough). Sign-in to the app goes through it.
+- Zero Trust set up once in that account (see below). Sign-in to the app goes through it.
 - [Bun](https://bun.sh), the version named in `packageManager` in this repository's `package.json` (1.4.0) or later.
 - Git, to clone this repository.
 - A Cloudflare API token and your account id (below).
+
+### Set up Zero Trust
+
+These steps follow Cloudflare's documentation; we have not yet checked them against a real account.
+
+1. In the Cloudflare dashboard, open Zero Trust. The first time, it asks for a team name and a plan. Choose any team name (it becomes `<team>.cloudflareaccess.com`) and the Free plan, which covers up to 50 people.
+2. A new Zero Trust organization only lets members of your Cloudflare account sign in. For anyone else, such as collaborators, add the One-time PIN login method once: Zero Trust > Integrations > Identity providers > Add new > One-time PIN. Access then mails a code to the address someone enters, and lets them in if that address is listed under `people`.
 
 ### Create the API token
 
@@ -155,7 +162,7 @@ The first deploy creates, in your account:
 
 - a D1 database `mailbox` and an R2 bucket `mailbox`, which hold all mail;
 - a Cloudflare Access application on `app.hostname`, with a policy that allows exactly your people and a service token the CLI uses to reach the app;
-- a Worker `mailbox` on `app.hostname` that serves the web app and its API, receives mail, and once a day deletes uploads that no draft used;
+- a Worker `mailbox` on `app.hostname` that serves the web app and its API, receives mail, and once a day deletes uploads that no draft used and the stored content of app mail older than 30 days;
 - for each domain: Email Routing with its MX and SPF records, a catch-all rule that sends all mail to the Worker, and the sending setup with its DKIM records;
 - your domains, mailboxes and people in the app.
 
@@ -170,9 +177,17 @@ Warnings do not stop the deploy:
 - `Sending mail needs the Workers Paid plan ($5 a month). ...` Upgrade the account and run deploy again. Receiving works meanwhile.
 - `Could not end <email>'s open sessions ...` A person you removed lost access to mail at once, but stays signed in until their session ends.
 
+### Sign in for the first time
+
+Open `https://<app.hostname>`. Access asks who you are before the app loads, with the login methods set up in Zero Trust. Members of your Cloudflare account can sign in at once. Everyone else needs the One-time PIN method from "Set up Zero Trust" above; without it, Access has no way to let them in. Like that section, this follows Cloudflare's documentation and is not yet checked against a real account.
+
 ### The .mailbox folder
 
-Deploy writes `.mailbox/credentials.json` next to `mail.config.ts`. It holds the Access service token that lets the CLI talk to the app. Deploy adds `.mailbox/` to the `.gitignore` in that folder. Never commit it: anyone with the token can change who has access. If it is lost, the next deploy creates a new token. `.mailbox/build/wrangler.json` is the Worker config deploy fills in; it is written again on every deploy.
+Deploy writes `.mailbox/credentials.json` next to `mail.config.ts`. It holds the Access service token that lets the CLI talk to the app. Deploy adds `.mailbox/` to the `.gitignore` in that folder. Never commit it: anyone with the token can change who has access. If it is lost, the next deploy creates a new token.
+
+In a folder without `.mailbox/`, for example a fresh clone of your config repository, `plan` cannot read the running app. It shows everything as new, as for a first deploy: the App section and every domain, mailbox and person. `deploy` then says `Created new deploy credentials because .mailbox/credentials.json was missing.`, deploys the app again, plans again with the app's real state, and shows that plan and asks again before it changes mail, people or apps.
+
+`.mailbox/build/wrangler.json` is the Worker config deploy fills in; it is written again on every deploy.
 
 ## Daily use
 
@@ -180,7 +195,7 @@ Open `https://<app.hostname>` in a browser.
 
 ### Signing in
 
-Cloudflare Access asks who you are before the app loads. Which sign-in methods it offers depends on the identity providers set up in Zero Trust (Integrations > Identity providers). A new Zero Trust organization only lets members of your Cloudflare account sign in. For other people, such as collaborators, add the One-time PIN method there once: Access then mails a code to the address you enter, if it is listed under `people`. Sessions last a month. When a session ends, the app reloads and Access asks again.
+Cloudflare Access asks who you are before the app loads, with the login methods set up in Zero Trust (see "Set up Zero Trust"). Sessions last a month. When a session ends, the app reloads and Access asks again.
 
 If you sign in with an email that is not in the config, the app says `<email> is not listed under people in mail.config.ts. Ask the owner to add you.`
 
@@ -341,7 +356,7 @@ It asks `Rotate the secret of shop? The current secret stops working at once. (y
 | `acme.dev already has MX records pointing to ... Run deploy with --take-over to continue.` | Mail for the domain goes somewhere else today. Run deploy with `--take-over` if Mailbox should take it over. |
 | `The mailbox app was deployed but is not answering at mail.acme.dev yet. ...` | DNS for a new hostname can take a few minutes. Wait and run deploy again. |
 | `The mailbox app at mail.acme.dev rejected the deploy credentials. ...` | Delete `.mailbox/credentials.json` and run deploy again; it creates new ones. |
-| `The mailbox app is not reachable at mail.acme.dev. Run deploy first.` | Plan or purge ran before the first deploy, or from a folder without `.mailbox/`. |
+| `No Access service token found in .mailbox/credentials.json. Run deploy to create one.` | Purge or rotate-app-secret ran before the first deploy, or from a folder without `.mailbox/`. Run it from the folder of your config, or run deploy first. |
 | `Sending is not set up for acme.dev yet. Receiving works. ...` | Finish the sending step at the link in the message, then run deploy again. |
 | `Sending mail needs the Workers Paid plan ($5 a month). ...` | Upgrade the account to Workers Paid, then run deploy again. |
 | `The mailbox app has not been built yet. Run bun run build in the mailbox repository, then run plan again.` | Run `bun run build` in this repository. |
@@ -355,7 +370,7 @@ It asks `Rotate the secret of shop? The current secret stops working at once. (y
 - Bounces are not shown. "Sent" means Cloudflare accepted the message for delivery. This holds for mail apps send too.
 - Two parts of sending from apps are not checked against Cloudflare yet: that a service token in a second non-identity policy (`Mailbox apps`) is let through, and how large an HTML body `send_email` takes. Both are on the spike list.
 - The log of a removed app cannot be read until the app is added back under the same name.
-- SPF, DKIM and DMARC show "Not checked" until `AUTHENTICATION_HOST` is set in the Worker config (`apps/api/wrangler.jsonc`), which needs a value only the spike can tell.
+- SPF, DKIM and DMARC show "Not checked" until `AUTHENTICATION_HOST` is set in the Worker config (`apps/api/wrangler.jsonc`), which needs a value only the spike can tell. After editing that file, run `bun run build` in this repository, then `bunx mailbox deploy`: deploy uploads the built bundle, not the file.
 - One Mailbox app per Cloudflare account, deployed by one person at a time.
 - The packages are not published to npm; use `bun link` as above.
 
