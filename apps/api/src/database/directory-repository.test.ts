@@ -278,6 +278,25 @@ test('purging an archived mailbox removes its rows', async () => {
   })
 })
 
+test('archiving acts only on an active mailbox, so a purging one stays purging', async () => {
+  const states = await run(
+    Effect.gen(function* () {
+      const repository = yield* DirectoryRepository
+
+      yield* seedExampleDirectory
+      yield* repository.applyChanges([{ _tag: 'ArchiveMailbox', address: billing }])
+      yield* repository.startPurge(billing)
+      yield* repository.applyChanges([{ _tag: 'ArchiveMailbox', address: billing }])
+
+      return (yield* repository.currentState()).mailboxes.map(
+        (mailbox) => mailbox.state
+      )
+    })
+  )
+
+  expect(states).toEqual(['purging', 'active'])
+})
+
 const noReply = decodeEmail('no-reply@acme.dev')
 const receipts = decodeEmail('receipts@acme.dev')
 const sam = decodeEmail('sam@example.com')

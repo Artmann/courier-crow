@@ -168,9 +168,12 @@ export class DirectoryRepository extends Context.Service<
                 ON CONFLICT (email) DO UPDATE SET name = excluded.name
               `.pipe(Effect.asVoid)
 
+            // Only an active mailbox: a purging one never goes back to
+            // archived.
             case 'ArchiveMailbox':
               return sql`
-                UPDATE mailboxes SET state = 'archived' WHERE address = ${change.address}
+                UPDATE mailboxes SET state = 'archived'
+                WHERE address = ${change.address} AND state = 'active'
               `.pipe(Effect.asVoid)
 
             case 'GrantAccess':

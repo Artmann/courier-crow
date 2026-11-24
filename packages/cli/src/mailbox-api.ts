@@ -138,11 +138,12 @@ function applyChange(state: CurrentState, change: Change): CurrentState {
             ...state,
             people: [...state.people, { email: change.email, name: change.name }]
           }
+    // Only an active mailbox, like the API.
     case 'ArchiveMailbox':
       return {
         ...state,
         mailboxes: state.mailboxes.map((mailbox) =>
-          mailbox.address === change.address
+          mailbox.address === change.address && mailbox.state === 'active'
             ? { ...mailbox, state: 'archived' as const }
             : mailbox
         )
@@ -192,11 +193,12 @@ function applyChange(state: CurrentState, change: Change): CurrentState {
             : person
         )
       }
+    // Only an archived mailbox, like the API.
     case 'RestoreMailbox':
       return {
         ...state,
         mailboxes: state.mailboxes.map((mailbox) =>
-          mailbox.address === change.address
+          mailbox.address === change.address && mailbox.state === 'archived'
             ? { ...mailbox, state: 'active' as const }
             : mailbox
         )
