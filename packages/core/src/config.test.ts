@@ -155,16 +155,70 @@ describe('validateMailConfig', () => {
     })
 
     expect(message).toEqual(
-      'The mail config has a problem at "people.sam.email": Expected a valid email address. Fix that entry and try again.'
+      "people.sam.email must be an email address, for example 'chris@example.com'."
     )
   })
 
-  test('explains a missing entry', async () => {
+  test('explains missing domains and people', async () => {
     const message = await failureMessage({ app: { hostname: 'mail.acme.dev' } })
 
     expect(message).toEqual(
-      'The mail config has a problem at "domains": Missing key. Fix that entry and try again.\n' +
-        'The mail config has a problem at "people": Missing key. Fix that entry and try again.'
+      "domains is missing. Add your domains, for example domains: { 'acme.dev': { mailboxes: { hello: { people: ['chris'] } } } }, or domains: {} for none.\n" +
+        "people is missing. Add yourself, for example people: { chris: { email: 'chris@example.com', name: 'Chris' } }."
+    )
+  })
+
+  test('explains a missing app', async () => {
+    const { app: _app, ...withoutApp } = exampleConfig
+
+    expect(await failureMessage(withoutApp)).toEqual(
+      "app is missing. Say where the web app lives, for example app: { hostname: 'mail.acme.dev' }."
+    )
+  })
+
+  test('explains a host name that is not valid', async () => {
+    expect(
+      await failureMessage({ ...exampleConfig, app: { hostname: 'Mail Acme' } })
+    ).toEqual(
+      "app.hostname must be a host name in lower case, for example 'mail.acme.dev'."
+    )
+  })
+
+  test('refuses a domain key that is not a domain name instead of skipping it', async () => {
+    const message = await failureMessage({
+      ...exampleConfig,
+      domains: {
+        ...exampleConfig.domains,
+        'Acme..io': { mailboxes: { hello: { people: ['chris'] } } }
+      }
+    })
+
+    expect(message).toEqual(
+      `domains."Acme..io" is not a domain name. Write the domain in lower case, for example 'acme.dev'.`
+    )
+  })
+
+  test('names a mailbox without people and a person without a name, with quoted domains', async () => {
+    const message = await failureMessage({
+      ...exampleConfig,
+      domains: { 'acme.dev': { mailboxes: { hello: {} } } },
+      people: { chris: { email: 'chris@example.com' } }
+    })
+
+    expect(message).toEqual(
+      "domains.\"acme.dev\".mailboxes.hello needs a people list, for example { people: ['chris'] }.\n" +
+        'people.chris needs an email and a name.'
+    )
+  })
+
+  test('names a setting it does not know', async () => {
+    expect(
+      await failureMessage({
+        ...exampleConfig,
+        app: { hostname: 'mail.acme.dev', hostnmae: 'x' }
+      })
+    ).toEqual(
+      'app.hostnmae is not a setting of mail.config.ts. Remove it or check the spelling.'
     )
   })
 
@@ -172,7 +226,7 @@ describe('validateMailConfig', () => {
     const message = await failureMessage('nope')
 
     expect(message).toEqual(
-      'The mail config has a problem: Expected object. Fix that entry and try again.'
+      'mail.config.ts must export an object with app, domains and people.'
     )
   })
 })
