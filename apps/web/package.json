@@ -7,11 +7,13 @@
     "build": "vite build",
     "check": "tsc",
     "dev": "vite",
-    "lint": "oxlint --config ../../.oxlintrc.json src",
-    "test": "bun test"
+    "lint": "oxlint --config ../../.oxlintrc.json src browser",
+    "test": "bun test",
+    "test:browser": "bun build browser/sanitiser-entry.ts --outfile browser/.build/sanitiser.js --target browser && playwright test"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^21.0.4",
+    "@playwright/test": "^1.65.1",
     "@tailwindcss/vite": "^4.3.5",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",

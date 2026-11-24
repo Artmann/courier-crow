@@ -5,6 +5,9 @@ node_modules
 out
 dist
 packages/cli/bundle
+apps/web/browser/.build
+playwright-report
+test-results
 
 # files that mailbox deploy writes next to a config file
 .mailbox
