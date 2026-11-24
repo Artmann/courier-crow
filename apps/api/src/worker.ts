@@ -12,6 +12,7 @@ import { DirectoryRepository } from './database/directory-repository'
 import { ReadingQueries } from './database/reading-queries'
 import { SendingQueries } from './database/sending-queries'
 import { SeriesQueries } from './database/series-queries'
+import { SnippetQueries } from './database/snippet-queries'
 import { ThreadRepository } from './database/thread-repository'
 import { TransactionalQueries } from './database/transactional-queries'
 import { somethingWentWrongMessage } from './http-errors'
@@ -157,6 +158,7 @@ export const productionLayers: WorkerLayers = {
       SendingQueries.layer,
       SeriesQueries.layer,
       SeriesSender.fromKey(environment.RESEND_API_KEY),
+      SnippetQueries.layer,
       ThreadRepository.layer,
       TransactionalQueries.layer
     ).pipe(Layer.provide(databaseLayer(environment)))

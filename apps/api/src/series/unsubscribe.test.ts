@@ -15,6 +15,7 @@ import { handleEmail } from '../receiving/handle-email'
 import type { IncomingEmail } from '../receiving/handle-email'
 import { MailSenderRecording } from '../sending/mail-sender'
 import { RawMailStoreMemory } from '../storage/raw-mail-store'
+import { OutreachServices } from '../testing/outreach-services'
 import { createWorker } from '../worker'
 import type { Environment } from '../worker'
 import { SeriesSenderMissing } from './series-sender'
@@ -80,6 +81,7 @@ async function setup() {
   const webLayer = Layer.mergeAll(
     DirectoryRepository.layer,
     MailSenderRecording,
+    OutreachServices,
     RawMailStoreMemory,
     ReadingQueries.layer,
     SendingQueries.layer,

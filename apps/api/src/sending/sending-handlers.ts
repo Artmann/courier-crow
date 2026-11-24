@@ -31,7 +31,11 @@ import {
 } from '../http-errors'
 import { safeContentType } from '../http/content-type'
 import { Identity } from '../identity/identity'
-import { requireAccess, requirePerson } from '../identity/require-access'
+import {
+  requireAccess,
+  requireActive as requireActiveMailbox,
+  requirePerson
+} from '../identity/require-access'
 import { RawMailStore } from '../storage/raw-mail-store'
 import { claimAndDeliver } from './deliver-mail'
 import { MailSender } from './mail-sender'
@@ -156,15 +160,9 @@ export const SendingHandlers = HttpApiBuilder.group(
 
     // Nothing is written from an archived mailbox.
     const requireActive = (mailbox: EmailAddress) =>
-      Effect.gen(function* () {
-        if (Option.isNone(yield* directory.findActiveMailbox(mailbox))) {
-          return yield* Effect.fail(
-            new Unprocessable({
-              message: `${mailbox} is archived. Add it back to mail.config.ts and deploy before sending from it.`
-            })
-          )
-        }
-      })
+      requireActiveMailbox(mailbox, 'sending from it').pipe(
+        Effect.provideService(DirectoryRepository, directory)
+      )
 
     const reload = (id: string) =>
       Effect.gen(function* () {

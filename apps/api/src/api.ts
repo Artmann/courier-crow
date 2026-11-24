@@ -5,6 +5,7 @@ import { ReadingApi } from './reading/reading-api'
 import { SendingApi } from './sending/sending-api'
 import { AppSeriesApi } from './series/app-series-api'
 import { SeriesApi } from './series/series-api'
+import { SnippetsApi } from './snippets/snippets-api'
 import { AppLogApi } from './transactional/app-log-api'
 import { TransactionalApi } from './transactional/transactional-api'
 
@@ -16,4 +17,5 @@ export class Api extends HttpApi.make('mailbox')
   .add(ReadingApi)
   .add(SendingApi)
   .add(SeriesApi)
+  .add(SnippetsApi)
   .add(TransactionalApi) {}

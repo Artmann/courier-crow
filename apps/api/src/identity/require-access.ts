@@ -4,8 +4,9 @@ import { HttpServerRequest } from 'effect/http'
 import type { SqlError } from 'effect/sql/SqlError'
 
 import type { DatabaseTimeout } from '../database/database-timeout'
+import { DirectoryRepository } from '../database/directory-repository'
 import { ReadingQueries } from '../database/reading-queries'
-import { Forbidden } from '../http-errors'
+import { Forbidden, Unprocessable } from '../http-errors'
 import { Identity, unknownClientMessage } from './identity'
 
 type Failure = DatabaseTimeout | SqlError
@@ -46,6 +47,26 @@ export const requirePerson = Effect.gen(function* () {
 
   return { email: caller.email, name: person.value.name } satisfies SignedInPerson
 })
+
+// Nothing is written to an archived mailbox: no mail is sent from it and its
+// snippets and contacts stay as they are. `doing` ends the message, as in
+// "before sending from it".
+export function requireActive(
+  mailbox: EmailAddress,
+  doing: string
+): Effect.Effect<void, Unprocessable | Failure, DirectoryRepository> {
+  return Effect.gen(function* () {
+    const found = yield* (yield* DirectoryRepository).findActiveMailbox(mailbox)
+
+    if (Option.isNone(found)) {
+      return yield* Effect.fail(
+        new Unprocessable({
+          message: `${mailbox} is archived. Add it back to mail.config.ts and deploy before ${doing}.`
+        })
+      )
+    }
+  })
+}
 
 // Fails with Forbidden unless the person has access to the mailbox. A mailbox
 // that does not exist answers the same way, so the answer does not show which

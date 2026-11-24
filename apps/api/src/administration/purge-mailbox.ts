@@ -12,7 +12,8 @@ import { RawMailStore } from '../storage/raw-mail-store'
 import type { StorageError } from '../storage/raw-mail-store'
 
 // How many chunks of at most 500 rows one call deletes before it answers
-// (attachments, party rows and contact notes go before the messages). A larger mailbox takes more calls, and the CLI makes them until
+// (attachments, party rows, contact notes and snippets go before the
+// messages). A larger mailbox takes more calls, and the CLI makes them until
 // the purge is finished.
 const defaultMaxStatements = 20
 

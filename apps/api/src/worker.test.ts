@@ -20,6 +20,7 @@ import {
   StorageError
 } from './storage/raw-mail-store'
 import { IdentityFixed } from './testing/identity-fixed'
+import { OutreachServices } from './testing/outreach-services'
 import { createWorker } from './worker'
 import type { Environment, WorkerLayers } from './worker'
 
@@ -34,6 +35,7 @@ const notSignedIn = Layer.succeed(
 const webLayer = Layer.mergeAll(
   DirectoryRepository.layer,
   MailSenderRecording,
+  OutreachServices,
   RawMailStoreMemory,
   ReadingQueries.layer,
   SendingQueries.layer,

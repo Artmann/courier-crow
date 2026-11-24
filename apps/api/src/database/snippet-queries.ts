@@ -1,0 +1,260 @@
+import type { EmailAddress } from '@mailbox/core'
+import { Clock, Context, Effect, Layer, Option, Schema } from 'effect'
+import { SqlClient } from 'effect/sql/SqlClient'
+import type { SqlError } from 'effect/sql/SqlError'
+import type { Fragment } from 'effect/sql/Statement'
+
+import { timed } from './database-timeout'
+import { storedAddress } from './stored-address'
+import type { DatabaseTimeout } from './database-timeout'
+
+// Saved pieces of text of a mailbox. Each write is one statement. Every
+// public method fails with DatabaseTimeout after 10 seconds.
+
+type Failure = DatabaseTimeout | SqlError
+
+export interface Snippet {
+  createdAt: string
+  createdBy: EmailAddress
+  id: string
+  name: string
+  text: string
+  updatedAt: string
+  updatedBy: EmailAddress
+}
+
+export interface SnippetQuery {
+  cursor: string | null
+  mailbox: EmailAddress
+  search: string | null
+}
+
+interface SnippetRow {
+  created_at: string
+  created_by: string
+  id: string
+  name: string
+  text: string
+  updated_at: string
+  updated_by: string
+}
+
+const pageSize = 50
+
+function toSnippet(row: SnippetRow): Snippet {
+  return {
+    createdAt: row.created_at,
+    createdBy: storedAddress(row.created_by),
+    id: row.id,
+    name: row.name,
+    text: row.text,
+    updatedAt: row.updated_at,
+    updatedBy: storedAddress(row.updated_by)
+  }
+}
+
+function encodeCursor(name: string, id: string): string {
+  return btoa(JSON.stringify([name, id]))
+}
+
+const decodeCursor = Schema.decodeUnknownOption(
+  Schema.Tuple([Schema.String, Schema.String])
+)
+
+function readCursor(cursor: string): Option.Option<readonly [string, string]> {
+  try {
+    return decodeCursor(JSON.parse(atob(cursor)))
+  } catch {
+    return Option.none()
+  }
+}
+
+// What a person typed, for LIKE: the wildcards and the escape character
+// itself stand for themselves.
+function escapeLike(value: string): string {
+  return value.replaceAll(/[\\%_]/g, (character) => `\\${character}`)
+}
+
+interface SnippetQueriesShape {
+  // 'nameTaken' when the mailbox has a snippet of that name; nothing is
+  // written then.
+  createSnippet: (snippet: {
+    id: string
+    mailbox: EmailAddress
+    name: string
+    person: EmailAddress
+    text: string
+  }) => Effect.Effect<'created' | 'nameTaken', Failure>
+  // Deletes nothing when the snippet is not in that mailbox.
+  deleteSnippet: (
+    mailbox: EmailAddress,
+    id: string
+  ) => Effect.Effect<void, Failure>
+  findSnippet: (
+    mailbox: EmailAddress,
+    id: string
+  ) => Effect.Effect<Option.Option<Snippet>, Failure>
+  // 50 a page, by name without regard to case.
+  listSnippets: (query: SnippetQuery) => Effect.Effect<
+    { nextCursor: string | null; snippets: readonly Snippet[] },
+    Failure
+  >
+  updateSnippet: (snippet: {
+    id: string
+    mailbox: EmailAddress
+    name: string
+    person: EmailAddress
+    text: string
+  }) => Effect.Effect<'nameTaken' | 'notFound' | 'updated', Failure>
+}
+
+export class SnippetQueries extends Context.Service<
+  SnippetQueries,
+  SnippetQueriesShape
+>()('SnippetQueries') {
+  static readonly layer: Layer.Layer<SnippetQueries, never, SqlClient> =
+    Layer.effect(
+      SnippetQueries,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient
+
+        const now = Effect.map(Clock.currentTimeMillis, (millis) =>
+          new Date(millis).toISOString()
+        )
+
+        return SnippetQueries.of({
+          createSnippet: timed(
+            'createSnippet',
+            (snippet: {
+              id: string
+              mailbox: EmailAddress
+              name: string
+              person: EmailAddress
+              text: string
+            }) =>
+              Effect.gen(function* () {
+                const at = yield* now
+                const written = yield* sql<{ id: string }>`
+                  INSERT INTO snippets (
+                    id, mailbox_address, name, text, created_by, updated_by,
+                    created_at, updated_at
+                  ) VALUES (
+                    ${snippet.id}, ${snippet.mailbox}, ${snippet.name}, ${snippet.text},
+                    ${snippet.person}, ${snippet.person}, ${at}, ${at}
+                  )
+                  ON CONFLICT (mailbox_address, name) DO NOTHING
+                  RETURNING id
+                `
+
+                return written.length > 0 ? ('created' as const) : ('nameTaken' as const)
+              })
+          ),
+
+          deleteSnippet: timed('deleteSnippet', (mailbox: EmailAddress, id: string) =>
+            sql`
+              DELETE FROM snippets WHERE id = ${id} AND mailbox_address = ${mailbox}
+            `.pipe(Effect.asVoid)
+          ),
+
+          findSnippet: timed('findSnippet', (mailbox: EmailAddress, id: string) =>
+            sql<SnippetRow>`
+              SELECT id, name, text, created_by, updated_by, created_at, updated_at
+              FROM snippets WHERE id = ${id} AND mailbox_address = ${mailbox}
+            `.pipe(
+              Effect.map((rows) => Option.map(Option.fromNullishOr(rows[0]), toSnippet))
+            )
+          ),
+
+          listSnippets: timed('listSnippets', (query: SnippetQuery) =>
+            Effect.gen(function* () {
+              const conditions: Fragment[] = [sql`mailbox_address = ${query.mailbox}`]
+
+              if (query.search !== null) {
+                const pattern = `%${escapeLike(query.search)}%`
+
+                conditions.push(sql`(
+                  name LIKE ${pattern} ESCAPE '\\' OR text LIKE ${pattern} ESCAPE '\\'
+                )`)
+              }
+
+              const cursor =
+                query.cursor === null ? Option.none() : readCursor(query.cursor)
+
+              if (Option.isSome(cursor)) {
+                const [name, id] = cursor.value
+
+                conditions.push(sql`(
+                  name > ${name} COLLATE NOCASE
+                  OR (name = ${name} COLLATE NOCASE AND id > ${id})
+                )`)
+              }
+
+              const rows = yield* sql<SnippetRow>`
+                SELECT id, name, text, created_by, updated_by, created_at, updated_at
+                FROM snippets
+                WHERE ${sql.and(conditions)}
+                ORDER BY name COLLATE NOCASE, id
+                LIMIT ${pageSize + 1}
+              `
+              const page = rows.slice(0, pageSize)
+              const last = page.at(-1)
+
+              return {
+                nextCursor:
+                  rows.length > pageSize && last !== undefined
+                    ? encodeCursor(last.name, last.id)
+                    : null,
+                snippets: page.map(toSnippet)
+              }
+            })
+          ),
+
+          updateSnippet: timed(
+            'updateSnippet',
+            (snippet: {
+              id: string
+              mailbox: EmailAddress
+              name: string
+              person: EmailAddress
+              text: string
+            }) =>
+              Effect.gen(function* () {
+                const taken = yield* sql<{ id: string }>`
+                  SELECT id FROM snippets
+                  WHERE mailbox_address = ${snippet.mailbox}
+                    AND name = ${snippet.name}
+                    AND id <> ${snippet.id}
+                `
+
+                if (taken.length > 0) {
+                  return 'nameTaken' as const
+                }
+
+                // Another rename may take the name between the check and
+                // this update; the unique index refuses it then.
+                const updated = yield* sql<{ id: string }>`
+                  UPDATE OR IGNORE snippets SET
+                    name = ${snippet.name},
+                    text = ${snippet.text},
+                    updated_by = ${snippet.person},
+                    updated_at = ${yield* now}
+                  WHERE id = ${snippet.id} AND mailbox_address = ${snippet.mailbox}
+                  RETURNING id
+                `
+
+                if (updated.length > 0) {
+                  return 'updated' as const
+                }
+
+                const exists = yield* sql<{ id: string }>`
+                  SELECT id FROM snippets
+                  WHERE id = ${snippet.id} AND mailbox_address = ${snippet.mailbox}
+                `
+
+                return exists.length > 0 ? ('nameTaken' as const) : ('notFound' as const)
+              })
+          )
+        })
+      })
+    )
+}

@@ -14,6 +14,7 @@ import { MailSenderRecording } from '../sending/mail-sender'
 import { SeriesServicesWithoutKey } from '../testing/series-services'
 import { RawMailStore, RawMailStoreMemory } from '../storage/raw-mail-store'
 import { IdentityFixed } from '../testing/identity-fixed'
+import { OutreachServices } from '../testing/outreach-services'
 import { makeWebHandler } from '../web-handler'
 import type { ApiServices } from '../web-handler'
 
@@ -29,6 +30,7 @@ const baseLayer = Layer.mergeAll(
   MailSenderRecording,
   RawMailStoreMemory,
   ReadingQueries.layer,
+  OutreachServices,
   SendingQueries.layer,
   SeriesServicesWithoutKey,
   ThreadRepository.layer,

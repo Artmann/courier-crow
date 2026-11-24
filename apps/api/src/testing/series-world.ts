@@ -16,6 +16,7 @@ import { RawMailStore, RawMailStoreMemory } from '../storage/raw-mail-store'
 import { makeWebHandler } from '../web-handler'
 import type { ApiServices } from '../web-handler'
 import { IdentityFixed } from './identity-fixed'
+import { OutreachServices } from './outreach-services'
 
 // A database with the example directory and two apps, for the tests of
 // series: shop has series and sends them from hello@acme.dev; blog has none.
@@ -31,6 +32,7 @@ export const sam: Caller = { _tag: 'Person', email: decodeEmail('sam@example.com
 function baseLayer(isKeySet: boolean) {
   return Layer.mergeAll(
     DirectoryRepository.layer,
+    OutreachServices,
     RawMailStoreMemory,
     ReadingQueries.layer,
     SendingQueries.layer,

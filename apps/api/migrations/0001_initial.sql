@@ -397,3 +397,19 @@ CREATE TABLE contact_notes (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (mailbox_address, address)
 );
+-- statement-breakpoint
+
+-- Saved pieces of text of a mailbox, shared by everyone with access to it.
+-- Placeholders such as {{firstName}} are plain text here; the web app fills
+-- them in when a snippet is inserted.
+CREATE TABLE snippets (
+  id TEXT PRIMARY KEY,
+  mailbox_address TEXT NOT NULL,
+  name TEXT NOT NULL,
+  text TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  updated_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (mailbox_address, name)
+);
