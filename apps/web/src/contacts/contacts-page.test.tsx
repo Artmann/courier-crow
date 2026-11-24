@@ -175,6 +175,27 @@ describe('Contacts page', () => {
     expect((await screen.findByRole('alert')).textContent).toEqual(tooMany)
   })
 
+  it('names the computed filter Wrote back, apart from the Replied status', async () => {
+    serve()
+    renderPage()
+
+    await screen.findByRole('table', { name: 'Contacts' })
+
+    const options = [...(screen.getByLabelText('Show') as HTMLSelectElement).options]
+
+    expect(options.map((option) => [option.value, option.textContent])).toEqual([
+      ['all', 'All contacts'],
+      ['waiting', 'Waiting for reply'],
+      ['replied', 'Wrote back'],
+      ['status:none', 'No status'],
+      ['status:contacted', 'Contacted'],
+      ['status:replied', 'Replied'],
+      ['status:interested', 'Interested'],
+      ['status:not interested', 'Not interested'],
+      ['status:customer', 'Customer']
+    ])
+  })
+
   it('filters by status from the URL', async () => {
     const queries = serve()
 

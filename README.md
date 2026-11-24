@@ -475,7 +475,7 @@ A status is one of `No status`, `Contacted`, `Replied`, `Interested`, `Not inter
 
 ### Waiting for a reply
 
-The filters at the top of the Contacts page are **All contacts**, **Waiting for reply**, **Replied** and one per status. **Waiting for reply** lists the contacts whose last mail was yours and is older than the number of days you choose (5 unless you change it): your follow-up list. **Replied** lists the people you wrote to first who have written back. You can also search names and addresses. The filter and the search are part of the page's address, so you can bookmark them.
+The filters at the top of the Contacts page are **All contacts**, **Waiting for reply**, **Wrote back** and one per status. **Waiting for reply** lists the contacts whose last mail was yours and is older than the number of days you choose (5 unless you change it): your follow-up list. **Wrote back** lists the people you wrote to first who have written back, whatever their status; the **Replied** filter lists the status. You can also search names and addresses. The filter and the search are part of the page's address, so you can bookmark them.
 
 ### Export
 

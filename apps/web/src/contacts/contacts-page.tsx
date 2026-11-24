@@ -185,7 +185,7 @@ export function ContactsPage({ mailbox }: { mailbox: MailboxSummary }) {
             >
               <option value="all">All contacts</option>
               <option value="waiting">Waiting for reply</option>
-              <option value="replied">Replied</option>
+              <option value="replied">Wrote back</option>
 
               <optgroup label="With status">
                 {statuses.map((status) => (
