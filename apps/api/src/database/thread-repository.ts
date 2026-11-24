@@ -29,7 +29,10 @@ import type {
 //      requires a message row in the thread.
 //   4. Replace the message's attachment rows, then its party rows (the
 //      outside addresses the contacts of a mailbox are worked out from).
-//      Readers only count party rows whose message row exists.
+//      Readers only count party rows whose message row exists. The outcome
+//      of a send (extra.claimedAt) does this after step 5 instead, once its
+//      guarded write worked: its message row exists already, and an attempt
+//      that lost its claim must write nothing.
 //   5. Write the message row (thread_updated = 0). This is the commit marker.
 //      If another message with the same mailbox and Message-ID got there
 //      first, nothing is written, the empty rows from steps 3 and 4 are
@@ -690,41 +693,51 @@ export class ThreadRepository extends Context.Service<
                   ON CONFLICT (id) DO NOTHING
                 `
 
-                yield* sql`DELETE FROM attachments WHERE message_id = ${message.id}`
+                const writeAttachmentsAndParties = Effect.gen(function* () {
+                  yield* sql`DELETE FROM attachments WHERE message_id = ${message.id}`
 
-                for (const attachment of extra.attachments) {
+                  for (const attachment of extra.attachments) {
+                    yield* sql`
+                      INSERT INTO attachments (
+                        id, message_id, mailbox_address, filename, content_type,
+                        size_in_bytes, storage_key
+                      ) VALUES (
+                        ${attachment.id}, ${message.id}, ${message.mailbox},
+                        ${limitCharacters(attachment.filename, maxAttachmentNameLength).value},
+                        ${limitCharacters(attachment.contentType, maxAttachmentNameLength).value},
+                        ${attachment.sizeInBytes}, ${attachment.storageKey}
+                      )
+                    `
+                  }
+
+                  // One statement whatever the number of recipients: the
+                  // list is one bound JSON value.
+                  const parties = partiesOf(message, {
+                    cc: cc.value,
+                    fromName,
+                    to: to.value
+                  })
+
+                  yield* sql`DELETE FROM message_parties WHERE message_id = ${message.id}`
                   yield* sql`
-                    INSERT INTO attachments (
-                      id, message_id, mailbox_address, filename, content_type,
-                      size_in_bytes, storage_key
-                    ) VALUES (
-                      ${attachment.id}, ${message.id}, ${message.mailbox},
-                      ${limitCharacters(attachment.filename, maxAttachmentNameLength).value},
-                      ${limitCharacters(attachment.contentType, maxAttachmentNameLength).value},
-                      ${attachment.sizeInBytes}, ${attachment.storageKey}
+                    INSERT OR IGNORE INTO message_parties (
+                      message_id, mailbox_address, address, name, direction
                     )
+                    SELECT ${message.id}, ${message.mailbox},
+                      json_extract(value, '$.address'), json_extract(value, '$.name'),
+                      json_extract(value, '$.direction')
+                    FROM json_each(${JSON.stringify(parties)})
+                    WHERE json_extract(value, '$.address') NOT IN (SELECT address FROM mailboxes)
                   `
-                }
-
-                // One statement whatever the number of recipients: the list
-                // is one bound JSON value.
-                const parties = partiesOf(message, {
-                  cc: cc.value,
-                  fromName,
-                  to: to.value
                 })
 
-                yield* sql`DELETE FROM message_parties WHERE message_id = ${message.id}`
-                yield* sql`
-                  INSERT OR IGNORE INTO message_parties (
-                    message_id, mailbox_address, address, name, direction
-                  )
-                  SELECT ${message.id}, ${message.mailbox},
-                    json_extract(value, '$.address'), json_extract(value, '$.name'),
-                    json_extract(value, '$.direction')
-                  FROM json_each(${JSON.stringify(parties)})
-                  WHERE json_extract(value, '$.address') NOT IN (SELECT address FROM mailboxes)
-                `
+                // The outcome of a send rewrites its rows only once the
+                // guarded write of its message row worked, so an attempt
+                // that lost its claim writes nothing. The row already exists
+                // (it was queued), so the order of step 4 is not needed.
+                if (claimedAt === null) {
+                  yield* writeAttachmentsAndParties
+                }
 
                 const written = yield* sql<{ id: string }>`
                   INSERT INTO messages (
@@ -811,6 +824,10 @@ export class ThreadRepository extends Context.Service<
                   }
 
                   return 'duplicate' as const
+                }
+
+                if (claimedAt !== null) {
+                  yield* writeAttachmentsAndParties
                 }
 
                 yield* finishThreadUpdate(message.id)

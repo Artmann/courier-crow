@@ -996,6 +996,59 @@ test('a draft that becomes sent leaves one row and one set of attachments', asyn
   })
 })
 
+test('a send save whose claim is taken over before its message row writes nothing', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+      const sql = yield* SqlClient
+
+      yield* repository.saveMessage(
+        draft(),
+        details({ attachments: [attachment], createdBy: chris })
+      )
+      yield* sql`UPDATE messages SET state = 'queued', queued_at = 'claim-a' WHERE id = 'draft-1'`
+      // A give-up and a retry land after this attempt checked its claim:
+      // the first write of the save (the thread) is the moment.
+      yield* sql.unsafe(`
+        CREATE TRIGGER later_claim BEFORE INSERT ON threads BEGIN
+          UPDATE messages SET queued_at = 'claim-b' WHERE id = 'draft-1';
+        END
+      `)
+
+      const saved = yield* repository.saveMessage(
+        {
+          ...draft(),
+          providerMessageId: 'provider-1',
+          sentAt: new Date(Date.UTC(2026, 0, 2)),
+          state: 'sent',
+          to: [chris]
+        },
+        details({
+          attachments: [{ ...attachment, id: 'attachment-2' }],
+          claimedAt: 'claim-a',
+          createdBy: chris
+        })
+      )
+
+      return {
+        attachments: yield* sql<{ id: string }>`SELECT id FROM attachments`,
+        messages: yield* sql<{ queued_at: string; state: string }>`
+          SELECT state, queued_at FROM messages
+        `,
+        parties: yield* sql<{ address: string }>`SELECT address FROM message_parties`,
+        saved
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    attachments: [{ id: 'attachment-1' }],
+    messages: [{ queued_at: 'claim-b', state: 'queued' }],
+    parties: [{ address: 'support@stripe.com' }],
+    saved: 'stale'
+  })
+})
+
 test('an attachment id that belongs to another message fails loudly', async () => {
   const error = await run(
     Effect.gen(function* () {
