@@ -132,12 +132,15 @@ export function findStepsProblem(
 // and as possibly sent.
 export const stuckAfterMilliseconds = 5 * 60_000
 
-// An address as the API, the CLI and the web app accept it: something, an @,
-// and a domain with a dot. No spaces, no control characters, and none of the
-// characters that wrap, quote or separate addresses in a header (< > " , ;).
-// One pattern for every caller.
+// An address as the API, the CLI and the web app accept it: a local part, an
+// @, and a domain with a dot. The local part and every label of the domain are
+// runs without dots, joined by single dots: no dot at either end, none twice
+// in a row, and no domain ending in a dot. No spaces, no control characters,
+// no zero-width characters (U+200B to U+200D, U+2060, U+FEFF), and none of the
+// characters that wrap, quote or separate addresses in a header
+// (< > " , ;). One pattern for every caller.
 export const emailPattern =
-  /^[^\s\p{Cc}@<>",;]+@[^\s\p{Cc}@<>",;]+\.[^\s\p{Cc}@<>",;]+$/u
+  /^[^\s\p{Cc}@<>",;.​-‍⁠﻿]+(\.[^\s\p{Cc}@<>",;.​-‍⁠﻿]+)*@[^\s\p{Cc}@<>",;.​-‍⁠﻿]+(\.[^\s\p{Cc}@<>",;.​-‍⁠﻿]+)+$/u
 
 // Attachments go out base64-encoded, which turns every 3 bytes into 4.
 export function encodedSizeInBytes(sizeInBytes: number): number {

@@ -139,6 +139,22 @@ describe('emailPattern', () => {
     ).toEqual([false, false, false, false, false])
   })
 
+  test('refuses dots at the ends of the local part, two dots in a row, and a domain ending in a dot', () => {
+    expect(
+      ['.kim@acme.dev', 'kim.@acme.dev', 'k..im@acme.dev', 'kim@acme.dev.', 'kim@acme..dev', 'k.i.m@mail.acme.dev'].map(
+        (value) => emailPattern.test(value)
+      )
+    ).toEqual([false, false, false, false, false, true])
+  })
+
+  test('refuses zero-width characters', () => {
+    expect(
+      ['ki​m@acme.dev', 'kim@ac‌me.dev', 'kim‍@acme.dev', 'k⁠im@acme.dev', '﻿kim@acme.dev'].map(
+        (value) => emailPattern.test(value)
+      )
+    ).toEqual([false, false, false, false, false])
+  })
+
   test('refuses quotes and control characters', () => {
     expect(
       ['"sam"@lee.co', 'sam@lee.co"', 'sa\u0000m@lee.co', 'sam@lee.c\u007fo'].map(

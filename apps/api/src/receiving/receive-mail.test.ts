@@ -542,3 +542,34 @@ test('an unusable From address falls back to the envelope sender without its nam
 
   expect(rows).toEqual([{ from_address: 'support@stripe.com', from_name: null }])
 })
+
+test('a From address that starts with a dot is still stored, under the envelope sender', async () => {
+  const raw = new TextEncoder().encode(
+    'From: "Kim" <.kim@acme.dev>\r\nTo: hello@acme.dev\r\nSubject: Hi\r\nMessage-ID: <dot-1@example.com>\r\n\r\nHello.\r\n'
+  )
+
+  const rows = await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+      const outcome = yield* receiveMail({
+        raw,
+        receivedAt,
+        recipient: 'hello@acme.dev',
+        sender,
+        trustedAuthenticationHost
+      })
+
+      return {
+        outcome: outcome._tag,
+        rows: yield* sql<{ from_address: string; from_name: string | null }>`
+          SELECT from_address, from_name FROM messages
+        `
+      }
+    })
+  )
+
+  expect(rows).toEqual({
+    outcome: 'Stored',
+    rows: [{ from_address: 'support@stripe.com', from_name: null }]
+  })
+})
