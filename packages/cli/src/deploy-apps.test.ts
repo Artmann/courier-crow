@@ -184,6 +184,43 @@ test('a first deploy with an app gives it a token in its own policy and prints i
   )
 })
 
+test('apps get new credentials when the app moved to another hostname', async () => {
+  const { apiCalls, calls, inspect, layer, run } = setup({
+    api: {
+      state: Option.some(deployedState(withShop, 'client-old')),
+      version: Option.some(appVersion)
+    },
+    cloudflare: {
+      ...settled,
+      // The token was made for the old hostname; the application of this
+      // one has no apps policy.
+      serviceTokens: [
+        { clientId: 'client-old', id: 'token-old', name: 'mailbox app shop old.acme.dev' }
+      ]
+    }
+  })
+  const result = await Effect.runPromise(run(withShop))
+  const token = tokenNamed(inspect, shopToken)
+
+  expect(result.plan.appsMovedHostname).toEqual(['shop'])
+  expect(calls).toContain(
+    `Apps\n  ~ give shop new credentials (the app moved to ${hostname})`
+  )
+  expect(apiCalls.appliedChanges.at(-1)).toEqual([
+    { _tag: 'SetAppClient', clientId: token.clientId, name: 'shop' }
+  ])
+  expect(calls.slice(-5)).toEqual(credentialLines(token.clientId, `secret-${token.id}`))
+  expect(
+    inspect.policies?.find((policy) => policy.name === appsPolicyName)?.serviceTokenIds
+  ).toEqual([token.id])
+
+  const again = await Effect.runPromise(
+    buildPlan(withShop, { appVersion, takeOver: false }).pipe(Effect.provide(layer))
+  )
+
+  expect(renderPlan(again, withShop)).toEqual('No changes. Everything matches mail.config.ts.')
+})
+
 test('removing an app removes its token from the policy and deletes it', async () => {
   const { apiCalls, calls, inspect, run } = setup({
     api: {
@@ -367,6 +404,7 @@ test('an app whose domain changed is planned as a move', async () => {
     },
     cloudflare: {
       ...settled,
+      appsPolicyTokenIds: ['token-shop'],
       domains: {
         ...settled.domains,
         'other.dev': {
@@ -374,7 +412,8 @@ test('an app whose domain changed is planned as a move', async () => {
           routingEnabled: true,
           sendingOnboarded: true
         }
-      }
+      },
+      serviceTokens: [{ clientId: 'client-shop', id: 'token-shop', name: shopToken }]
     }
   })
   const plan = await Effect.runPromise(

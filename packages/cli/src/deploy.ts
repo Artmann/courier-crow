@@ -88,6 +88,7 @@ function isEmpty(plan: DeployPlan): boolean {
   return (
     plan.app === 'unchanged' &&
     plan.appsWithoutCredentials.length === 0 &&
+    (plan.appsMovedHostname ?? []).length === 0 &&
     (plan.unusedAppTokens ?? []).length === 0 &&
     plan.cloudflare.length === 0 &&
     plan.mail.length === 0
@@ -98,6 +99,7 @@ function isEmpty(plan: DeployPlan): boolean {
 function changesAppTokens(plan: DeployPlan): boolean {
   return (
     plan.appsWithoutCredentials.length > 0 ||
+    (plan.appsMovedHostname ?? []).length > 0 ||
     (plan.unusedAppTokens ?? []).length > 0 ||
     plan.mail.some(
       (change) => change._tag === 'AddApp' || change._tag === 'RemoveApp'

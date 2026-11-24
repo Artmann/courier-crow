@@ -293,7 +293,7 @@ Put the three values in the app's environment. The CLI does not store the secret
 
 Deploy prints the secret to its output. `mailbox deploy --yes` in CI therefore writes it into the CI log, where anyone who can read the log can use it. Run the first deploy of a new app by hand, in a terminal, and use CI only for deploys that add no app.
 
-The plan also shows `- delete unused credentials of <app>` for app tokens that no app uses any more (for example after a rotate whose clean-up failed), and `~ move shop to <domain>` when an app's domain changes; deploy cleans up and moves them.
+The plan also shows `- delete unused credentials of <app>` for app tokens that no app uses any more (for example after a rotate whose clean-up failed), and `~ move shop to <domain>` when an app's domain changes; deploy cleans up and moves them. When `app.hostname` changes, the new Access application lets no app token through, so the plan shows `~ give shop new credentials (the app moved to <hostname>)` for each app, and deploy prints the new values: update each app's environment.
 
 ### Send from the app
 

@@ -15,7 +15,7 @@ import {
   unsubscribePolicyName,
   workerName
 } from './cloudflare/cloudflare-client'
-import { unusedAppTokens } from './app-credentials'
+import { appsMovedHostname, unusedAppTokens } from './app-credentials'
 import { resourceName } from './cloudflare/first-run'
 import { accountPermissions, zonePermissions } from './permissions'
 import { printable } from './printable'
@@ -40,6 +40,10 @@ export interface AppResource {
 
 export interface DeployPlan {
   app: 'deploy' | 'unchanged'
+  // Apps with a client id while no app token is named for this hostname:
+  // app.hostname changed. Deploy gives them new credentials. Absent when
+  // there are none.
+  appsMovedHostname?: readonly string[]
   // Apps that are deployed but have no service token: a deploy stopped after
   // adding them. Deploy gives them credentials.
   appsWithoutCredentials: readonly string[]
@@ -239,12 +243,16 @@ export function buildPlan(
       }
     }
 
-    // App tokens no app uses. Only an app that answers knows its apps.
+    // App tokens no app uses, and apps whose tokens are all named for
+    // another hostname. Only an app that answers knows its apps.
+    const accountTokens = Option.isSome(state) ? yield* cloudflare.serviceTokens() : []
     const unusedTokens = Option.isSome(state)
-      ? unusedAppTokens(
-          yield* cloudflare.serviceTokens(),
-          config.app.hostname,
-          current.apps
+      ? unusedAppTokens(accountTokens, config.app.hostname, current.apps)
+      : []
+    const desiredAppNames = new Set(desired.apps.map((app) => app.name))
+    const movedHostname = Option.isSome(state)
+      ? appsMovedHostname(accountTokens, config.app.hostname, current.apps).filter((name) =>
+          desiredAppNames.has(name)
         )
       : []
 
@@ -319,6 +327,7 @@ export function buildPlan(
     )
 
     return {
+      ...(movedHostname.length === 0 ? {} : { appsMovedHostname: movedHostname }),
       ...(moved.length === 0 ? {} : { movedApps: moved }),
       ...(purging.length === 0 ? {} : { purgingMailboxes: purging }),
       ...(unusedTokens.length === 0 ? {} : { unusedAppTokens: unusedTokens }),

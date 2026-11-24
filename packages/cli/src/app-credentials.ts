@@ -51,6 +51,20 @@ export function unusedAppTokens(
     .map((token) => ({ app: token.app, id: token.id }))
 }
 
+// Apps that have a token, but none of their tokens is named for this
+// hostname: app.hostname changed, so the Access application is new and lets
+// none of them through. They get new credentials. Empty while any token is
+// named for the hostname.
+export function appsMovedHostname(
+  tokens: readonly ServiceTokenSummary[],
+  hostname: string,
+  apps: CurrentState['apps']
+): string[] {
+  return appTokens(tokens, hostname).length > 0
+    ? []
+    : apps.filter((app) => app.clientId !== null).map((app) => app.name)
+}
+
 // The tokens of this deployment's apps, with the app each is named for.
 function appTokens(
   tokens: readonly ServiceTokenSummary[],
@@ -206,10 +220,15 @@ export function applyAppCredentials(hostname: string) {
     )
     const stale = ours.filter((token) => !inUse.has(token.clientId))
     const kept = ours.filter((token) => inUse.has(token.clientId))
+    const moved = new Set(appsMovedHostname(access.tokens, hostname, state.value.apps))
     const issued: AppCredentials[] = []
 
-    for (const app of state.value.apps.filter((candidate) => candidate.clientId === null)) {
-      if (stale.some((token) => token.app === app.name)) {
+    for (const app of state.value.apps.filter(
+      (candidate) => candidate.clientId === null || moved.has(candidate.name)
+    )) {
+      if (moved.has(app.name)) {
+        yield* terminal.print(`App ${app.name} got new credentials because the app moved to ${hostname}.`)
+      } else if (stale.some((token) => token.app === app.name)) {
         yield* terminal.print(
           `App ${app.name} got new credentials because the previous deploy did not finish.`
         )
