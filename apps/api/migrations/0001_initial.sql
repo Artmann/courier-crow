@@ -444,15 +444,20 @@ CREATE TABLE contact_notes (
 -- Saved pieces of text of a mailbox, shared by everyone with access to it.
 -- Placeholders such as {{firstName}} are plain text here; the web app fills
 -- them in when a snippet is inserted. A name is unique in its mailbox
--- without regard to case; the API makes each run of spaces in it one space.
+-- without regard to case or Unicode form (name_key); the API makes each run
+-- of spaces in it one space.
 CREATE TABLE snippets (
   id TEXT PRIMARY KEY,
   mailbox_address TEXT NOT NULL,
   name TEXT NOT NULL,
+  -- The name as it is compared: NFKC, lower case (non-ASCII letters too),
+  -- each run of whitespace one space (snippetNameKey in snippet-queries.ts).
+  -- Two names with the same key are the same name.
+  name_key TEXT NOT NULL,
   text TEXT NOT NULL,
   created_by TEXT NOT NULL,
   updated_by TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  UNIQUE (mailbox_address, name COLLATE NOCASE)
+  UNIQUE (mailbox_address, name_key)
 );

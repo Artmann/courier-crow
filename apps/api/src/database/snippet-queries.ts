@@ -9,11 +9,19 @@ import { storedAddress } from './stored-address'
 import type { DatabaseTimeout } from './database-timeout'
 
 // Saved pieces of text of a mailbox. Each write is one statement. A name is
-// unique in its mailbox without regard to case (COLLATE NOCASE in the
-// constraint and the comparisons). Every public method fails with
-// DatabaseTimeout after 10 seconds.
+// unique in its mailbox by its key (snippetNameKey), which the constraint
+// and the comparisons use. Every public method fails with DatabaseTimeout
+// after 10 seconds.
 
 type Failure = DatabaseTimeout | SqlError
+
+// How names are compared: in NFKC form, lower case (letters outside ASCII
+// too), each run of whitespace one space. A capital and a small accented
+// letter are the same, an accented letter written as one character or as a
+// letter plus an accent is the same, and so are the fi ligature and "fi".
+export function snippetNameKey(name: string): string {
+  return name.normalize('NFKC').toLowerCase().replaceAll(/\s+/gu, ' ').trim()
+}
 
 export interface Snippet {
   createdAt: string
@@ -55,8 +63,8 @@ function toSnippet(row: SnippetRow): Snippet {
   }
 }
 
-function encodeCursor(name: string, id: string): string {
-  return btoa(JSON.stringify([name, id]))
+function encodeCursor(nameKey: string, id: string): string {
+  return btoa(JSON.stringify([nameKey, id]))
 }
 
 const decodeCursor = Schema.decodeUnknownOption(
@@ -96,7 +104,7 @@ interface SnippetQueriesShape {
     mailbox: EmailAddress,
     id: string
   ) => Effect.Effect<Option.Option<Snippet>, Failure>
-  // 50 a page, by name without regard to case.
+  // 50 a page, by name as it is compared (its key).
   listSnippets: (query: SnippetQuery) => Effect.Effect<
     { nextCursor: string | null; snippets: readonly Snippet[] },
     Failure
@@ -141,10 +149,11 @@ export class SnippetQueries extends Context.Service<
                 const at = yield* now
                 const written = yield* sql<{ id: string }>`
                   INSERT INTO snippets (
-                    id, mailbox_address, name, text, created_by, updated_by,
+                    id, mailbox_address, name, name_key, text, created_by, updated_by,
                     created_at, updated_at
                   ) VALUES (
-                    ${snippet.id}, ${snippet.mailbox}, ${snippet.name}, ${snippet.text},
+                    ${snippet.id}, ${snippet.mailbox}, ${snippet.name},
+                    ${snippetNameKey(snippet.name)}, ${snippet.text},
                     ${snippet.person}, ${snippet.person}, ${at}, ${at}
                   )
                   ON CONFLICT DO NOTHING
@@ -186,19 +195,20 @@ export class SnippetQueries extends Context.Service<
                 query.cursor === null ? Option.none() : readCursor(query.cursor)
 
               if (Option.isSome(cursor)) {
-                const [name, id] = cursor.value
+                const [nameKey, id] = cursor.value
 
                 conditions.push(sql`(
-                  name > ${name} COLLATE NOCASE
-                  OR (name = ${name} COLLATE NOCASE AND id > ${id})
+                  name_key > ${nameKey}
+                  OR (name_key = ${nameKey} AND id > ${id})
                 )`)
               }
 
-              const rows = yield* sql<SnippetRow>`
-                SELECT id, name, text, created_by, updated_by, created_at, updated_at
+              const rows = yield* sql<SnippetRow & { name_key: string }>`
+                SELECT id, name, name_key, text, created_by, updated_by, created_at,
+                  updated_at
                 FROM snippets
                 WHERE ${sql.and(conditions)}
-                ORDER BY name COLLATE NOCASE, id
+                ORDER BY name_key, id
                 LIMIT ${pageSize + 1}
               `
               const page = rows.slice(0, pageSize)
@@ -207,7 +217,7 @@ export class SnippetQueries extends Context.Service<
               return {
                 nextCursor:
                   rows.length > pageSize && last !== undefined
-                    ? encodeCursor(last.name, last.id)
+                    ? encodeCursor(last.name_key, last.id)
                     : null,
                 snippets: page.map(toSnippet)
               }
@@ -228,7 +238,7 @@ export class SnippetQueries extends Context.Service<
                 const taken = yield* sql<{ id: string }>`
                   SELECT id FROM snippets
                   WHERE mailbox_address = ${snippet.mailbox}
-                    AND name = ${snippet.name} COLLATE NOCASE
+                    AND name_key = ${snippetNameKey(snippet.name)}
                     AND id <> ${snippet.id}
                 `
 
@@ -242,6 +252,7 @@ export class SnippetQueries extends Context.Service<
                 const updated = yield* sql<{ id: string }>`
                   UPDATE OR IGNORE snippets SET
                     name = ${snippet.name},
+                    name_key = ${snippetNameKey(snippet.name)},
                     text = ${snippet.text},
                     updated_by = ${snippet.person},
                     updated_at = ${yield* now}

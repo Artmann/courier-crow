@@ -187,6 +187,29 @@ test('a snippet name is taken whatever its case and its runs of spaces', async (
   })
 })
 
+test('a snippet name is taken whatever the case of letters outside ASCII and the Unicode form it is written in', async () => {
+  const { json } = await setupOutreach()
+  const base = '/api/mailboxes/hello@acme.dev/snippets'
+  const status = async (name: string) =>
+    (await json(chris, 'POST', base, { name, text: 'Hello' })).status
+
+  // A capital E with an acute accent, and the fi ligature.
+  await json(chris, 'POST', base, { name: '\u00c9clair', text: 'Hi' })
+  await json(chris, 'POST', base, { name: '\ufb01le', text: 'Hi' })
+
+  expect({
+    decomposed: await status('E\u0301clair'),
+    ligatureSpelledOut: await status('FILE'),
+    otherLetter: await status('Eclair'),
+    smallAccentedLetter: await status('\u00e9CLAIR')
+  }).toEqual({
+    decomposed: 409,
+    ligatureSpelledOut: 409,
+    otherLetter: 200,
+    smallAccentedLetter: 409
+  })
+})
+
 test('a snippet of another mailbox cannot be changed or deleted through this one', async () => {
   const { json } = await setupOutreach()
   const added = await json(chris, 'POST', '/api/mailboxes/billing@acme.dev/snippets', {
