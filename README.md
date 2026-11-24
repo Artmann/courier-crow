@@ -64,16 +64,18 @@ cd ../cli && bun link
 
 ### 3. Create a folder for your config
 
-Keep your config in its own folder or repository, outside this one:
+Keep your config in its own folder or repository, outside this one. Step 2 left you in `packages/cli`, so first leave the repository:
 
 ```bash
+cd ~
 mkdir my-mail && cd my-mail
 git init
 echo '{ "private": true, "type": "module" }' > package.json
+printf 'node_modules\n.mailbox\n.env\n' > .gitignore
 bun link --save @mailbox/cli @mailbox/core
 ```
 
-`bun link --save` adds both packages to that `package.json` and installs the `mailbox` command into `node_modules/.bin`, so `bunx mailbox` runs it.
+`bun link --save` adds both packages to that `package.json` and installs the `mailbox` command into `node_modules/.bin`, so `bunx mailbox` runs it. The `.gitignore` keeps installed packages, the deploy credentials (`.mailbox/`) and your token (`.env`) out of git.
 
 ### 4. Write mail.config.ts
 
@@ -121,7 +123,7 @@ CLOUDFLARE_ACCOUNT_ID=...
 CLOUDFLARE_API_TOKEN=...
 ```
 
-Add `.env` to your `.gitignore`. Exporting the two variables in your shell works too.
+The `.gitignore` from step 3 keeps `.env` out of git. Exporting the two variables in your shell works too.
 
 ## First deploy
 
