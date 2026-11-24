@@ -174,8 +174,8 @@ export function createWorker(layers: WorkerLayers) {
       }
 
       // A page on another site can make a signed-in browser send a request
-      // here. Browsers say so in Sec-Fetch-Site; reads are harmless, writes
-      // are refused. The CLI sends no such header.
+      // here. Browsers say so in Sec-Fetch-Site. GET and HEAD only read and
+      // pass; every other method is refused. The CLI sends no such header.
       if (
         request.method !== 'GET' &&
         request.method !== 'HEAD' &&

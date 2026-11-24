@@ -302,6 +302,20 @@ export const SendingHandlers = HttpApiBuilder.group(
                 )
               }
 
+              // A draft, or a message that never went out, is not something
+              // the other side has seen.
+              if (
+                found.value.state !== 'received' &&
+                found.value.state !== 'sent'
+              ) {
+                return yield* Effect.fail(
+                  new Unprocessable({
+                    message:
+                      'You can only reply to a message that was received or sent.'
+                  })
+                )
+              }
+
               original = found.value
             }
 
@@ -559,17 +573,20 @@ export const SendingHandlers = HttpApiBuilder.group(
 
             const request = yield* HttpServerRequest.HttpServerRequest
 
+            // A file counts at its size as sent, base64-encoded.
+            const isTooLarge = (size: number) =>
+              sentSizeInBytes(0, [size]) > maxAttachmentBytes
             const tooLarge = (size: number) =>
               Effect.fail(
                 new PayloadTooLarge({
-                  message: `This message is ${Math.ceil(size / mebibyte)} MiB. The limit is 25 MiB. Remove an attachment or share a link instead.`
+                  message: `This message is ${Math.ceil(sentSizeInBytes(0, [size]) / mebibyte)} MiB. The limit is 25 MiB. Remove an attachment or share a link instead.`
                 })
               )
 
             const declared = Number(request.headers['content-length'])
             const isDeclared = Number.isFinite(declared)
 
-            if (isDeclared && declared > maxAttachmentBytes) {
+            if (isDeclared && isTooLarge(declared)) {
               return yield* tooLarge(declared)
             }
 
@@ -582,7 +599,7 @@ export const SendingHandlers = HttpApiBuilder.group(
               Effect.suspend(() => {
                 size += chunk.byteLength
 
-                if (size > maxAttachmentBytes) {
+                if (isTooLarge(size)) {
                   return tooLarge(size)
                 }
 

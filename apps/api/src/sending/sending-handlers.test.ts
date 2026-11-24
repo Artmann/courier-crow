@@ -675,6 +675,35 @@ test('a reply can only be written from the mailbox that received the message', a
   })
 })
 
+test('a reply to a draft or a failed message is refused, and nothing is written', async () => {
+  const { failWith, json, rows, writeDraft } = await setup()
+  const draft = await writeDraft(chris, 'hello@acme.dev')
+  const failed = await writeDraft(chris, 'hello@acme.dev')
+
+  await failWith('mailbox full')
+  await json(chris, 'POST', `/api/drafts/${failed.id}/send`)
+
+  const replyTo = (id: string) =>
+    json(chris, 'POST', '/api/mailboxes/hello@acme.dev/drafts', {
+      attachmentIds: [],
+      cc: [],
+      replyToMessageId: id,
+      subject: '',
+      text: 'Hi',
+      to: []
+    })
+  const refused = {
+    body: {
+      message: 'You can only reply to a message that was received or sent.'
+    },
+    status: 422
+  }
+
+  expect(await replyTo(draft.id)).toEqual(refused)
+  expect(await replyTo(failed.id)).toEqual(refused)
+  expect((await rows()).map((row) => row.state)).toEqual(['draft', 'failed'])
+})
+
 test('an uploaded attachment is sent with the message', async () => {
   const { call, json, run, sent, writeDraft } = await setup()
   const upload = await call(
@@ -753,17 +782,44 @@ test('an attachment of another mailbox or on another message is not found', asyn
   ).toEqual({ body: { message }, status: 422 })
 })
 
-test('an upload over 25 MiB is refused with its size', async () => {
+test('an upload over 25 MiB is refused with its size as sent', async () => {
   const { call } = await setup()
+  const size = 25 * 1024 * 1024 + 1
   const response = await call(chris, '/api/mailboxes/hello@acme.dev/attachments', {
-    body: new Uint8Array(25 * 1024 * 1024 + 1),
+    body: new Uint8Array(size),
+    headers: { 'content-length': String(size) },
     method: 'POST'
   })
 
   expect(response.status).toEqual(413)
   expect(await response.json()).toEqual({
     message:
-      'This message is 26 MiB. The limit is 25 MiB. Remove an attachment or share a link instead.'
+      'This message is 34 MiB. The limit is 25 MiB. Remove an attachment or share a link instead.'
+  })
+})
+
+test('an upload counts at its encoded size: 18.75 MiB is the most one file can be', async () => {
+  const { call } = await setup()
+  const upload = (size: number) =>
+    call(chris, '/api/mailboxes/hello@acme.dev/attachments', {
+      body: new Uint8Array(size),
+      method: 'POST'
+    })
+  const largest = await upload(19_660_800)
+  const tooLarge = await upload(19_660_801)
+
+  expect({
+    largest: largest.status,
+    tooLarge: { body: await tooLarge.json(), status: tooLarge.status }
+  }).toEqual({
+    largest: 200,
+    tooLarge: {
+      body: {
+        message:
+          'This message is 26 MiB. The limit is 25 MiB. Remove an attachment or share a link instead.'
+      },
+      status: 413
+    }
   })
 })
 
@@ -1330,14 +1386,18 @@ test('an upload that a draft drops is deleted from the object store', async () =
 
 test('attachments count at their encoded size when the message is sent', async () => {
   const { call, json, sent, writeDraft } = await setup()
-  // 20 MiB of file is sent as about 26.7 MiB.
-  const upload = await call(chris, '/api/mailboxes/hello@acme.dev/attachments', {
-    body: new Uint8Array(20 * 1024 * 1024),
-    method: 'POST'
-  })
-  const { id } = (await upload.json()) as { id: string }
+  // Two files of 10 MiB are sent as about 26.7 MiB.
+  const upload = async () => {
+    const response = await call(
+      chris,
+      '/api/mailboxes/hello@acme.dev/attachments',
+      { body: new Uint8Array(10 * 1024 * 1024), method: 'POST' }
+    )
+
+    return ((await response.json()) as { id: string }).id
+  }
   const written = await writeDraft(chris, 'hello@acme.dev', {
-    attachmentIds: [id]
+    attachmentIds: [await upload(), await upload()]
   })
 
   expect(await json(chris, 'POST', `/api/drafts/${written.id}/send`)).toEqual({

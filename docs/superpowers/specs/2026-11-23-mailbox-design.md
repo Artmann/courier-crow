@@ -162,7 +162,7 @@ Cloudflare Access sits in front of the web UI and API. It is free for up to 50 u
 
 The web UI and the API are served from one hostname (`app.hostname` in the config) so there is one Access application and no CORS. The Access session is set long (a month) and the UI sends the reader to sign in again when a request comes back as a login redirect; an upload that fails as a network error asks `/api/me` to tell an expired session from being offline. The CLI's admin endpoint is reached with an Access service token, identified by its client id.
 
-The Access cookie is `SameSite=Lax`, and the Worker refuses any API request other than GET whose `Sec-Fetch-Site` header is `cross-site`, so another site cannot make a signed-in browser change something. A request without the header (the CLI) passes.
+The Access cookie is `SameSite=Lax`: deploy creates the application with it, and puts it back (`~ update Access application settings` in the plan) when an existing application has another value. The Worker refuses any API request other than GET and HEAD whose `Sec-Fetch-Site` header is `cross-site`, so another site cannot make a signed-in browser change something. A request without the header (the CLI) passes.
 
 ### Web UI (`apps/web`)
 
@@ -200,7 +200,7 @@ Text that could not be saved (the last save failed, or the session expired and t
 ### `mailbox plan` and `mailbox deploy` (`packages/cli`)
 
 1. Load and validate `mail.config.ts` with Effect Schema.
-2. Deploy the app with Wrangler if it is missing or its build changed. `bun run build` in the repository builds the web app, the Worker and `packages/cli/bundle/`, which holds both, the migrations, the Wrangler config and `version.json`: a build id made of the CLI version and a hash of the Worker, the web files and the migrations. Deploy fills that id into the Worker's `APP_VERSION` and compares it with what the running app answers. On first run the CLI creates the D1 database and R2 bucket, runs migrations, and creates the Access application and service token (stored in `.mailbox/credentials.json` next to the config, which is added to `.gitignore`). Later runs apply new migrations.
+2. Deploy the app with Wrangler if it is missing or its build changed. `bun run build` in the repository builds the web app, the Worker and `packages/cli/bundle/`, which holds both, the migrations, the Wrangler config and `version.json`: a build id made of the CLI version and a hash of the Worker, the web files, the migrations and the Wrangler config template. Deploy fills that id into the Worker's `APP_VERSION` and compares it with what the running app answers. On first run the CLI creates the D1 database and R2 bucket, runs migrations, and creates the Access application and service token (stored in `.mailbox/credentials.json` next to the config, which is added to `.gitignore`). Later runs apply new migrations.
 3. Read current state: Cloudflare (zone, Email Routing, sending domain, Access policy) and our API (domains, mailboxes, people, access).
 4. Print the difference. `plan` stops here.
 5. Apply: enable Email Routing and its MX and SPF records, onboard the sending domain and its DKIM records, set the catch-all rule, update the Access policy, then upsert domains, mailboxes, people and access through an admin endpoint protected by a deploy token.
@@ -230,15 +230,15 @@ Onboarding a sending domain is tried through the API. If it fails, `deploy` prin
 | Old MX records cannot be removed | `The Cloudflare API token cannot remove the old MX records of acme.dev. Add the permission Zone > DNS > Edit to the token and run deploy again.` |
 | A Worker named mailbox that is not ours | `A Worker named mailbox already exists in this account and is not a Mailbox app. Deploying would replace it. Run deploy with --take-over to replace it, or rename that Worker.` |
 | app.hostname changed | `A Mailbox app is already deployed at <old hostname>. Changing app.hostname moves the app; run deploy with --take-over to replace the Worker and set up <new hostname>.` |
-| App not built (source checkout) | `The mailbox app has not been built yet. Run bun run build in the mailbox repository, then run deploy again.` |
-| App incomplete (installed package) | `The mailbox package is incomplete (missing <path>). Reinstall it and run deploy again.` |
+| App not built (source checkout) | `The mailbox app has not been built yet. Run bun run build in the mailbox repository, then run <plan or deploy> again.` (the command the person ran) |
+| App incomplete (installed package) | `The mailbox package is incomplete (missing <path>). Reinstall it and run <plan or deploy> again.` |
 | Sending not onboarded (warning) | `Sending is not set up for acme.dev yet. Receiving works. Finish the step at https://dash.cloudflare.com/<account>/acme.dev/email/sending, then run deploy again.` |
 | Not on Workers Paid (warning) | `Sending mail needs the Workers Paid plan ($5 a month). Upgrade the account in the Cloudflare dashboard, then run deploy again. Receiving works without it.` |
 | Unknown person in mailbox | `Mailbox hello@acme.dev lists "sam", but there is no person named "sam" under people. Add them or remove the name.` |
 | Person listed twice | `Mailbox hello@acme.dev lists "sam" twice. Remove the duplicate.` |
 | Two people, one email | `People "chris" and "sam" both use chris@example.com. Give each person their own email.` |
 | No people | `mail.config.ts needs at least one person under people. Add yourself.` |
-| Config of the wrong shape | `The mail config has a problem at "<path>": <what>. Fix that entry and try again.` |
+| Config of the wrong shape | One line per wrong entry, naming it with quoted path segments and saying what to write: `domains."acme.dev".mailboxes.hello needs a people list, for example { people: ['chris'] }.`, `people.chris needs an email and a name.`, `app.hostname must be a host name in lower case, for example 'mail.acme.dev'.` A domain key that is not a domain name and an unknown setting are errors too. |
 | Signed in but not under people | `chris@other.com is not listed under people in mail.config.ts. Ask the owner to add you.` |
 | Send from mailbox without access | `You do not have access to billing@acme.dev. Ask the owner to add you to that mailbox in mail.config.ts.` |
 | Write in an archived mailbox | `hello@acme.dev is archived. Add it back to mail.config.ts and deploy before sending from it.` |
@@ -252,6 +252,7 @@ Onboarding a sending domain is tried through the API. If it fails, `deploy` prin
 | Send outcome unknown | `We could not confirm that the message to sam@lee.co was sent. Check with the recipient before sending it again.` |
 | Retry of an uncertain send | `This message may already have been sent. Check with the recipient, then confirm to send it again.` |
 | Discard after the draft was sent | `This message was already sent and can no longer be discarded.` |
+| Reply to a draft, a queued or a failed message | `You can only reply to a message that was received or sent.` |
 
 ### Left to the builder
 
@@ -305,6 +306,7 @@ Collected while building. Each is answered on a spare domain before the first re
 13. Does Workers static assets apply `_headers`? Check with `curl -I` after the first deploy.
 14. Do the D1 FTS5 triggers run under `wrangler d1 migrations apply`, and survive an export and import?
 15. Does the Workers Free CPU limit let `email()` hash and parse a 5 to 25 MiB message? The Workers Paid message says receiving works without it.
+16. `PUT /access/apps/:app` has no partial form. Does it keep settings that are not in the body (for example identity providers chosen by hand), or reset them? Deploy sends the same body it creates the application with.
 
 ## Changes made while building
 
