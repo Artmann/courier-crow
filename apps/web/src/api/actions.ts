@@ -7,6 +7,15 @@ import type {
 
 const uploadTimeoutInMilliseconds = 300_000
 
+// Lets an address that unsubscribed get the app's series again. The API
+// logs who did it.
+export function allowAgain(name: string, address: string): Promise<void> {
+  return apiFetch<void>(
+    `/api/apps/${encodeURIComponent(name)}/suppressions/${encodeURIComponent(address)}`,
+    { method: 'DELETE' }
+  )
+}
+
 export function createDraft(
   address: string,
   body: DraftBody

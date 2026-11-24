@@ -15,8 +15,10 @@ import invariant from 'tiny-invariant'
 
 import { useMe } from './api/queries'
 import type { Me } from './api/types'
-import { AppLog } from './apps/app-log'
 import { AppMessageView } from './apps/app-message-view'
+import { AppPage } from './apps/app-page'
+import type { AppTab } from './apps/app-page'
+import { EnrollmentView } from './apps/enrollment-view'
 import { MailboxSwitcher } from './mailboxes/mailbox-switcher'
 import { ThreadList } from './mailboxes/thread-list'
 import { useUnreadTitle } from './mailboxes/use-unread-title'
@@ -31,6 +33,9 @@ export function AppRoutes() {
         <Route element={<FirstMailbox />} index />
 
         <Route element={<AppLogRoute />} path="apps/:name">
+          <Route element={<AppTabRoute tab="series" />} path="series" />
+          <Route element={<EnrollmentView />} path="series/:id" />
+          <Route element={<AppTabRoute tab="unsubscribed" />} path="unsubscribed" />
           <Route element={<AppMessageView />} path=":id" />
         </Route>
 
@@ -53,9 +58,18 @@ function AppLogRoute() {
 
   return (
     <main className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      {detail ?? <AppLog key={name} name={name} />}
+      {detail ?? <AppPage key={name} name={name} tab="sent" />}
     </main>
   )
+}
+
+// The Series and Unsubscribed tabs of an app.
+function AppTabRoute({ tab }: { tab: AppTab }) {
+  const { name } = useParams()
+
+  invariant(name, 'The route always has an app name.')
+
+  return <AppPage key={name} name={name} tab={tab} />
 }
 
 // A person with mailboxes starts in the first one, a person who only views

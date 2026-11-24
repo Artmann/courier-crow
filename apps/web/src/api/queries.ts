@@ -9,7 +9,10 @@ import type {
   AppLogFilter,
   AppLogPage,
   AppMessage,
+  EnrollmentDetails,
+  EnrollmentPage,
   Me,
+  SuppressionPage,
   Thread,
   ThreadFilter,
   ThreadPage
@@ -73,6 +76,51 @@ export function useAppMessages(
       )
     },
     queryKey: ['app-messages', name, filter, search],
+    refetchInterval: pollingIntervalInMilliseconds,
+    refetchIntervalInBackground: false
+  })
+}
+
+export function useAppEnrollments(name: string) {
+  return useInfiniteQuery({
+    getNextPageParam: (page: EnrollmentPage) => page.nextCursor ?? undefined,
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) =>
+      apiFetch<EnrollmentPage>(
+        `/api/apps/${encodeURIComponent(name)}/enrollments${
+          pageParam === null ? '' : `?${new URLSearchParams({ cursor: pageParam })}`
+        }`,
+        { signal }
+      ),
+    queryKey: ['app-enrollments', name],
+    refetchInterval: pollingIntervalInMilliseconds,
+    refetchIntervalInBackground: false
+  })
+}
+
+export function useAppSuppressions(name: string) {
+  return useInfiniteQuery({
+    getNextPageParam: (page: SuppressionPage) => page.nextCursor ?? undefined,
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) =>
+      apiFetch<SuppressionPage>(
+        `/api/apps/${encodeURIComponent(name)}/suppressions${
+          pageParam === null ? '' : `?${new URLSearchParams({ cursor: pageParam })}`
+        }`,
+        { signal }
+      ),
+    queryKey: ['app-suppressions', name]
+  })
+}
+
+export function useEnrollment(name: string, id: string) {
+  return useQuery({
+    queryFn: ({ signal }) =>
+      apiFetch<EnrollmentDetails>(
+        `/api/apps/${encodeURIComponent(name)}/enrollments/${encodeURIComponent(id)}`,
+        { signal }
+      ),
+    queryKey: ['app-enrollment', name, id],
     refetchInterval: pollingIntervalInMilliseconds,
     refetchIntervalInBackground: false
   })

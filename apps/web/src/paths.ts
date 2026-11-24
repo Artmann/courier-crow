@@ -9,6 +9,19 @@ export function appPath(name: string): string {
   return `/apps/${encodeURIComponent(name)}`
 }
 
+// "series" and "unsubscribed" are never message ids, which are uuids.
+export function appSeriesPath(name: string): string {
+  return `${appPath(name)}/series`
+}
+
+export function appUnsubscribedPath(name: string): string {
+  return `${appPath(name)}/unsubscribed`
+}
+
+export function enrollmentPath(name: string, id: string): string {
+  return `${appSeriesPath(name)}/${encodeURIComponent(id)}`
+}
+
 export function composePath(address: string): string {
   return `${mailboxPath(address)}/compose`
 }

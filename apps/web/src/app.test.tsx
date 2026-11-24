@@ -104,6 +104,31 @@ describe('AppRoutes', () => {
     ).toEqual('page')
   })
 
+  it('shows the series and the unsubscribed tabs of an app at their own addresses', async () => {
+    mockFetch((url) => {
+      if (url.pathname === '/api/me') {
+        return jsonResponse({ ...me([]), apps: [{ domain: 'acme.dev', name: 'shop' }] })
+      }
+
+      return jsonResponse(
+        url.pathname.endsWith('/enrollments')
+          ? { enrollments: [], nextCursor: null }
+          : { nextCursor: null, suppressions: [] }
+      )
+    })
+
+    renderApp('/apps/shop/series')
+
+    expect(
+      await screen.findByText(
+        'shop has not enrolled anyone in a series yet. See the README for how to send a series.'
+      )
+    ).not.toBeNull()
+    expect(
+      screen.getByRole('link', { name: 'Series' }).getAttribute('aria-current')
+    ).toEqual('page')
+  })
+
   it('tells a person when the address in the URL is not theirs', async () => {
     serve(me([{ address: 'hello@acme.dev', state: 'active', unreadCount: 0 }]))
 

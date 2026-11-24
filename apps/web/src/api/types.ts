@@ -57,6 +57,66 @@ export type AppMessage = AppLogEntry & {
   text: string | null
 }
 
+// Mirrors the series endpoints in apps/api/src/series/app-series-api.ts
+// (GET /api/apps/:name/enrollments, /api/apps/:name/enrollments/:id and
+// /api/apps/:name/suppressions). A step whose send never finished comes as
+// failed and uncertain.
+export type EnrollmentState = 'active' | 'cancelled' | 'finished' | 'unsubscribed'
+
+export type EnrollmentStepState = 'failed' | 'queued' | 'scheduled' | 'sent' | 'skipped'
+
+export type EnrollmentEntry = {
+  createdAt: string
+  id: string
+  key: string
+  // Null when no step is left to send.
+  nextStepAt: string | null
+  series: string
+  state: EnrollmentState
+  to: string
+}
+
+export type EnrollmentPage = {
+  enrollments: EnrollmentEntry[]
+  nextCursor: string | null
+}
+
+export type EnrollmentStep = {
+  dueAt: string
+  failureReason: string | null
+  // Null once the stored content is gone, 30 days after the enrolment ended.
+  html: string | null
+  isOutcomeUncertain: boolean
+  notice: string | null
+  position: number
+  sentAt: string | null
+  state: EnrollmentStepState
+  subject: string
+  text: string | null
+}
+
+export type EnrollmentDetails = {
+  createdAt: string
+  id: string
+  isBodyExpired: boolean
+  key: string
+  series: string
+  state: EnrollmentState
+  steps: EnrollmentStep[]
+  to: string
+}
+
+export type SuppressionEntry = {
+  address: string
+  createdAt: string
+  reason: 'unsubscribed'
+}
+
+export type SuppressionPage = {
+  nextCursor: string | null
+  suppressions: SuppressionEntry[]
+}
+
 // Mirrors `ThreadList` in apps/api/src/reading/reading-api.ts
 // (GET /api/mailboxes/:address/threads). The filter values mirror the
 // `filter` query literal on the same endpoint.
