@@ -11,6 +11,8 @@ import { Effect, Option } from 'effect'
 import {
   Cloudflare,
   CloudflareError,
+  unsubscribeDomain,
+  unsubscribePolicyName,
   workerName
 } from './cloudflare/cloudflare-client'
 import { unusedAppTokens } from './app-credentials'
@@ -201,6 +203,38 @@ export function buildPlan(
           _tag: 'UpdateAccessApplication',
           applicationId: settings.value.id,
           sameSiteCookie: cookie.value
+        })
+      }
+    }
+
+    // The public unsubscribe page has its own Access application while any
+    // app has series. It is looked up only when series are or were in use.
+    const wantsUnsubscribePage = desired.apps.some((app) => app.series !== null)
+
+    if (wantsUnsubscribePage || current.apps.some((app) => app.series !== null)) {
+      const page = yield* cloudflare
+        .findAccessApplication(unsubscribeDomain(config.app.hostname))
+        .pipe(withAccessMessage)
+
+      if (wantsUnsubscribePage) {
+        const isOpen = Option.isSome(page)
+          ? (yield* cloudflare.accessPolicies(page.value.id).pipe(withAccessMessage)).some(
+              (policy) => policy.decision === 'bypass' && policy.name === unsubscribePolicyName
+            )
+          : false
+
+        if (!isOpen) {
+          changes.push({
+            _tag: 'OpenUnsubscribePage',
+            applicationId: Option.isSome(page) ? page.value.id : null,
+            hostname: config.app.hostname
+          })
+        }
+      } else if (Option.isSome(page)) {
+        changes.push({
+          _tag: 'CloseUnsubscribePage',
+          applicationId: page.value.id,
+          hostname: config.app.hostname
         })
       }
     }

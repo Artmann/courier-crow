@@ -54,6 +54,14 @@ export const CurrentState = Schema.Struct({
 })
 export type CurrentState = typeof CurrentState.Type
 
+// What GET /api/admin/state answers: the state, and whether the Worker has
+// the series provider's key. Never the key itself.
+export const AdminState = Schema.Struct({
+  ...CurrentState.fields,
+  hasSeriesProviderKey: Schema.Boolean
+})
+export type AdminState = typeof AdminState.Type
+
 export const Change = Schema.Union([
   // An upsert: an app that is there already moves to the domain.
   Schema.TaggedStruct('AddApp', { domain: DomainName, name: AppName }),

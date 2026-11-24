@@ -13,6 +13,7 @@ import {
 } from '../http-errors'
 import { Identity } from '../identity/identity'
 import { requireDeployClient } from '../identity/require-deploy-client'
+import { SeriesSender } from '../series/series-sender'
 import { RawMailStore } from '../storage/raw-mail-store'
 import { purgeMailboxAndMail } from './purge-mailbox'
 
@@ -42,6 +43,7 @@ export const AdministrationHandlers = HttpApiBuilder.group(
   Effect.fn(function* (handlers) {
     const directory = yield* DirectoryRepository
     const identity = yield* Identity
+    const seriesSender = yield* SeriesSender
     const store = yield* RawMailStore
     const version = yield* AppVersion
 
@@ -122,7 +124,10 @@ export const AdministrationHandlers = HttpApiBuilder.group(
           Effect.gen(function* () {
             yield* requireDeployClient
 
-            return yield* directory.currentState()
+            return {
+              ...(yield* directory.currentState()),
+              hasSeriesProviderKey: seriesSender.isReady
+            }
           })
         ),
 

@@ -1,4 +1,4 @@
-import { CurrentState } from '@mailbox/core'
+import { AdminState, CurrentState } from '@mailbox/core'
 import type { Change, EmailAddress } from '@mailbox/core'
 import { Context, Effect, Layer, Option, Schema } from 'effect'
 import {
@@ -22,6 +22,9 @@ interface MailboxApiShape {
   ) => Effect.Effect<void, MailboxApiError>
   // none when the app is not deployed yet.
   currentState: () => Effect.Effect<Option.Option<CurrentState>, MailboxApiError>
+  // Whether the Worker has RESEND_API_KEY. The API never tells the value.
+  // none when the app is not deployed yet.
+  hasSeriesProviderKey: () => Effect.Effect<Option.Option<boolean>, MailboxApiError>
   // Deletes part of the mail per call. isFinished is false while there is
   // more: call it again.
   purgeMailbox: (
@@ -57,6 +60,8 @@ export interface MailboxApiFakeOptions {
   // How many messages each purge call reports; the last call finishes the
   // purge. Wins over deletedMessages.
   purgeRounds?: readonly number[]
+  // Whether the Worker has RESEND_API_KEY. False when not given.
+  seriesProviderKey?: boolean
   // When it answers false, currentState says none: the app does not accept
   // the credentials yet.
   visible?: () => boolean
@@ -325,6 +330,14 @@ export function MailboxApiFake(
           return options.visible?.() === false
             ? Option.none<CurrentState>()
             : state
+        }),
+      hasSeriesProviderKey: () =>
+        Effect.sync(() => {
+          log('hasSeriesProviderKey')
+
+          return options.visible?.() === false
+            ? Option.none<boolean>()
+            : Option.map(state, () => options.seriesProviderKey ?? false)
         }),
       purgeMailbox: (address) =>
         Effect.suspend(() => {
@@ -611,6 +624,11 @@ export function MailboxApiLive(
 
         currentState: () =>
           read(HttpClientRequest.get('/api/admin/state'), CurrentState),
+
+        hasSeriesProviderKey: () =>
+          read(HttpClientRequest.get('/api/admin/state'), AdminState).pipe(
+            Effect.map(Option.map((state) => state.hasSeriesProviderKey))
+          ),
 
         purgeMailbox: (address) =>
           write(

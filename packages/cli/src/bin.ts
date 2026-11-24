@@ -20,6 +20,8 @@ import { printable } from './printable'
 import { purgeWithConfirmation } from './purge'
 import { renderPlan } from './render'
 import { rotateAppSecret } from './rotate-app-secret'
+import { secretNames, setSecret } from './set-secret'
+import type { SecretName } from './set-secret'
 import { TerminalLive } from './terminal'
 import { WranglerLive } from './wrangler'
 
@@ -29,7 +31,8 @@ Commands:
   plan [--take-over]           Show what deploy would change. Nothing is changed.
   deploy [--take-over] [--yes] Apply the changes. --yes skips the question.
   purge <address>              Delete an archived mailbox and all its mail for good.
-  rotate-app-secret <name>     Give an app a new secret. The old one stops working at once.`
+  rotate-app-secret <name>     Give an app a new secret. The old one stops working at once.
+  set-secret RESEND_API_KEY    Store the Resend key in the app. Asks for it, or reads it from stdin.`
 
 export const configNeedsPath =
   '--config needs a path, for example --config ./mail.config.ts'
@@ -40,14 +43,22 @@ export const purgeNeedsAddress =
 export const rotateNeedsName =
   'rotate-app-secret needs the name of an app in mail.config.ts, for example: mailbox rotate-app-secret shop'
 
+export const setSecretNeedsName =
+  'set-secret takes the name of the secret, and only RESEND_API_KEY for now: mailbox set-secret RESEND_API_KEY. It asks for the value, or reads it from stdin.'
+
 export type Command =
   | { _tag: 'Deploy'; configPath: string; takeOver: boolean; yes: boolean }
   | { _tag: 'Plan'; configPath: string; takeOver: boolean }
   | { _tag: 'Purge'; address: EmailAddress; configPath: string }
   | { _tag: 'RotateAppSecret'; configPath: string; name: string }
+  | { _tag: 'SetSecret'; configPath: string; name: SecretName }
   | { _tag: 'Usage'; message: string }
 
-const commands = ['deploy', 'plan', 'purge', 'rotate-app-secret'] as const
+const commands = ['deploy', 'plan', 'purge', 'rotate-app-secret', 'set-secret'] as const
+
+function isSecretName(value: string | undefined): value is SecretName {
+  return secretNames.some((name) => name === value)
+}
 
 function isCommand(value: string | undefined): value is (typeof commands)[number] {
   return commands.some((command) => command === value)
@@ -75,7 +86,8 @@ export function parseArguments(argv: readonly string[]): Command {
     return { _tag: 'Usage', message: usage }
   }
 
-  const takesName = command === 'purge' || command === 'rotate-app-secret'
+  const takesName =
+    command === 'purge' || command === 'rotate-app-secret' || command === 'set-secret'
   let configPath = defaultConfigPath
   let takeOver = false
   let yes = false
@@ -118,6 +130,14 @@ export function parseArguments(argv: readonly string[]): Command {
     return positional.length === 1 && name !== undefined && appNamePattern.test(name)
       ? { _tag: 'RotateAppSecret', configPath, name }
       : { _tag: 'Usage', message: rotateNeedsName }
+  }
+
+  if (command === 'set-secret') {
+    const [name] = positional
+
+    return positional.length === 1 && isSecretName(name)
+      ? { _tag: 'SetSecret', configPath, name }
+      : { _tag: 'Usage', message: setSecretNeedsName }
   }
 
   const address = decodeEmailAddress(positional[0])
@@ -259,6 +279,31 @@ function runRotateAppSecret(
   })
 }
 
+// Needs only the Cloudflare settings: the Worker is found by its name. The
+// value never passes through the Outcome.
+function runSetSecret(command: Extract<Command, { _tag: 'SetSecret' }>) {
+  return Effect.gen(function* () {
+    const config = yield* loadConfig(command.configPath)
+    const settings = yield* readCloudflareSettings(process.env)
+
+    yield* setSecret(command.name).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          CloudflareLive({ ...settings, hostname: config.app.hostname }).pipe(
+            Layer.provide(FetchHttpClient.layer)
+          ),
+          TerminalLive,
+          WranglerLive(settings)
+        )
+      )
+    )
+
+    const outcome: Outcome = { text: undefined, warnings: [] }
+
+    return outcome
+  })
+}
+
 async function main(): Promise<void> {
   const command = parseArguments(process.argv.slice(2))
 
@@ -275,7 +320,9 @@ async function main(): Promise<void> {
           ? runDeploy(command)
           : command._tag === 'Purge'
             ? runPurge(command)
-            : runRotateAppSecret(command)
+            : command._tag === 'SetSecret'
+              ? runSetSecret(command)
+              : runRotateAppSecret(command)
 
     const result = await Effect.runPromise(
       running.pipe(

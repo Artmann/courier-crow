@@ -53,13 +53,22 @@ export interface AccessPolicy {
 
 export type AccessRule =
   | { _tag: 'Email'; email: EmailAddress }
+  | { _tag: 'Everyone' }
   | { _tag: 'ServiceToken'; tokenId: string }
 
 export interface AccessPolicyInput {
-  decision: 'allow' | 'non_identity'
+  // bypass: no Access check at all. Only for the unsubscribe page.
+  decision: 'allow' | 'bypass' | 'non_identity'
   include: readonly AccessRule[]
   name: string
 }
+
+// The Access application of the public unsubscribe page, by its domain.
+export function unsubscribeDomain(hostname: string): string {
+  return `${hostname}/u/*`
+}
+
+export const unsubscribePolicyName = 'Mailbox unsubscribe'
 
 export interface ServiceToken {
   clientId: string
@@ -113,6 +122,15 @@ export interface CloudflareShape {
   createServiceToken: (
     name: string
   ) => Effect.Effect<ServiceToken, CloudflareError>
+  // A self-hosted application for <hostname>/u/* alone. Its policy is
+  // created on its own.
+  createUnsubscribeApplication: (
+    hostname: string
+  ) => Effect.Effect<AccessApplication, CloudflareError>
+  // An application that is gone already is not an error: notFound.
+  deleteAccessApplication: (
+    application: string
+  ) => Effect.Effect<void, CloudflareError>
   deleteAccessPolicy: (
     application: string,
     policy: string
@@ -208,6 +226,8 @@ export interface CloudflareFakeOptions {
   failuresOnCall?: Record<string, { call: number; error: CloudflareError }>
   serviceTokens?: readonly ServiceTokenSummary[]
   teamDomain?: string
+  // Applications that have the bypass policy "Mailbox unsubscribe" already.
+  unsubscribePolicyApplicationIds?: readonly string[]
   // Names of Workers that exist already.
   workers?: readonly string[]
 }
@@ -222,6 +242,9 @@ interface FakeDomain {
 }
 
 export interface FakePolicy extends AccessPolicy {
+  // Only the policies of the unsubscribe application say which one they
+  // belong to; the others belong to the app's application.
+  applicationId?: string
   include: readonly AccessRule[]
 }
 
@@ -331,8 +354,30 @@ export function CloudflareFake(
             name: 'Mailbox apps',
             serviceTokenIds: [...options.appsPolicyTokenIds]
           }
-        ])
+        ]),
+    ...(options.unsubscribePolicyApplicationIds ?? []).map((applicationId) => ({
+      applicationId,
+      decision: 'bypass',
+      id: `policy-unsubscribe-${applicationId}`,
+      include: [{ _tag: 'Everyone' as const }],
+      name: unsubscribePolicyName,
+      serviceTokenIds: []
+    }))
   ]
+
+  // The ids of the unsubscribe applications. Their policies are their own;
+  // every other policy belongs to the app's application.
+  const unsubscribeApplicationIds = (): Set<string> =>
+    new Set(
+      [...applications.entries()]
+        .filter(([domain]) => domain.endsWith('/u/*'))
+        .map(([, found]) => found.id)
+    )
+
+  const policiesOf = (application: string): FakePolicy[] =>
+    unsubscribeApplicationIds().has(application)
+      ? policies.filter((policy) => policy.applicationId === application)
+      : policies.filter((policy) => policy.applicationId === undefined)
   const domains = new Map<string, FakeDomain>()
   const callCounts = new Map<string, number>()
   let counter = 0
@@ -463,7 +508,7 @@ export function CloudflareFake(
           'accessPolicies',
           application,
           () =>
-            policies.map(({ decision, id, name, serviceTokenIds }) => ({
+            policiesOf(application).map(({ decision, id, name, serviceTokenIds }) => ({
               decision,
               id,
               name,
@@ -507,6 +552,7 @@ export function CloudflareFake(
       createAccessPolicy: (application, policy) =>
         call('createAccessPolicy', `${application} ${policy.name}`, () => {
           policies.push({
+            ...(unsubscribeApplicationIds().has(application) ? { applicationId: application } : {}),
             decision: policy.decision,
             id: nextId('policy'),
             include: policy.include,
@@ -542,6 +588,36 @@ export function CloudflareFake(
             clientSecret: `secret-${id}`,
             id
           }
+        }),
+
+      createUnsubscribeApplication: (hostname) =>
+        call('createUnsubscribeApplication', hostname, () => {
+          const created = {
+            audience: `audience-${unsubscribeDomain(hostname)}`,
+            id: nextId('application')
+          }
+
+          applications.set(unsubscribeDomain(hostname), created)
+
+          return created
+        }),
+
+      // The application and its policies go.
+      deleteAccessApplication: (application) =>
+        call('deleteAccessApplication', application, () => {
+          const domain = [...applications.entries()].find(
+            ([, found]) => found.id === application
+          )?.[0]
+
+          if (domain === undefined) {
+            return gone()
+          }
+
+          for (const policy of policiesOf(application)) {
+            policies.splice(policies.indexOf(policy), 1)
+          }
+
+          applications.delete(domain)
         }),
 
       deleteAccessPolicy: (application, policy) =>

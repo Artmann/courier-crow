@@ -36,6 +36,8 @@ function singleLine(change: CloudflareChange): string | undefined {
       return `- replace MX records pointing to ${change.records.map((record) => record.host).join(', ')}`
     case 'SetCatchAll':
       return '+ route all mail to the mailbox app'
+    case 'CloseUnsubscribePage':
+    case 'OpenUnsubscribePage':
     case 'UpdateAccessApplication':
     case 'UpdateAccessPolicy':
       return undefined
@@ -47,9 +49,17 @@ function isAccessChange(
   change: CloudflareChange
 ): change is Extract<
   CloudflareChange,
-  { _tag: 'UpdateAccessApplication' | 'UpdateAccessPolicy' }
+  {
+    _tag:
+      | 'CloseUnsubscribePage'
+      | 'OpenUnsubscribePage'
+      | 'UpdateAccessApplication'
+      | 'UpdateAccessPolicy'
+  }
 > {
   return (
+    change._tag === 'CloseUnsubscribePage' ||
+    change._tag === 'OpenUnsubscribePage' ||
     change._tag === 'UpdateAccessApplication' ||
     change._tag === 'UpdateAccessPolicy'
   )
@@ -302,22 +312,29 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
     }
   }
 
-  const accessLines = plan.cloudflare.flatMap((change) =>
-    change._tag === 'UpdateAccessPolicy'
-      ? [
+  const accessLines = plan.cloudflare.flatMap((change): string[] => {
+    switch (change._tag) {
+      case 'CloseUnsubscribePage':
+        return [`- close the unsubscribe page at ${change.hostname}/u/`]
+      case 'OpenUnsubscribePage':
+        return [`+ open the unsubscribe page at ${change.hostname}/u/ to everyone`]
+      case 'UpdateAccessApplication':
+        return [
+          `~ set the Access sign-in cookie to SameSite=Lax (now ${
+            change.sameSiteCookie === null || change.sameSiteCookie === ''
+              ? 'not set'
+              : change.sameSiteCookie
+          })`
+        ]
+      case 'UpdateAccessPolicy':
+        return [
           ...change.add.map((email) => `+ allow ${email}`),
           ...change.remove.map((email) => `- stop allowing ${email}`)
         ]
-      : change._tag === 'UpdateAccessApplication'
-        ? [
-            `~ set the Access sign-in cookie to SameSite=Lax (now ${
-              change.sameSiteCookie === null || change.sameSiteCookie === ''
-                ? 'not set'
-                : change.sameSiteCookie
-            })`
-          ]
-        : []
-  )
+      default:
+        return []
+    }
+  })
 
   const sections = [
     ...section(

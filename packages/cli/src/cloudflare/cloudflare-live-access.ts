@@ -1,7 +1,7 @@
 import { EmailAddress } from '@mailbox/core'
 import { Effect, Option, Schema } from 'effect'
 
-import { CloudflareError } from './cloudflare-client'
+import { CloudflareError, unsubscribeDomain } from './cloudflare-client'
 import type {
   AccessPolicyInput,
   AccessRule,
@@ -64,9 +64,27 @@ const serviceTokenItem = Schema.Struct({
 const decodeEmailAddress = Schema.decodeUnknownOption(EmailAddress)
 
 function encodeRule(item: AccessRule): unknown {
-  return item._tag === 'Email'
-    ? { email: { email: item.email } }
-    : { service_token: { token_id: item.tokenId } }
+  switch (item._tag) {
+    case 'Email':
+      return { email: { email: item.email } }
+    case 'Everyone':
+      return { everyone: {} }
+    case 'ServiceToken':
+      return { service_token: { token_id: item.tokenId } }
+  }
+}
+
+// A self-hosted application for the unsubscribe page alone. It is not shown
+// in the App Launcher. Its bypass policy lets everyone through, so
+// recipients who are not signed in reach the page. A path application is
+// more specific than the app's own, so it wins for /u/*.
+function unsubscribeApplicationBody(hostname: string): unknown {
+  return {
+    app_launcher_visible: false,
+    domain: unsubscribeDomain(hostname),
+    name: 'Mailbox unsubscribe page',
+    type: 'self_hosted'
+  }
 }
 
 // A self-hosted application with a one month session. The session cookie is
@@ -101,6 +119,8 @@ export function accessMethods(
   | 'createAccessApplication'
   | 'createAccessPolicy'
   | 'createServiceToken'
+  | 'createUnsubscribeApplication'
+  | 'deleteAccessApplication'
   | 'deleteAccessPolicy'
   | 'deleteServiceToken'
   | 'findAccessApplication'
@@ -276,6 +296,19 @@ export function accessMethods(
           })),
           Effect.mapError(tokensError)
         ),
+
+    // POST /accounts/:account/access/apps
+    createUnsubscribeApplication: (hostname) =>
+      api
+        .write('POST', apps, unsubscribeApplicationBody(hostname), application)
+        .pipe(
+          Effect.map((created) => ({ audience: created.aud, id: created.id })),
+          Effect.mapError(accessError)
+        ),
+
+    // DELETE /accounts/:account/access/apps/:app
+    deleteAccessApplication: (applicationId) =>
+      api.remove(`${apps}/${segment(applicationId)}`).pipe(Effect.mapError(accessError)),
 
     // DELETE /accounts/:account/access/apps/:app/policies/:policy
     deleteAccessPolicy: (applicationId, policy) =>

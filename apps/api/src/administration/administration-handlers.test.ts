@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { EmailAddress } from '@mailbox/core'
-import { Effect, Layer, Option, Schema, Scope } from 'effect'
+import { Effect, Layer, Logger, Option, Schema, Scope } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 
 import { DirectoryRepository } from '../database/directory-repository'
@@ -13,6 +13,7 @@ import { NotSignedIn } from '../http-errors'
 import { Identity } from '../identity/identity'
 import type { Caller } from '../identity/identity'
 import { MailSenderRecording } from '../sending/mail-sender'
+import { SeriesSender } from '../series/series-sender'
 import { SeriesServicesWithoutKey } from '../testing/series-services'
 import { RawMailStore, RawMailStoreMemory } from '../storage/raw-mail-store'
 import { IdentityFixed } from '../testing/identity-fixed'
@@ -97,12 +98,15 @@ const exampleState = {
     { email: 'chris@example.com', name: 'Chris' },
     { email: 'sam@example.com', name: 'Sam' }
   ],
+  // The tests run without RESEND_API_KEY.
+  hasSeriesProviderKey: false,
   seriesProvider: null
 }
 
 const emptyState = {
   apps: [],
   domains: [],
+  hasSeriesProviderKey: false,
   mailboxes: [],
   people: [],
   seriesProvider: null
@@ -239,6 +243,25 @@ test('posting the same change list twice leaves the same state', async () => {
   })
 })
 
+test('the state says whether RESEND_API_KEY is set, never its value', async () => {
+  const scope = await Effect.runPromise(Scope.make())
+  const context = await Effect.runPromise(Layer.buildWithScope(baseLayer, scope))
+  const services = Layer.mergeAll(
+    Layer.succeedContext(context),
+    // Replaces the sender without a key.
+    SeriesSender.fromKey('re_secret_value', () => Promise.reject(new Error('unused'))),
+    IdentityFixed(deploy),
+    Logger.layer([Logger.make(() => undefined)])
+  ) as Layer.Layer<ApiServices>
+  const response = await makeWebHandler(services).handler(
+    new Request('https://mail.acme.dev/api/admin/state')
+  )
+  const text = await response.text()
+
+  expect(JSON.parse(text)).toEqual({ ...emptyState, hasSeriesProviderKey: true })
+  expect(text.includes('re_secret_value')).toEqual(false)
+})
+
 test('changes are applied in order', async () => {
   const { json } = await setup(true)
 
@@ -268,6 +291,7 @@ test('changes are applied in order', async () => {
           state: 'active'
         }
       ],
+      hasSeriesProviderKey: false,
       people: [{ email: 'sam@example.com', name: 'Sam' }],
       seriesProvider: null
     },

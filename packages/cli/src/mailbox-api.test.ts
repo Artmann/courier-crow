@@ -133,6 +133,25 @@ test('reads the version with the service token headers', async () => {
   ])
 })
 
+test('reads whether the app has the series key from the state', async () => {
+  const state = {
+    apps: [],
+    domains: [],
+    hasSeriesProviderKey: true,
+    mailboxes: [],
+    people: [],
+    seriesProvider: 'resend'
+  }
+  const { layer, requests } = api(() => json(200, state))
+
+  expect(await succeeds(layer, (service) => service.hasSeriesProviderKey())).toEqual(
+    Option.some(true)
+  )
+  expect(requests.map((request) => request.url)).toEqual([
+    'https://mail.acme.dev/api/admin/state'
+  ])
+})
+
 test('treats a hostname that does not resolve as not deployed', async () => {
   const { layer } = api(() =>
     codeError('ENOTFOUND', 'getaddrinfo ENOTFOUND mail.acme.dev')

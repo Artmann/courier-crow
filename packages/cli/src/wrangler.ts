@@ -1,6 +1,10 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { Context, Effect, Layer, Schema } from 'effect'
+
+import { workerName } from './cloudflare/cloudflare-client'
 
 export class WranglerError extends Schema.TaggedError<WranglerError>()(
   'WranglerError',
@@ -12,6 +16,9 @@ interface WranglerShape {
   // database. Safe to run again: applied migrations are skipped.
   applyMigrations: (config: string) => Effect.Effect<void, WranglerError>
   deploy: (config: string) => Effect.Effect<void, WranglerError>
+  // Stores a secret of the deployed Worker. The value goes to wrangler on
+  // its stdin only: never on the command line, in an environment or on disk.
+  putSecret: (name: string, value: string) => Effect.Effect<void, WranglerError>
 }
 
 // Runs the wrangler binary against a filled copy of the Worker config.
@@ -25,7 +32,9 @@ export class Wrangler extends Context.Service<Wrangler, WranglerShape>()(
 export interface WranglerFakeOptions {
   // Runs when a deploy succeeds.
   onDeploy?: () => void
-  // Fails one command, by its name: applyMigrations or deploy.
+  // Gets the value of a secret that was stored. It is not in `calls`.
+  onSecret?: (value: string) => void
+  // Fails one command, by its name: applyMigrations, deploy or putSecret.
   failures?: Readonly<Record<string, WranglerError>>
 }
 
@@ -55,6 +64,10 @@ export function WranglerFake(
       deploy: (config) =>
         run('deploy', config, () => {
           options.onDeploy?.()
+        }),
+      putSecret: (name, value) =>
+        run('putSecret', name, () => {
+          options.onSecret?.(value)
         })
     })
   )
@@ -75,6 +88,11 @@ export function wranglerArguments(
     : ['d1', 'migrations', 'apply', 'DATABASE', '--remote', '--config', config]
 }
 
+// The secret's name and the Worker's. The value is not an argument.
+export function secretArguments(name: string): string[] {
+  return ['secret', 'put', name, '--name', workerName]
+}
+
 // The token and the account reach wrangler through the environment only, so
 // they never show up in a process list.
 export function wranglerEnvironment(
@@ -89,7 +107,7 @@ export function wranglerEnvironment(
 }
 
 export function wranglerFailedMessage(
-  subcommand: 'd1 migrations apply' | 'deploy'
+  subcommand: 'd1 migrations apply' | 'deploy' | 'secret put'
 ): string {
   return `wrangler ${subcommand} failed. See the output above.`
 }
@@ -151,11 +169,47 @@ export function WranglerLive(settings: {
       )
     )
 
+  // Runs in an empty temporary folder, so no wrangler config of the current
+  // folder is read; --name picks the Worker. Wrangler reads the value from
+  // stdin because stdin is not a terminal.
+  const putSecret = (name: string, value: string) =>
+    Effect.tryPromise({
+      try: async (signal) => {
+        const folder = await mkdtemp(join(tmpdir(), 'mailbox-secret-'))
+
+        try {
+          const child = Bun.spawn({
+            cmd: [process.execPath, await wranglerBinary(), ...secretArguments(name)],
+            cwd: folder,
+            env: wranglerEnvironment(Bun.env, settings),
+            killSignal: 'SIGKILL',
+            signal,
+            stderr: 'inherit',
+            stdin: new Blob([value]),
+            stdout: 'inherit',
+            timeout: commandTimeoutMilliseconds
+          })
+
+          return await child.exited
+        } finally {
+          await rm(folder, { force: true, recursive: true })
+        }
+      },
+      catch: () => new WranglerError({ message: wranglerFailedMessage('secret put') })
+    }).pipe(
+      Effect.flatMap((code) =>
+        code === 0
+          ? Effect.void
+          : Effect.fail(new WranglerError({ message: wranglerFailedMessage('secret put') }))
+      )
+    )
+
   return Layer.succeed(
     Wrangler,
     Wrangler.of({
       applyMigrations: (config) => run('d1 migrations apply', config),
-      deploy: (config) => run('deploy', config)
+      deploy: (config) => run('deploy', config),
+      putSecret
     })
   )
 }

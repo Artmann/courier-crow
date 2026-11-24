@@ -8,6 +8,7 @@ import {
   parseArguments,
   purgeNeedsAddress,
   rotateNeedsName,
+  setSecretNeedsName,
   usage
 } from './bin'
 
@@ -103,6 +104,22 @@ test('parses rotate-app-secret with the name of an app', () => {
     _tag: 'Usage',
     message: usage
   })
+})
+
+test('parses set-secret with the one secret it takes', () => {
+  const expected = { _tag: 'Usage' as const, message: setSecretNeedsName }
+
+  expect(parseArguments(['set-secret', 'RESEND_API_KEY'])).toEqual({
+    _tag: 'SetSecret',
+    configPath: './mail.config.ts',
+    name: 'RESEND_API_KEY'
+  })
+  expect(parseArguments(['set-secret'])).toEqual(expected)
+  expect(parseArguments(['set-secret', 'OTHER_KEY'])).toEqual(expected)
+  expect(parseArguments(['set-secret', 'RESEND_API_KEY', 're_value'])).toEqual(expected)
+  expect(setSecretNeedsName).toEqual(
+    'set-secret takes the name of the secret, and only RESEND_API_KEY for now: mailbox set-secret RESEND_API_KEY. It asks for the value, or reads it from stdin.'
+  )
 })
 
 test('asks for a valid address when purge has none', () => {

@@ -1,4 +1,4 @@
-import { CurrentState } from '@mailbox/core'
+import { AdminState } from '@mailbox/core'
 import { Schema } from 'effect'
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from 'effect/http-api'
 
@@ -25,7 +25,7 @@ const errors = [
 export class AdministrationApi extends HttpApiGroup.make('administration').add(
   HttpApiEndpoint.get('state', '/api/admin/state', {
     error: errors,
-    success: CurrentState
+    success: AdminState
   }),
 
   HttpApiEndpoint.post('applyChanges', '/api/admin/changes', {

@@ -195,6 +195,52 @@ test('creates a self-hosted Access application with a one month, same-site sessi
   })
 })
 
+test('creates the unsubscribe application on the path, lets everyone through it, and deletes it', async () => {
+  const sent: Sent[] = []
+  const layer = cloudflareWith(
+    {
+      'DELETE /accounts/acct/access/apps/app-u': { body: { result: { id: 'app-u' } } },
+      'POST /accounts/acct/access/apps': {
+        body: { result: { aud: 'audience-u', domain: 'mail.acme.dev/u/*', id: 'app-u' } }
+      },
+      'POST /accounts/acct/access/apps/app-u/policies': { body: { result: { id: 'policy-u' } } }
+    },
+    sent
+  )
+
+  await use(layer, (cloudflare) =>
+    Effect.gen(function* () {
+      const created = yield* cloudflare.createUnsubscribeApplication('mail.acme.dev')
+
+      yield* cloudflare.createAccessPolicy(created.id, {
+        decision: 'bypass',
+        include: [{ _tag: 'Everyone' }],
+        name: 'Mailbox unsubscribe'
+      })
+      yield* cloudflare.deleteAccessApplication(created.id)
+    })
+  )
+
+  expect(sent.map((request) => [request.method, request.path, request.body])).toEqual([
+    [
+      'POST',
+      '/accounts/acct/access/apps',
+      {
+        app_launcher_visible: false,
+        domain: 'mail.acme.dev/u/*',
+        name: 'Mailbox unsubscribe page',
+        type: 'self_hosted'
+      }
+    ],
+    [
+      'POST',
+      '/accounts/acct/access/apps/app-u/policies',
+      { decision: 'bypass', include: [{ everyone: {} }], name: 'Mailbox unsubscribe' }
+    ],
+    ['DELETE', '/accounts/acct/access/apps/app-u', undefined]
+  ])
+})
+
 test('finds the Access application of the hostname with its audience', async () => {
   const layer = cloudflareWith({
     'GET /accounts/acct/access/apps': {

@@ -559,6 +559,7 @@ test('stops waiting at the deadline even when the app never answers', async () =
       MailboxApi.of({
         applyChanges: () => Effect.void,
         currentState: () => Effect.succeed(Option.none()),
+        hasSeriesProviderKey: () => Effect.succeed(Option.none()),
         purgeMailbox: () =>
           Effect.succeed({ deletedMessages: 0, isFinished: true }),
         version: () =>

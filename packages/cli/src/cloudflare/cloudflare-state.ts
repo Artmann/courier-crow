@@ -35,6 +35,12 @@ export type CloudflareChange =
       add: readonly EmailAddress[]
       remove: readonly EmailAddress[]
     }
+  // An app has series: <hostname>/u/* gets its own Access application with a
+  // bypass policy. applicationId is set when the application is there but
+  // its policy is missing.
+  | { _tag: 'OpenUnsubscribePage'; applicationId: string | null; hostname: string }
+  // No app has series any more: the application goes.
+  | { _tag: 'CloseUnsubscribePage'; applicationId: string; hostname: string }
 
 export class DeployBlocked extends Schema.TaggedError<DeployBlocked>()(
   'DeployBlocked',

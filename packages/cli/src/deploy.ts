@@ -5,7 +5,11 @@ import { Effect, Option } from 'effect'
 import { applyAppCredentials, printCredentials } from './app-credentials'
 import type { AppCredentials } from './app-credentials'
 import { checkBundle, readAppVersion, writeBuildConfig } from './build-config'
-import { Cloudflare, CloudflareError } from './cloudflare/cloudflare-client'
+import {
+  Cloudflare,
+  CloudflareError,
+  unsubscribePolicyName
+} from './cloudflare/cloudflare-client'
 import type { Zone } from './cloudflare/cloudflare-client'
 import { paidPlanMessage } from './cloudflare/cloudflare-live'
 import {
@@ -41,6 +45,10 @@ export const needsYesMessage =
   'Run deploy with --yes to apply changes without a prompt.'
 
 export const nothingChangedMessage = 'Nothing was changed.'
+
+export function seriesKeyMissingMessage(app: string): string {
+  return `Series for ${app} will not send until you run mailbox set-secret RESEND_API_KEY.`
+}
 
 export const credentialsRecreatedMessage =
   'Deploy credentials were recreated, so the plan was computed again:'
@@ -224,6 +232,36 @@ export function deploy(
       return answer.trim().toLowerCase() === 'yes'
     })
 
+    // A warning is printed when it happens, so a later failure cannot lose
+    // it. The result carries them too.
+    const warn = (text: string) =>
+      Effect.gen(function* () {
+        warnings.push(text)
+        yield* terminal.warn(text)
+      })
+
+    // Series need RESEND_API_KEY in the Worker. Deploy cannot set it, so it
+    // says so for every app that has series while the key is missing.
+    const warnAboutSeriesKey = Effect.gen(function* () {
+      const withSeries = desiredState(config)
+        .apps.filter((app) => app.series !== null)
+        .map((app) => app.name)
+
+      if (withSeries.length === 0) {
+        return
+      }
+
+      const hasKey = yield* api
+        .hasSeriesProviderKey()
+        .pipe(Effect.catch(() => Effect.succeed(Option.none<boolean>())))
+
+      if (Option.isSome(hasKey) && !hasKey.value) {
+        for (const name of withSeries) {
+          yield* warn(seriesKeyMissingMessage(name))
+        }
+      }
+    })
+
     const appVersion = yield* readAppVersion(options.bundleDirectory, 'deploy')
     const planOptions = { appVersion, takeOver: options.takeOver }
     const first = yield* buildPlan(config, planOptions)
@@ -232,6 +270,8 @@ export function deploy(
     yield* blockPurgingInConfig(first, config)
 
     if (isEmpty(first)) {
+      yield* warnAboutSeriesKey
+
       return { applied: false, plan: first, warnings }
     }
 
@@ -240,14 +280,6 @@ export function deploy(
 
       return { applied: false, plan: first, warnings }
     }
-
-    // A warning is printed when it happens, so a later failure cannot lose
-    // it. The result carries them too.
-    const warn = (text: string) =>
-      Effect.gen(function* () {
-        warnings.push(text)
-        yield* terminal.warn(text)
-      })
 
     let plan = first
     let accessPolicyApplied = false
@@ -584,6 +616,26 @@ export function deploy(
                 change.applicationId
               )
 
+            // The application first, then its bypass policy. A run that
+            // stops in between leaves an application that lets nobody in;
+            // the next plan sees it and adds the policy.
+            case 'OpenUnsubscribePage': {
+              const applicationId =
+                change.applicationId ??
+                (yield* cloudflare.createUnsubscribeApplication(change.hostname)).id
+
+              return yield* cloudflare.createAccessPolicy(applicationId, {
+                decision: 'bypass',
+                include: [{ _tag: 'Everyone' }],
+                name: unsubscribePolicyName
+              })
+            }
+
+            case 'CloseUnsubscribePage':
+              return yield* skipGone(
+                cloudflare.deleteAccessApplication(change.applicationId)
+              )
+
             case 'UpdateAccessPolicy':
               // First-run setup, or the step above, did this already.
               if (!accessPolicyApplied) {
@@ -637,6 +689,7 @@ export function deploy(
       credentials = yield* applyAppCredentials(hostname)
     }
 
+    yield* warnAboutSeriesKey
     yield* terminal.print('Deploy finished.')
     yield* printCredentials(hostname, credentials)
 
