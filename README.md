@@ -480,6 +480,7 @@ The stored content of an enrolment is deleted 30 days after it finished, was can
 - The log of a removed app cannot be read until the app is added back under the same name.
 - Series: there is no bounce or complaint handling from Resend yet. A bounced address keeps getting the next steps, and a spam complaint does not unsubscribe.
 - Series: a step's content is fixed at enrolment. Cancel and enrol again with a new key to change it.
+- Unsubscribe links appear in your Cloudflare Workers logs. A link can only unsubscribe its own address.
 - Series: Resend's answers, an Access bypass application on a path, and `wrangler secret put` against the deployed Worker are not checked against the real services yet. They are on the spike list.
 - SPF, DKIM and DMARC show "Not checked" until `AUTHENTICATION_HOST` is set in the Worker config (`apps/api/wrangler.jsonc`), which needs a value only the spike can tell. After editing that file, run `bun run build` in this repository, then `bunx mailbox deploy`: deploy uploads the built bundle, not the file.
 - One Mailbox app per Cloudflare account, deployed by one person at a time.
