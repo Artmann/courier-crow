@@ -12,6 +12,7 @@ import {
   MailboxApiFake,
   MailboxApiLive
 } from './mailbox-api'
+import type { MailboxApiFakeCalls } from './mailbox-api'
 
 type Answer = Response | { cause: unknown } | 'never'
 
@@ -349,6 +350,38 @@ test('the fake keeps the mailboxes of a removed domain and renames on AddPerson'
       people: [{ email: chris, name: 'Christoffer' }]
     })
   )
+})
+
+test('the fake refuses a client id another app has, like the unique column of the API, after the changes before it', async () => {
+  const acme = Schema.decodeUnknownSync(DomainName)('acme.dev')
+  const calls: MailboxApiFakeCalls = { appliedChanges: [], purged: [] }
+
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const service = yield* MailboxApi
+      const error = yield* Effect.flip(
+        service.applyChanges([
+          { _tag: 'AddApp', domain: acme, name: 'blog' },
+          { _tag: 'AddApp', domain: acme, name: 'shop' },
+          { _tag: 'SetAppClient', clientId: 'client-1', name: 'shop' },
+          { _tag: 'SetAppClient', clientId: 'client-1', name: 'blog' }
+        ])
+      )
+      const state = yield* service.currentState()
+
+      return {
+        clients: Option.getOrUndefined(state)?.apps.map((app) => app.clientId),
+        error
+      }
+    }).pipe(Effect.provide(MailboxApiFake({ state: Option.none() }, calls)))
+  )
+
+  expect<unknown>(result).toEqual({
+    clients: [null, 'client-1'],
+    error: new MailboxApiError({
+      message: 'Something went wrong on our side. Try again in a moment.'
+    })
+  })
 })
 
 test('the fake stores apps the way the API does: upserts, full lists, viewers leave with their person', async () => {

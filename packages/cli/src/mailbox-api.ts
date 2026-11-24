@@ -266,19 +266,42 @@ export function MailboxApiFake(
             return Effect.fail(options.applyFailureOnCall.error)
           }
 
-          const applied = Effect.sync(() => {
+          // One change after another, as the API applies them without a
+          // transaction. A client id that another app has fails like the
+          // API's unique column: the changes before it stay applied.
+          const applied = Effect.suspend(() => {
             calls.appliedChanges.push([...changes])
-            state = Option.some(
-              changes.reduce(
-                applyChange,
-                Option.getOrElse(state, () => ({
-                  apps: [],
-                  domains: [],
-                  mailboxes: [],
-                  people: []
-                }))
-              )
-            )
+
+            let next = Option.getOrElse(state, () => ({
+              apps: [],
+              domains: [],
+              mailboxes: [],
+              people: []
+            }))
+
+            for (const change of changes) {
+              if (
+                change._tag === 'SetAppClient' &&
+                next.apps.some(
+                  (app) =>
+                    app.clientId === change.clientId && app.name !== change.name
+                )
+              ) {
+                state = Option.some(next)
+
+                return Effect.fail(
+                  new MailboxApiError({
+                    message: 'Something went wrong on our side. Try again in a moment.'
+                  })
+                )
+              }
+
+              next = applyChange(next, change)
+            }
+
+            state = Option.some(next)
+
+            return Effect.void
           })
 
           return options.answerLostOnCall?.call === applyCalls

@@ -429,6 +429,27 @@ test('removing an app deletes its senders and viewers and keeps its log', async 
   })
 })
 
+test('a client id is used by one app only; the changes before the clash stay applied', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const repository = yield* DirectoryRepository
+
+      yield* seedExampleDirectory
+
+      const failed = yield* repository
+        .applyChanges([
+          ...appChanges,
+          { _tag: 'SetAppClient', clientId: 'client-shop', name: 'blog' }
+        ])
+        .pipe(Effect.flip, Effect.map((error) => error._tag))
+
+      return { apps: (yield* repository.currentState()).apps, failed }
+    })
+  )
+
+  expect<unknown>(result).toEqual({ apps: appState, failed: 'SqlError' })
+})
+
 test('removing a person takes them off the viewers of every app', async () => {
   const apps = await run(
     Effect.gen(function* () {
