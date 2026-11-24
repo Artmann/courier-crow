@@ -233,6 +233,98 @@ bunx mailbox purge hello@acme.dev
 
 Purge deletes an archived mailbox and all its mail for good: every message, attachment and draft, the stored files, and the mailbox itself. It cannot be undone. It works only on an archived mailbox (remove it from the config and deploy first), only in a terminal, and only after you type the address again. A large mailbox is deleted in parts and purge shows the progress. If purge stops halfway, run it again: it goes on where it stopped. While a purge is not finished, the mailbox cannot be restored. Deploy never deletes mail.
 
+## Sending mail from your app
+
+Apps can send mail such as sign-up confirmations, password resets and receipts through the same deployment. The templates stay in your app's code; Mailbox sends what the app renders and keeps a log of it. Cloudflare's sending is for transactional mail only: do not send newsletters or marketing mail this way.
+
+### Declare the app
+
+```ts
+// mail.config.ts
+export default defineMail({
+  app: { hostname: 'mail.acme.dev' },
+  apps: {
+    shop: {
+      // The domain the app sends from. It must be under domains.
+      domain: 'acme.dev',
+      // The addresses it may send as: no-reply@acme.dev and
+      // receipts@acme.dev. They need not be mailboxes.
+      senders: ['no-reply', 'receipts'],
+      // The people who see the app's log in the web app.
+      viewers: ['chris']
+    }
+  },
+  domains: { 'acme.dev': { mailboxes: { hello: { people: ['chris'] } } } },
+  people: { chris: { email: 'chris@example.com', name: 'Chris' } }
+})
+```
+
+App names use lower-case letters, digits and dashes. The plan shows the app in an Apps section, for example `+ add app shop (sends as no-reply@acme.dev, receipts@acme.dev)`. When sending is not set up for the app's domain yet, the plan says `! sending is not set up for acme.dev yet; shop cannot send until it is`.
+
+### Deploy
+
+Deploy creates a Cloudflare Access service token for the app, named `mailbox app shop mail.acme.dev`, and lets it through a policy `Mailbox apps`. At the end it prints, once:
+
+```
+App shop can now send mail. Store these in the app's environment. The secret is shown only once.
+  MAILBOX_URL=https://mail.acme.dev
+  MAILBOX_CLIENT_ID=…
+  MAILBOX_CLIENT_SECRET=…
+```
+
+Put the three values in the app's environment. The CLI does not store the secret anywhere. If a deploy stops before the app got its token, the next deploy deletes the unused token, creates a new one, says `App shop got new credentials because the previous deploy did not finish.` and prints the values.
+
+### Send from the app
+
+`@mailbox/client` is in `packages/client`. It is not published to npm; link it like the CLI (`cd packages/client && bun link`, then `bun link --save @mailbox/client` in your app). It uses plain `fetch`, so it runs in Node, Bun, Workers and edge runtimes. To send React Email templates, install `@react-email/render` and React in the app too.
+
+```ts
+import { createMailClient } from '@mailbox/client'
+import { ResetPassword } from './emails/reset-password'
+
+const mail = createMailClient({
+  clientId: process.env.MAILBOX_CLIENT_ID,
+  clientSecret: process.env.MAILBOX_CLIENT_SECRET,
+  url: process.env.MAILBOX_URL
+})
+
+const result = await mail.send({
+  from: 'no-reply@acme.dev',
+  idempotencyKey: `reset-${user.id}-${token.id}`,
+  replyTo: 'hello@acme.dev',
+  subject: 'Reset your password',
+  template: <ResetPassword name={user.name} url={resetUrl} />,
+  templateName: 'reset-password',
+  to: user.email
+})
+```
+
+Instead of `template`, pass `html` and `text`. Each message goes to one address. HTML and text are at most 500 KB each. `examples/shop` is a small working example.
+
+**Idempotency keys.** Every message needs an `idempotencyKey`, unique within the app, for example the id of the thing the mail is about. Sending again with the same key never sends a second mail: a sent message gives the first result again, and a message that is being sent answers `This message is being sent. Try again in a moment.` A key used again for a different message is refused.
+
+**Results.** `send` gives one of:
+
+- `{ id, state: 'sent' }`: Cloudflare accepted the mail for delivery. Bounces are not reported.
+- `{ id, state: 'failed', isOutcomeUncertain: false, notice }`: it was not sent. `notice` says why. Sending again with the same key tries again.
+- `{ id, state: 'failed', isOutcomeUncertain: true, notice }`: it is not known whether it went out, for example after a timeout. Sending again with the same key is refused with `This message may already have been sent. Pass allowDuplicate to send it again.` Check first, then pass `allowDuplicate: true`.
+
+When Mailbox cannot be reached or does not answer within 30 seconds, `send` gives an uncertain failure with `id: null` instead of throwing. Problems with the message itself (a sender the app may not use, a missing key, a body that is too large) throw a `MailClientError` with Mailbox's message. Wrong credentials throw `Mailbox rejected this app's credentials. ...`. The client never retries on its own; `getMessage(id)` reads a message back.
+
+### The log
+
+People listed as `viewers` see the app under Sent by apps in the web app. The log lists what the app sent, newest first: time, recipient, subject, template and state (Sent, Failed, May have been sent, Sending…), with All and Failed filters and a search on recipient and subject. A message opens with its details, the notice of a failed send, and the HTML (sandboxed, images blocked until you choose Show images) and the plain text. The HTML and text are kept for 30 days; after that the message says `The content of this message is no longer stored.` The log rows are kept.
+
+Removing an app from the config deletes its token, so it can no longer send. Its log rows are kept and show again if the app is added back under the same name.
+
+### Rotate a secret
+
+```bash
+bunx mailbox rotate-app-secret shop
+```
+
+It asks `Rotate the secret of shop? The current secret stops working at once. (yes/no)`, then creates a new token, switches the app to it, deletes the old one and prints the new values. Update the app's environment right away. It needs a terminal.
+
 ## Troubleshooting
 
 | Message | What to do |
@@ -258,7 +350,9 @@ Purge deletes an archived mailbox and all its mail for good: every message, atta
 - Nothing has been run against a real Cloudflare account yet. The open questions are listed in `docs/superpowers/specs/2026-11-23-mailbox-design.md` under "Open questions for the Cloudflare spike".
 - There is no spam filter.
 - There are no notifications for new mail. The browser tab shows the unread count.
-- Bounces are not shown. "Sent" means Cloudflare accepted the message for delivery.
+- Bounces are not shown. "Sent" means Cloudflare accepted the message for delivery. This holds for mail apps send too.
+- Two parts of sending from apps are not checked against Cloudflare yet: that a service token in a second non-identity policy (`Mailbox apps`) is let through, and how large an HTML body `send_email` takes. Both are on the spike list.
+- The log of a removed app cannot be read until the app is added back under the same name.
 - SPF, DKIM and DMARC show "Not checked" until `AUTHENTICATION_HOST` is set in the Worker config (`apps/api/wrangler.jsonc`), which needs a value only the spike can tell.
 - One Mailbox app per Cloudflare account, deployed by one person at a time.
 - The packages are not published to npm; use `bun link` as above.
@@ -273,6 +367,7 @@ The repository is a Bun workspace:
 - `packages/ui`: shared React components.
 - `packages/cli`: the `mailbox` command (`plan`, `deploy`, `purge`, `rotate-app-secret`).
 - `packages/client`: `@mailbox/client`, the library apps send transactional mail with. No Effect, plain `fetch`.
+- `examples/shop`: a small app that sends a React Email template with the client. It is type-checked with the rest, not run.
 - `docs/superpowers/specs/`: the design.
 
 Commands, from the repository root:

@@ -59,8 +59,8 @@ This document is the design for the whole product and the scope for the first sl
 
 ## Slices
 
-1. **Foundation and mailboxes** (this plan).
-2. **Transactional:** templates in code (React Email), send API, typed client (`mail.send('reset-password', { to, data })`), delivery log.
+1. **Foundation and mailboxes** (this plan). Built.
+2. **Transactional:** templates in code (React Email), send API, typed client (`mail.send('reset-password', { to, data })`), delivery log. Built; its design is `2026-11-24-transactional-design.md`. The client takes the rendered template (`template: <ResetPassword … />`) instead of a template name and data, because the templates live in the app's code.
 3. **Series:** timed sequences on Cloudflare Workflows, `mail.track(user, 'signed-up')`, unsubscribe, optional second provider (Resend or SES) per domain.
 4. **Outreach helpers:** saved snippets, record of who was contacted.
 
@@ -310,6 +310,8 @@ Collected while building. Each is answered on a spare domain before the first re
 14. Do the D1 FTS5 triggers run under `wrangler d1 migrations apply`, and survive an export and import?
 15. Does the Workers Free CPU limit let `email()` hash and parse a 5 to 25 MiB message? The Workers Paid message says receiving works without it.
 16. `PUT /access/apps/:app` has no partial form. Does it keep settings that are not in the body (for example identity providers chosen by hand), or reset them? Deploy sends the same body it creates the application with.
+17. (Slice 2) Does Access let a service token through when it is in a second non-identity policy (`Mailbox apps`) beside the deploy token's own policy, and is `common_name` in its JWT the token's client id?
+18. (Slice 2) How large an HTML body does `send_email` accept? The API takes up to 500 KB of HTML and 500 KB of text per message.
 
 ## Changes made while building
 
