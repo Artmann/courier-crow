@@ -276,6 +276,26 @@ test('finds the Access application of the hostname with its audience', async () 
   ).toEqual(Option.some({ audience: 'audience-1', id: 'app-1' }))
 })
 
+test('finds the unsubscribe applications by their name and path, for any hostname', async () => {
+  const layer = cloudflareWith({
+    'GET /accounts/acct/access/apps': {
+      body: {
+        result: [
+          { aud: 'a', domain: 'mail.acme.dev', id: 'app-0', name: 'Mailbox' },
+          { aud: 'b', domain: 'mail.acme.dev/u/*', id: 'app-1', name: 'Mailbox unsubscribe page' },
+          { aud: 'c', domain: 'old.acme.dev/u/*', id: 'app-2', name: 'Mailbox unsubscribe page' },
+          { aud: 'd', domain: 'shop.acme.dev/u/*', id: 'app-3', name: 'Something else' }
+        ]
+      }
+    }
+  })
+
+  expect(await use(layer, (cloudflare) => cloudflare.unsubscribeApplications())).toEqual([
+    { domain: 'mail.acme.dev/u/*', id: 'app-1' },
+    { domain: 'old.acme.dev/u/*', id: 'app-2' }
+  ])
+})
+
 test('reads the session cookie setting of the Access application of the hostname by its id', async () => {
   const layer = cloudflareWith({
     'GET /accounts/acct/access/apps': {

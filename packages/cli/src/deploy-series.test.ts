@@ -98,12 +98,13 @@ test('adding series opens the unsubscribe page to everyone, then sets the series
     calls.filter(
       (line) =>
         line.includes(unsubscribeDomain) ||
+        line === 'unsubscribeApplications' ||
         line.startsWith('createUnsubscribeApplication') ||
         line.includes('Mailbox unsubscribe') ||
         line.startsWith('applyChanges')
     )
   ).toEqual([
-    `findAccessApplication ${unsubscribeDomain}`,
+    'unsubscribeApplications',
     `createUnsubscribeApplication ${hostname}`,
     'createAccessPolicy application-1 Mailbox unsubscribe',
     'applyChanges 2'
@@ -296,6 +297,33 @@ test('an unsubscribe application Cloudflare made for more than the path is delet
   expect(inspect.applications?.has(`${hostname}/*`)).toEqual(false)
   expect(inspect.policies?.some((policy) => policy.name === 'Mailbox unsubscribe')).toEqual(false)
   expect(calls.filter((line) => line.startsWith('createAccessPolicy'))).toEqual([])
+})
+
+test('after a hostname change the old unsubscribe page is closed', async () => {
+  const { calls, inspect, run } = setup({
+    api: {
+      seriesProviderKey: true,
+      state: Option.some(deployedState(withSeries)),
+      version: Option.some(appVersion)
+    },
+    cloudflare: {
+      ...settled,
+      accessApplications: {
+        ...settled.accessApplications,
+        [unsubscribeDomain]: { audience: 'audience-u', id: 'application-u' },
+        'old.acme.dev/u/*': { audience: 'audience-old', id: 'application-old' }
+      },
+      unsubscribePolicyApplicationIds: ['application-u', 'application-old']
+    }
+  })
+
+  await Effect.runPromise(run(withSeries))
+
+  expect(calls).toContain(['Access to the app', '  - close the unsubscribe page at old.acme.dev/u/'].join('\n'))
+  expect(calls.filter((line) => line.startsWith('deleteAccessApplication'))).toEqual([
+    'deleteAccessApplication application-old'
+  ])
+  expect([...(inspect.applications?.keys() ?? [])].sort()).toEqual([hostname, unsubscribeDomain].sort())
 })
 
 test('a deployment without series never looks for the unsubscribe application', async () => {

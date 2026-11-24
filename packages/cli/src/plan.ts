@@ -229,9 +229,21 @@ export function buildPlan(
       current.apps.some((app) => app.series !== null) ||
       (Option.isSome(state) && state.value.hasEnrollments === true)
     ) {
-      const page = yield* cloudflare
-        .findAccessApplication(unsubscribeDomain(config.app.hostname))
-        .pipe(withAccessMessage)
+      const pages = yield* cloudflare.unsubscribeApplications().pipe(withAccessMessage)
+      const page = Option.fromNullishOr(
+        pages.find((candidate) => candidate.domain === unsubscribeDomain(config.app.hostname))
+      )
+
+      // Pages of an earlier app.hostname: the app no longer answers there.
+      for (const old of pages) {
+        if (old.domain !== unsubscribeDomain(config.app.hostname)) {
+          changes.push({
+            _tag: 'CloseUnsubscribePage',
+            applicationId: old.id,
+            hostname: old.domain.slice(0, -'/u/*'.length)
+          })
+        }
+      }
 
       if (wantsUnsubscribePage) {
         const isOpen = Option.isSome(page)

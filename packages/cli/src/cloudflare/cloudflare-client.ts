@@ -122,6 +122,7 @@ export function unsubscribeDomain(hostname: string): string {
 }
 
 export const unsubscribePolicyName = 'Mailbox unsubscribe'
+export const unsubscribeApplicationName = 'Mailbox unsubscribe page'
 
 export interface ServiceToken {
   clientId: string
@@ -243,6 +244,12 @@ export interface CloudflareShape {
     policy: string,
     input: AccessPolicyInput
   ) => Effect.Effect<void, CloudflareError>
+  // The unsubscribe applications deploy made, for any hostname: named
+  // "Mailbox unsubscribe page", on a domain that ends in /u/*.
+  unsubscribeApplications: () => Effect.Effect<
+    readonly { domain: string; id: string }[],
+    CloudflareError
+  >
   // Whether a Worker with this name exists in the account.
   workerExists: (name: string) => Effect.Effect<boolean, CloudflareError>
 }
@@ -867,6 +874,17 @@ export function CloudflareFake(
             )
           }
         }),
+
+      unsubscribeApplications: () =>
+        call(
+          'unsubscribeApplications',
+          '',
+          () =>
+            [...applications.entries()]
+              .filter(([domain]) => domain.endsWith('/u/*'))
+              .map(([domain, found]) => ({ domain, id: found.id })),
+          accessFailure
+        ),
 
       workerExists: (name) =>
         call('workerExists', name, () => workers.has(name))

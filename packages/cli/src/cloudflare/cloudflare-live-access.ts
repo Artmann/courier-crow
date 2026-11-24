@@ -4,6 +4,7 @@ import { Effect, Option, Schema } from 'effect'
 import {
   applicationUpdateBody,
   CloudflareError,
+  unsubscribeApplicationName,
   unsubscribeDomain
 } from './cloudflare-client'
 import type {
@@ -50,6 +51,11 @@ const applicationForPlan = Schema.Struct({
   domain: Schema.optional(Schema.String),
   id: Schema.String
 })
+const applicationNamed = Schema.Struct({
+  domain: Schema.optional(Schema.String),
+  id: Schema.String,
+  name: Schema.optional(Schema.String)
+})
 // The whole application as Cloudflare answers it, so an update can send back
 // every field it did not mean to change.
 const applicationRecord = Schema.Record(Schema.String, Schema.Unknown)
@@ -86,7 +92,7 @@ function unsubscribeApplicationBody(hostname: string): unknown {
   return {
     app_launcher_visible: false,
     domain: unsubscribeDomain(hostname),
-    name: 'Mailbox unsubscribe page',
+    name: unsubscribeApplicationName,
     type: 'self_hosted'
   }
 }
@@ -131,6 +137,7 @@ export function accessMethods(
   | 'findAccessApplication'
   | 'revokeAccessSessions'
   | 'serviceTokens'
+  | 'unsubscribeApplications'
   | 'updateAccessApplication'
   | 'updateAccessPolicy'
 > {
@@ -382,6 +389,21 @@ export function accessMethods(
           ),
           Effect.mapError(tokensError)
         ),
+
+    // GET /accounts/:account/access/apps, all pages: ours by name and path.
+    unsubscribeApplications: () =>
+      api.getAll(apps, applicationNamed, 'Access applications').pipe(
+        Effect.map((applications) =>
+          applications.flatMap((candidate) =>
+            candidate.name === unsubscribeApplicationName &&
+            candidate.domain !== undefined &&
+            candidate.domain.endsWith('/u/*')
+              ? [{ domain: candidate.domain, id: candidate.id }]
+              : []
+          )
+        ),
+        Effect.mapError(accessError)
+      ),
 
     // GET, then PUT /accounts/:account/access/apps/:app. The API has no
     // partial update, so the application is read and its writable fields
