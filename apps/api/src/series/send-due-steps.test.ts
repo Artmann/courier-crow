@@ -161,6 +161,34 @@ test('puts the footer before </body>, escapes the postal address, and sends a te
   ])
 })
 
+test('HTML the app left open keeps the text footer and the unsubscribe headers', async () => {
+  const world = await setupSeries()
+  const { createdAt } = await enrolled(world, {
+    ...onboarding,
+    steps: [
+      { after: '0 minutes', html: '<p>Hi</p><!-- never closed', subject: 'Comment', text: 'Hi' }
+    ]
+  })
+
+  await runAt(world, createdAt + minute)
+
+  const [mail] = await world.sent()
+  const [token] = await tokenOf(world)
+
+  expect<unknown>({
+    headers: mail?.headers,
+    html: mail?.html?.startsWith('<p>Hi</p><!-- never closed-->'),
+    text: mail?.text
+  }).toEqual({
+    headers: {
+      'List-Unsubscribe': `<https://mail.acme.dev/u/${token}>, <mailto:unsubscribe+${token}@acme.dev>`,
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click'
+    },
+    html: true,
+    text: `Hi\n\n--\nAcme, 1 Main St, Dublin\nUnsubscribe: https://mail.acme.dev/u/${token}`
+  })
+})
+
 test('the last step finishes the enrolment', async () => {
   const world = await setupSeries()
   const { createdAt } = await enrolled(world)

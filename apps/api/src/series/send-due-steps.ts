@@ -170,14 +170,16 @@ export function sendDueSteps(options: {
           yield* isoNow()
         )
         const url = unsubscribeUrl(options.hostname, token)
+        const footedHtml =
+          htmlBody === ''
+            ? null
+            : yield* Effect.promise(() => withHtmlFooter(htmlBody, series.postalAddress, url))
         const mail: OutgoingMail = {
           attachments: [],
           cc: [],
           from: { address: series.from, name: '' },
           headers: unsubscribeHeaders(options.hostname, appDomain, token),
-          ...(htmlBody === ''
-            ? {}
-            : { html: withHtmlFooter(htmlBody, series.postalAddress, url) }),
+          ...(footedHtml === null ? {} : { html: footedHtml }),
           inReplyTo: null,
           references: [],
           subject: step.subject,
