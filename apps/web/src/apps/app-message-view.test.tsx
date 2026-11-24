@@ -1,0 +1,118 @@
+import { afterEach, describe, expect, it } from 'bun:test'
+import { screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { Route, Routes } from 'react-router'
+
+import type { AppMessage } from '../api/types'
+import { jsonResponse, mockFetch, renderWithProviders } from '../test-utils'
+import { AppMessageView } from './app-message-view'
+
+const originalFetch = globalThis.fetch
+
+afterEach(() => {
+  Reflect.set(globalThis, 'fetch', originalFetch)
+})
+
+function message(overrides: Partial<AppMessage> = {}): AppMessage {
+  return {
+    createdAt: '2020-03-01T10:42:00Z',
+    failureReason: null,
+    from: 'no-reply@acme.dev',
+    html: '<p>Welcome, Kim</p><img src="https://tracker.example/pixel.png">',
+    id: 'm1',
+    idempotencyKey: 'welcome-kim',
+    isBodyExpired: false,
+    isOutcomeUncertain: false,
+    notice: null,
+    replyTo: 'hello@acme.dev',
+    sentAt: '2020-03-01T10:42:01Z',
+    state: 'sent',
+    subject: 'Welcome',
+    templateName: 'welcome',
+    text: 'Welcome, Kim',
+    to: 'kim@example.com',
+    ...overrides
+  }
+}
+
+function renderView(body: AppMessage) {
+  const requests = mockFetch(() => jsonResponse(body))
+
+  renderWithProviders(
+    <Routes>
+      <Route element={<AppMessageView />} path="/apps/:name/:id" />
+    </Routes>,
+    '/apps/shop/m1'
+  )
+
+  return requests
+}
+
+describe('AppMessageView', () => {
+  it('shows the details and the HTML in a sandboxed frame with images blocked', async () => {
+    const requests = renderView(message())
+
+    expect(await screen.findByRole('heading', { name: 'Welcome' })).not.toBeNull()
+    expect(requests.map((request) => request.pathname)).toEqual([
+      '/api/apps/shop/messages/m1'
+    ])
+
+    const details = screen.getByRole('list', { name: 'Details' })
+
+    expect(details.textContent).toContain('Fromno-reply@acme.dev')
+    expect(details.textContent).toContain('Tokim@example.com')
+    expect(details.textContent).toContain('Reply-Tohello@acme.dev')
+    expect(details.textContent).toContain('Templatewelcome')
+    expect(details.textContent).toContain('Idempotency keywelcome-kim')
+    expect(details.textContent).toContain('StateSent')
+
+    const frame = screen.getByTitle('Message from no-reply@acme.dev')
+
+    expect(frame.getAttribute('sandbox')).toEqual(
+      'allow-popups allow-popups-to-escape-sandbox'
+    )
+    expect(frame.getAttribute('srcdoc')).toContain('Welcome, Kim')
+    expect(frame.getAttribute('srcdoc')).not.toContain('tracker.example')
+    expect(screen.getByRole('button', { name: 'Show images' })).not.toBeNull()
+  })
+
+  it('shows the plain text in its own tab', async () => {
+    renderView(message())
+
+    await userEvent.click(await screen.findByRole('tab', { name: 'Text' }))
+
+    expect(screen.getByRole('tab', { name: 'Text' }).getAttribute('aria-selected')).toEqual(
+      'true'
+    )
+    expect(screen.getByRole('tabpanel').textContent).toEqual('Welcome, Kim')
+    expect(screen.queryByTitle('Message from no-reply@acme.dev')).toBeNull()
+  })
+
+  it('shows the notice of a failed send', async () => {
+    renderView(
+      message({
+        isOutcomeUncertain: true,
+        notice:
+          'We could not confirm that the message to kim@example.com was sent. Check with the recipient before sending it again with allowDuplicate.',
+        sentAt: null,
+        state: 'failed'
+      })
+    )
+
+    expect((await screen.findByRole('alert')).textContent).toEqual(
+      'We could not confirm that the message to kim@example.com was sent. Check with the recipient before sending it again with allowDuplicate.'
+    )
+    expect(screen.getByRole('list', { name: 'Details' }).textContent).toContain(
+      'StateMay have been sent'
+    )
+  })
+
+  it('says when the content is no longer stored', async () => {
+    renderView(message({ html: null, isBodyExpired: true, text: null }))
+
+    expect(
+      await screen.findByText('The content of this message is no longer stored.')
+    ).not.toBeNull()
+    expect(screen.queryByRole('tab')).toBeNull()
+  })
+})

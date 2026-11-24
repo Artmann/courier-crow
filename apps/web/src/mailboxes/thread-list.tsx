@@ -223,7 +223,8 @@ function LoadingRows() {
   )
 }
 
-function LoadMore({
+// Loads the next page when it scrolls into view, or when pressed.
+export function LoadMore({
   isLoading,
   onLoad
 }: {

@@ -79,6 +79,31 @@ describe('AppRoutes', () => {
     ).not.toBeNull()
   })
 
+  it('shows the log of an app at /apps/:name, and a person with only apps starts there', async () => {
+    mockFetch((url) => {
+      if (url.pathname === '/api/me') {
+        return jsonResponse({
+          ...me([]),
+          apps: [{ domain: 'acme.dev', name: 'shop' }]
+        })
+      }
+
+      return jsonResponse({ messages: [], nextCursor: null })
+    })
+
+    renderApp('/')
+
+    expect(
+      await screen.findByText(
+        'shop has not sent any mail yet. See the README for how to send from your app.'
+      )
+    ).not.toBeNull()
+    expect(screen.getByTestId('location').textContent).toEqual('/apps/shop')
+    expect(
+      screen.getByRole('link', { name: 'shop' }).getAttribute('aria-current')
+    ).toEqual('page')
+  })
+
   it('tells a person when the address in the URL is not theirs', async () => {
     serve(me([{ address: 'hello@acme.dev', state: 'active', unreadCount: 0 }]))
 

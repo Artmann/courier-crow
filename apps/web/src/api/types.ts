@@ -7,10 +7,54 @@ export type MailboxSummary = {
   unreadCount: number
 }
 
+// An app whose log the person may read. Mirrors `AppSummary` in
+// apps/api/src/transactional/app-log-api.ts.
+export type AppSummary = {
+  domain: string
+  name: string
+}
+
 export type Me = {
+  // Absent from older servers.
+  apps?: AppSummary[]
   email: string
   mailboxes: MailboxSummary[]
   name: string
+}
+
+// Mirrors the app log endpoints in apps/api/src/transactional/app-log-api.ts
+// (GET /api/apps/:name/messages and /api/apps/:name/messages/:id). A message
+// whose send never finished comes as failed and uncertain.
+export type AppLogFilter = 'all' | 'failed'
+
+export type AppMessageState = 'failed' | 'queued' | 'sent'
+
+export type AppLogEntry = {
+  createdAt: string
+  id: string
+  isOutcomeUncertain: boolean
+  state: AppMessageState
+  subject: string
+  templateName: string
+  to: string
+}
+
+export type AppLogPage = {
+  messages: AppLogEntry[]
+  nextCursor: string | null
+}
+
+export type AppMessage = AppLogEntry & {
+  failureReason: string | null
+  from: string
+  // Null once the stored content is gone, after 30 days.
+  html: string | null
+  idempotencyKey: string
+  isBodyExpired: boolean
+  notice: string | null
+  replyTo: string | null
+  sentAt: string | null
+  text: string | null
 }
 
 // Mirrors `ThreadList` in apps/api/src/reading/reading-api.ts

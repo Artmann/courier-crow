@@ -70,6 +70,44 @@ describe('MailboxSwitcher', () => {
     ).toEqual('page')
   })
 
+  it('lists the apps the person views under Sent by apps, and no such group without apps', async () => {
+    renderWithProviders(
+      <>
+        <MailboxSwitcher
+          apps={[
+            { domain: 'acme.dev', name: 'shop' },
+            { domain: 'acme.dev', name: 'blog' }
+          ]}
+          currentAddress={undefined}
+          currentApp="shop"
+          mailboxes={mailboxes}
+        />
+        <Location />
+      </>
+    )
+
+    const group = screen.getByRole('group', { name: 'Sent by apps' })
+    const links = within(group).getAllByRole('link')
+
+    expect(links.map((link) => link.textContent)).toEqual(['blog', 'shop'])
+    expect(links.map((link) => link.getAttribute('aria-current'))).toEqual([
+      null,
+      'page'
+    ])
+
+    await userEvent.click(within(group).getByRole('link', { name: 'blog' }))
+
+    expect(screen.getByTestId('location').textContent).toEqual('/apps/blog')
+  })
+
+  it('shows no apps group when the person views no app', () => {
+    renderWithProviders(
+      <MailboxSwitcher apps={[]} currentAddress={undefined} mailboxes={mailboxes} />
+    )
+
+    expect(screen.queryByRole('group', { name: 'Sent by apps' })).toBeNull()
+  })
+
   it('navigates to the chosen mailbox', async () => {
     renderWithProviders(
       <>

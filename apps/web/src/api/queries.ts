@@ -5,7 +5,15 @@ import {
 } from '@tanstack/react-query'
 
 import { apiFetch } from './client'
-import type { Me, Thread, ThreadFilter, ThreadPage } from './types'
+import type {
+  AppLogFilter,
+  AppLogPage,
+  AppMessage,
+  Me,
+  Thread,
+  ThreadFilter,
+  ThreadPage
+} from './types'
 
 // Polling pauses by itself while the tab is hidden: TanStack Query does not
 // refetch on an interval in the background unless asked to.
@@ -19,6 +27,48 @@ export function useMe(options: { poll?: boolean } = {}) {
     queryFn: ({ signal }) => apiFetch<Me>('/api/me', { signal }),
     queryKey: ['me'],
     refetchInterval: options.poll === true ? pollingIntervalInMilliseconds : false,
+    refetchIntervalInBackground: false
+  })
+}
+
+export function useAppMessage(name: string, id: string) {
+  return useQuery({
+    queryFn: ({ signal }) =>
+      apiFetch<AppMessage>(
+        `/api/apps/${encodeURIComponent(name)}/messages/${encodeURIComponent(id)}`,
+        { signal }
+      ),
+    queryKey: ['app-message', name, id]
+  })
+}
+
+export function useAppMessages(
+  name: string,
+  filter: AppLogFilter,
+  search: string
+) {
+  return useInfiniteQuery({
+    getNextPageParam: (page: AppLogPage) => page.nextCursor ?? undefined,
+    initialPageParam: null as string | null,
+    placeholderData: keepPreviousData,
+    queryFn: ({ pageParam, signal }) => {
+      const parameters = new URLSearchParams({ state: filter })
+
+      if (search !== '') {
+        parameters.set('search', search)
+      }
+
+      if (pageParam !== null) {
+        parameters.set('cursor', pageParam)
+      }
+
+      return apiFetch<AppLogPage>(
+        `/api/apps/${encodeURIComponent(name)}/messages?${parameters}`,
+        { signal }
+      )
+    },
+    queryKey: ['app-messages', name, filter, search],
+    refetchInterval: pollingIntervalInMilliseconds,
     refetchIntervalInBackground: false
   })
 }

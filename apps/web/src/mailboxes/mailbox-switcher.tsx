@@ -1,8 +1,8 @@
 import { cn } from '@mailbox/ui'
 import { Link } from 'react-router'
 
-import type { MailboxSummary } from '../api/types'
-import { mailboxPath } from '../paths'
+import type { AppSummary, MailboxSummary } from '../api/types'
+import { appPath, mailboxPath } from '../paths'
 
 type MailboxGroup = {
   domain: string
@@ -10,7 +10,9 @@ type MailboxGroup = {
 }
 
 type MailboxSwitcherProps = {
+  apps?: AppSummary[]
   currentAddress: string | undefined
+  currentApp?: string | undefined
   mailboxes: MailboxSummary[]
   onNavigate?: () => void
 }
@@ -38,10 +40,16 @@ export function groupByDomain(mailboxes: MailboxSummary[]): MailboxGroup[] {
 }
 
 export function MailboxSwitcher({
+  apps = [],
   currentAddress,
+  currentApp,
   mailboxes,
   onNavigate
 }: MailboxSwitcherProps) {
+  const sortedApps = [...apps].sort((first, second) =>
+    first.name.localeCompare(second.name)
+  )
+
   return (
     <nav aria-label="Mailboxes" className="flex flex-col gap-4 py-2">
       {groupByDomain(mailboxes).map((group) => (
@@ -68,6 +76,37 @@ export function MailboxSwitcher({
           ))}
         </div>
       ))}
+
+      {sortedApps.length > 0 ? (
+        <div aria-label="Sent by apps" className="flex flex-col" role="group">
+          <p
+            aria-hidden="true"
+            className="px-4 pb-1 text-xs font-medium tracking-wide text-muted-foreground"
+          >
+            Sent by apps
+          </p>
+
+          {sortedApps.map((app) => {
+            const isCurrent = app.name === currentApp
+
+            return (
+              <Link
+                aria-current={isCurrent ? 'page' : undefined}
+                className={cn(
+                  'flex min-h-11 items-center gap-2 px-4 text-sm outline-none hover:bg-muted focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset md:min-h-9',
+                  isCurrent && 'bg-accent-soft font-medium text-accent'
+                )}
+                key={app.name}
+                onClick={onNavigate}
+                title={`Mail sent by ${app.name} from ${app.domain}`}
+                to={appPath(app.name)}
+              >
+                <span className="min-w-0 flex-1 truncate">{app.name}</span>
+              </Link>
+            )
+          })}
+        </div>
+      ) : null}
     </nav>
   )
 }

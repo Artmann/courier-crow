@@ -15,10 +15,12 @@ import invariant from 'tiny-invariant'
 
 import { useMe } from './api/queries'
 import type { Me } from './api/types'
+import { AppLog } from './apps/app-log'
+import { AppMessageView } from './apps/app-message-view'
 import { MailboxSwitcher } from './mailboxes/mailbox-switcher'
 import { ThreadList } from './mailboxes/thread-list'
 import { useUnreadTitle } from './mailboxes/use-unread-title'
-import { composePath, mailboxPath } from './paths'
+import { appPath, composePath, mailboxPath } from './paths'
 import { ComposePage } from './threads/compose-page'
 import { ThreadView } from './threads/thread-view'
 
@@ -27,6 +29,10 @@ export function AppRoutes() {
     <Routes>
       <Route element={<Shell />}>
         <Route element={<FirstMailbox />} index />
+
+        <Route element={<AppLogRoute />} path="apps/:name">
+          <Route element={<AppMessageView />} path=":id" />
+        </Route>
 
         <Route element={<MailboxRoute />} path=":address">
           <Route element={<ComposePage />} path="compose" />
@@ -37,6 +43,23 @@ export function AppRoutes() {
   )
 }
 
+// The log of one app, or one of its messages, over the whole width: the
+// table needs the room.
+function AppLogRoute() {
+  const { name } = useParams()
+  const detail = useOutlet()
+
+  invariant(name, 'The route always has an app name.')
+
+  return (
+    <main className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      {detail ?? <AppLog key={name} name={name} />}
+    </main>
+  )
+}
+
+// A person with mailboxes starts in the first one, a person who only views
+// apps in the log of the first app.
 function FirstMailbox() {
   const me = useMe()
 
@@ -46,7 +69,15 @@ function FirstMailbox() {
     me.data.mailboxes.find((mailbox) => mailbox.state === 'active') ??
     me.data.mailboxes[0]
 
-  invariant(first, 'The shell shows a message when there are no mailboxes.')
+  if (first === undefined) {
+    const app = [...(me.data.apps ?? [])].sort((left, right) =>
+      left.name.localeCompare(right.name)
+    )[0]
+
+    invariant(app, 'The shell shows a message when there is nothing to open.')
+
+    return <Navigate replace to={appPath(app.name)} />
+  }
 
   return <Navigate replace to={mailboxPath(first.address)} />
 }
@@ -139,8 +170,9 @@ function MailboxRoute() {
 
 function Shell() {
   const me = useMe({ poll: true })
-  const { address } = useParams()
+  const { address, name } = useParams()
   const [isSwitcherOpen, setIsSwitcherOpen] = useState(false)
+  const current = address ?? name
 
   useUnreadTitle(totalUnread(me.data))
 
@@ -169,7 +201,7 @@ function Shell() {
     return <ShellSkeleton />
   }
 
-  if (me.data.mailboxes.length === 0) {
+  if (me.data.mailboxes.length === 0 && (me.data.apps ?? []).length === 0) {
     return (
       <StatePage>
         <p className="text-sm" role="alert">
@@ -188,9 +220,9 @@ function Shell() {
         <button
           aria-controls="mailbox-switcher"
           aria-label={
-            address === undefined
+            current === undefined
               ? 'Mailboxes'
-              : `Mailboxes, current: ${address}`
+              : `Mailboxes, current: ${current}`
           }
           aria-expanded={isSwitcherOpen}
           className="flex min-h-12 w-full items-center justify-between gap-2 px-4 text-left text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset"
@@ -199,7 +231,7 @@ function Shell() {
           }}
           type="button"
         >
-          <span className="truncate">{address ?? 'Mailbox'}</span>
+          <span className="truncate">{current ?? 'Mailbox'}</span>
 
           <ChevronDown
             aria-hidden="true"
@@ -221,7 +253,9 @@ function Shell() {
         </p>
 
         <MailboxSwitcher
+          apps={me.data.apps ?? []}
           currentAddress={address}
+          currentApp={name}
           mailboxes={me.data.mailboxes}
           onNavigate={() => {
             setIsSwitcherOpen(false)
