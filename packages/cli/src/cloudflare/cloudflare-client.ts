@@ -67,6 +67,9 @@ export interface AccessPolicyInput {
 // /access/apps/:app) takes, from Cloudflare's API reference. Ids, the
 // audience, timestamps and anything not listed are left out, and so are
 // `policies`: sent as objects they would be taken as changes to them.
+// `mfa_config`, `oauth_configuration` and `scim_config` are left out too:
+// they hold secrets or a shape of their own that a read does not give back
+// as written (spike question 24 checks that a PUT without them keeps them).
 export const writableApplicationFields = [
   'allow_authenticate_via_warp',
   'allow_iframe',
@@ -84,14 +87,11 @@ export const writableApplicationFields = [
   'enable_binding_cookie',
   'http_only_cookie_attribute',
   'logo_url',
-  'mfa_config',
   'name',
-  'oauth_configuration',
   'options_preflight_bypass',
   'path_cookie_attribute',
   'read_service_tokens_from_header',
   'same_site_cookie_attribute',
-  'scim_config',
   'self_hosted_domains',
   'service_auth_401_redirect',
   'session_duration',

@@ -374,8 +374,13 @@ test('sets the cookie of an Access application to Lax and sends back only the wr
     aud: 'audience-1',
     created_at: '2026-01-01T00:00:00Z',
     id: 'app-1',
+    // Settings with secrets or a shape of their own are not sent back; the
+    // spike checks that a PUT without them keeps them.
+    mfa_config: { allowed_authenticators: ['totp'] },
+    oauth_configuration: { enabled: true },
     policies: [{ decision: 'allow', id: 'policy-1', include: [], name: 'Mailbox people' }],
     same_site_cookie_attribute: 'none',
+    scim_config: { enabled: true, remote_uri: 'https://scim.example.com' },
     some_future_field: 'x',
     uid: 'app-1',
     updated_at: '2026-01-02T00:00:00Z'
