@@ -42,11 +42,13 @@ import type {
 //   - The empty thread and attachment rows of a save that lost the race in
 //     step 5.
 //   - The uploads a draft lets go of (SendingQueries.replaceDraftAttachments).
-//   - A discarded draft (DELETE /api/drafts/:id), only while it is a draft:
-//     first its attachment rows and their stored files, then the message row,
-//     then its thread if no message is left in it. A failure after the
-//     attachments leaves a draft without them, which a retry removes; a
-//     failure after the message row leaves only an empty thread, which no
+//   - A discarded draft (DELETE /api/drafts/:id). First the message row, only
+//     while it is a draft: that one statement is the commit point, so a send
+//     that claims the draft later finds nothing, and a send that claimed it
+//     first leaves the discard nothing to delete. Then the attachment rows of
+//     the deleted message, then their stored files, then the thread if no
+//     message is left in it. A failure after the message row leaves only
+//     attachment rows, files or an empty thread that nothing points to and no
 //     reader shows.
 //
 // Every public method fails with DatabaseTimeout after 10 seconds.

@@ -1501,6 +1501,179 @@ test('a draft cannot be discarded without access or in an archived mailbox', asy
   expect((await rows()).map((row) => row.state)).toEqual(['draft'])
 })
 
+// A draft with one uploaded attachment, and a way to count what is left of it.
+async function draftWithAttachment(context: Awaited<ReturnType<typeof setup>>) {
+  const upload = await context.call(
+    chris,
+    '/api/mailboxes/hello@acme.dev/attachments',
+    { body: new Uint8Array([1, 2, 3]), method: 'POST' }
+  )
+  const { id } = (await upload.json()) as { id: string }
+  const key = `attachments/hello@acme.dev/uploads/${id}`
+  const written = await context.writeDraft(chris, 'hello@acme.dev', {
+    attachmentIds: [id]
+  })
+  const remains = () =>
+    context.run(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient
+        const stored = yield* (yield* RawMailStore).get(key)
+        const counts = yield* sql<{
+          attachments: number
+          messages: number
+          threads: number
+        }>`
+          SELECT
+            (SELECT count(*) FROM attachments WHERE id = ${id}) AS attachments,
+            (SELECT count(*) FROM messages WHERE id = ${written.id}) AS messages,
+            (SELECT count(*) FROM threads WHERE id = ${written.threadId}) AS threads
+        `
+
+        return { ...counts[0], object: stored._tag }
+      })
+    )
+
+  return { remains, written }
+}
+
+test('a send that comes after the first step of a discard finds no draft and sends nothing', async () => {
+  const context = await setup()
+  const { remains, written } = await draftWithAttachment(context)
+  let send: { body: Record<string, unknown>; status: number } | null = null
+
+  context.useQueries((real) => ({
+    ...real,
+    deleteDraft: (id) =>
+      real.deleteDraft(id).pipe(
+        Effect.tap(() =>
+          Effect.promise(async () => {
+            send = await context.json(
+              chris,
+              'POST',
+              `/api/drafts/${written.id}/send`
+            )
+          })
+        )
+      )
+  }))
+
+  const discarded = await context.call(chris, `/api/drafts/${written.id}`, {
+    method: 'DELETE'
+  })
+
+  expect<unknown>({
+    remains: await remains(),
+    send,
+    sent: await context.sent(),
+    status: discarded.status
+  }).toEqual({
+    remains: { attachments: 0, messages: 0, object: 'None', threads: 0 },
+    send: { body: { message: 'This draft no longer exists.' }, status: 404 },
+    sent: [],
+    status: 204
+  })
+})
+
+test('a send that read the draft before a discard deleted it is not sent', async () => {
+  const context = await setup()
+  const { remains, written } = await draftWithAttachment(context)
+
+  context.useQueries((real) => ({
+    ...real,
+    moveToQueued: (id, from, isConfirmed) =>
+      Effect.promise(() =>
+        context.call(chris, `/api/drafts/${written.id}`, { method: 'DELETE' })
+      ).pipe(Effect.andThen(real.moveToQueued(id, from, isConfirmed)))
+  }))
+
+  const send = await context.json(chris, 'POST', `/api/drafts/${written.id}/send`)
+
+  expect<unknown>({
+    remains: await remains(),
+    send,
+    sent: await context.sent()
+  }).toEqual({
+    remains: { attachments: 0, messages: 0, object: 'None', threads: 0 },
+    send: {
+      body: {
+        message: 'This message no longer exists. Go back to the mailbox and refresh.'
+      },
+      status: 404
+    },
+    sent: []
+  })
+})
+
+test('a discard that comes after the claim of a send is a 409 and deletes nothing', async () => {
+  const context = await setup()
+  const { remains, written } = await draftWithAttachment(context)
+
+  context.useQueries((real) => ({
+    ...real,
+    deleteDraft: (id) =>
+      real
+        .moveToQueued(id, 'draft', true)
+        .pipe(Effect.andThen(real.deleteDraft(id)))
+  }))
+
+  const discarded = await context.json(chris, 'DELETE', `/api/drafts/${written.id}`)
+
+  expect<unknown>({
+    discarded,
+    remains: await remains(),
+    rows: (await context.rows()).map((row) => row.state)
+  }).toEqual({
+    discarded: {
+      body: {
+        message: 'This message was already sent and can no longer be discarded.'
+      },
+      status: 409
+    },
+    remains: { attachments: 1, messages: 1, object: 'Some', threads: 1 },
+    rows: ['queued']
+  })
+})
+
+test('a second discard of the same draft is a 404', async () => {
+  const context = await setup()
+  const { remains, written } = await draftWithAttachment(context)
+  let first: { body: Record<string, unknown>; status: number } | null = null
+
+  let isFirstCall = true
+
+  // The first discard is overtaken by another one between its read of the
+  // draft and its delete.
+  context.useQueries((real) => ({
+    ...real,
+    deleteDraft: (id) => {
+      if (!isFirstCall) {
+        return real.deleteDraft(id)
+      }
+
+      isFirstCall = false
+
+      return Effect.promise(async () => {
+        first = await context.json(chris, 'DELETE', `/api/drafts/${id}`)
+      }).pipe(Effect.andThen(real.deleteDraft(id)))
+    }
+  }))
+
+  const second = await context.json(chris, 'DELETE', `/api/drafts/${written.id}`)
+  const third = await context.json(chris, 'DELETE', `/api/drafts/${written.id}`)
+
+  expect<unknown>({
+    first,
+    remains: await remains(),
+    second,
+    third
+  }).toEqual({
+    first: { body: null, status: 204 },
+    remains: { attachments: 0, messages: 0, object: 'None', threads: 0 },
+    second: { body: { message: 'This draft no longer exists.' }, status: 404 },
+    third: { body: { message: 'This draft no longer exists.' }, status: 404 }
+  })
+})
+
 test('an attachment that is not read within 30 seconds fails the send for sure', async () => {
   const { call, run, writeDraft } = await setup()
   const upload = await call(chris, '/api/mailboxes/hello@acme.dev/attachments', {

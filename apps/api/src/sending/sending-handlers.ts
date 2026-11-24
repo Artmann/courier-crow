@@ -354,10 +354,12 @@ export const SendingHandlers = HttpApiBuilder.group(
           })
         ),
 
-      // The attachments go first, then the message row, then an empty thread.
-      // A failure after the attachments leaves a draft without them, which a
-      // retry removes; a failure after the message row leaves only an empty
-      // thread, which no reader shows.
+      // The message row goes first, while it is a draft: that is the commit
+      // point, so a send that claims the draft afterwards finds nothing, and a
+      // send that claimed it first makes this a 409 that deletes nothing. Then
+      // the attachment rows, their files and an empty thread. A failure after
+      // the message row leaves rows and files that no message points to and
+      // no reader shows.
       discardDraft: ({ params }) =>
         answerFailures(
           Effect.gen(function* () {
@@ -377,11 +379,26 @@ export const SendingHandlers = HttpApiBuilder.group(
             }
 
             yield* requireActive(row.mailbox)
-            yield* deleteFiles(yield* queries.removeDraftAttachments(row.id))
 
-            if (!(yield* queries.discardDraft(row.id))) {
-              return yield* Effect.fail(alreadySent)
+            const deleted = yield* queries.deleteDraft(row.id)
+
+            if (Option.isNone(deleted)) {
+              const current = yield* queries.findOutgoing(row.id)
+
+              return yield* Effect.fail(
+                Option.isNone(current)
+                  ? new NotFound({ message: draftGone })
+                  : alreadySent
+              )
             }
+
+            yield* deleteFiles(
+              yield* queries.deleteAttachmentsOfDeletedMessage(row.id)
+            )
+            yield* queries.deleteEmptyThread(
+              deleted.value.threadId,
+              deleted.value.mailbox
+            )
           })
         ),
 

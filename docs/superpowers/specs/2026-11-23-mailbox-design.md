@@ -142,7 +142,7 @@ Mail rows are deleted in four places only, and `deploy` is not one of them:
 1. `mailbox purge <address>`: an archived mailbox and all its mail, from the terminal, after typing the address.
 2. The empty thread and attachment rows of a save that lost a race to a duplicate.
 3. The uploads a draft lets go of.
-4. A discarded draft, only while it is a draft: its attachments and their files, then the message row, then its thread if nothing is left in it.
+4. A discarded draft, only while it is a draft: the message row first (one conditional delete, the commit point, so a send that claims the draft afterwards finds nothing), then its attachment rows and their files, then its thread if nothing is left in it.
 
 The last three only ever delete what was never committed as mail. Config rows (domains, people, access) are deleted when the config says so.
 
@@ -150,7 +150,7 @@ The last three only ever delete what was never committed as mail. Config rows (d
 
 Compose and reply create a `Draft` on the first change and save it as the person types, then send through the `send_email` binding. The sender is an Effect service (`MailSender`) with one Cloudflare implementation, so slice 3 can add another. Outbound messages set `In-Reply-To` and `References` so threads hold together on the other side. `References` carries the first id and the last 10, which RFC 5322 allows, so a long thread cannot make the header too long; it is sent even when the parent has no id. We store the `messageId` that `send()` returns and thread on it. The From address must be an active mailbox the person has access to, and the display name is the person's name. The 25 MiB limit counts attachments at their base64 size (4 bytes for every 3), in the API and in the web app.
 
-A draft can be discarded (`DELETE /api/drafts/:id`) by anyone with access, while it is a draft and the mailbox is active. A draft that was claimed for sending answers `This message was already sent and can no longer be discarded.`
+A draft can be discarded (`DELETE /api/drafts/:id`) by anyone with access, while it is a draft and the mailbox is active. A draft that was claimed for sending answers `This message was already sent and can no longer be discarded.`, and one that was already discarded answers 404 `This draft no longer exists.`
 
 Send claims the draft (draft to queued) with one conditional update, so pressing Send twice sends once. A send can end without knowing whether Cloudflare took the message (a timeout, a network error). The message is then failed and marked uncertain, and Retry asks first: the API answers 409 with `This message may already have been sent. Check with the recipient, then confirm to send it again.` until the retry is confirmed. A definite refusal is retried without asking.
 

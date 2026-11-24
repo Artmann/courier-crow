@@ -63,10 +63,29 @@ export interface DraftContent {
 }
 
 interface SendingQueriesShape {
-  // Deletes the message row of a draft, and then its thread when no message
-  // is left in it. False when the message is not a draft (any more): nothing
-  // is deleted then. See the comment at the top of thread-repository.ts.
-  discardDraft: (id: string) => Effect.Effect<boolean, Failure>
+  // Discarding a draft, in this order (see the comment at the top of
+  // thread-repository.ts): deleteDraft, deleteAttachmentsOfDeletedMessage,
+  // then the files, then deleteEmptyThread.
+  //
+  // Deletes the attachment rows of a message whose row is gone, and gives
+  // their storage keys. Nothing is deleted while the message row exists.
+  deleteAttachmentsOfDeletedMessage: (
+    id: string
+  ) => Effect.Effect<readonly string[], Failure>
+  // Deletes the message row, only while it is a draft. This is the commit
+  // point of a discard: a send that claims the draft afterwards finds nothing.
+  // None when nothing was deleted.
+  deleteDraft: (
+    id: string
+  ) => Effect.Effect<
+    Option.Option<{ mailbox: EmailAddress; threadId: ThreadId }>,
+    Failure
+  >
+  // Deletes the thread when no message is left in it.
+  deleteEmptyThread: (
+    threadId: ThreadId,
+    mailbox: EmailAddress
+  ) => Effect.Effect<void, Failure>
   // Gives the uploaded attachments with these ids that the message may use:
   // the ones in this mailbox that are not on another message.
   findAvailableUploads: (
@@ -89,12 +108,6 @@ interface SendingQueriesShape {
     from: 'draft' | 'failed',
     isConfirmed: boolean
   ) => Effect.Effect<boolean, Failure>
-  // Deletes the attachment rows of a draft, only while it is a draft, and
-  // gives the storage keys of the rows it deleted, for the caller to remove
-  // from the object store.
-  removeDraftAttachments: (
-    id: string
-  ) => Effect.Effect<readonly string[], Failure>
   // Puts exactly these uploads on the draft, taking the new ones and deleting
   // the rows of the others. Both statements act only while the message is
   // still a draft. Gives isApplied false when it is not (a send claimed the
@@ -145,32 +158,42 @@ export class SendingQueries extends Context.Service<
         })
 
         return SendingQueries.of({
-          discardDraft: timed('discardDraft', (id: string) =>
-            Effect.gen(function* () {
-              const deleted = yield* sql<{
-                mailbox_address: string
-                thread_id: string
-              }>`
-                DELETE FROM messages WHERE id = ${id} AND state = 'draft'
-                RETURNING thread_id, mailbox_address
-              `
-              const message = deleted[0]
+          deleteAttachmentsOfDeletedMessage: timed(
+            'deleteAttachmentsOfDeletedMessage',
+            (id: string) =>
+              sql<{ storage_key: string }>`
+                DELETE FROM attachments
+                WHERE message_id = ${id}
+                  AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.id = ${id})
+                RETURNING storage_key
+              `.pipe(Effect.map((rows) => rows.map((row) => row.storage_key)))
+          ),
 
-              if (message === undefined) {
-                return false
-              }
+          deleteDraft: timed('deleteDraft', (id: string) =>
+            sql<{ mailbox_address: string; thread_id: string }>`
+              DELETE FROM messages WHERE id = ${id} AND state = 'draft'
+              RETURNING thread_id, mailbox_address
+            `.pipe(
+              Effect.map((rows) =>
+                Option.map(Option.fromNullishOr(rows[0]), (row) => ({
+                  mailbox: decodeEmailAddress(row.mailbox_address),
+                  threadId: row.thread_id as ThreadId
+                }))
+              )
+            )
+          ),
 
-              yield* sql`
+          deleteEmptyThread: timed(
+            'deleteEmptyThread',
+            (threadId: ThreadId, mailbox: EmailAddress) =>
+              sql`
                 DELETE FROM threads
-                WHERE id = ${message.thread_id}
-                  AND mailbox_address = ${message.mailbox_address}
+                WHERE id = ${threadId}
+                  AND mailbox_address = ${mailbox}
                   AND NOT EXISTS (
                     SELECT 1 FROM messages WHERE messages.thread_id = threads.id
                   )
-              `
-
-              return true
-            })
+              `.pipe(Effect.asVoid)
           ),
 
           findAvailableUploads: timed(
@@ -280,18 +303,6 @@ export class SendingQueries extends Context.Service<
                   AND sequence > (SELECT sequence FROM messages WHERE id = ${id})
                 LIMIT 1
               `.pipe(Effect.map((rows) => rows.length > 0))
-          ),
-
-          removeDraftAttachments: timed('removeDraftAttachments', (id: string) =>
-            sql<{ storage_key: string }>`
-              DELETE FROM attachments
-              WHERE message_id = ${id}
-                AND EXISTS (
-                  SELECT 1 FROM messages
-                  WHERE messages.id = ${id} AND messages.state = 'draft'
-                )
-              RETURNING storage_key
-            `.pipe(Effect.map((rows) => rows.map((row) => row.storage_key)))
           ),
 
           replaceDraftAttachments: timed(
