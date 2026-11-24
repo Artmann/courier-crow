@@ -22,18 +22,29 @@ const defaultLimit = Math.floor(
 
 // Run by the daily Cron Trigger. Writes the party rows of each message again
 // from its stored row and updates its thread, so the thread moves up, the
-// counts are set and the contact appears.
+// counts are set and the contact appears. A message that fails is logged and
+// left for the next day; the ones after it are still finished.
 export function finishInterruptedSaves(options: { limit?: number } = {}) {
   return Effect.gen(function* () {
     const threads = yield* ThreadRepository
     const now = yield* Clock.currentTimeMillis
     const before = new Date(now - unfinishedAfterMilliseconds).toISOString()
     const ids = yield* threads.findInterruptedSaves(before, options.limit ?? defaultLimit)
+    let failedSaves = 0
 
     for (const id of ids) {
-      yield* threads.finishInterruptedSave(id)
+      yield* threads.finishInterruptedSave(id).pipe(
+        Effect.catchCause((cause) => {
+          failedSaves += 1
+
+          return Effect.logWarning(
+            'The save of a message could not be finished. It is tried again tomorrow.',
+            { cause, id }
+          )
+        })
+      )
     }
 
-    return { finishedSaves: ids.length }
+    return { failedSaves, finishedSaves: ids.length - failedSaves }
   })
 }

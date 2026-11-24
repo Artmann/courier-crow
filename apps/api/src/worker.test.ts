@@ -476,7 +476,7 @@ test('the scheduled run expires app bodies even when the sweep fails, and then f
         ['Removed 0 left-over series steps and 0 stored files.'],
         ['Finished 0 series enrolments that had no step left.'],
         ['Removed 0 contact rows of mail that was never saved.'],
-        ['Finished the saves of 0 messages that stopped halfway.']
+        ['Finished the saves of 0 messages that stopped halfway. 0 failed and are tried again tomorrow.']
       ],
       outcome: 'failed'
     })
@@ -663,7 +663,7 @@ test('the scheduled run sweeps abandoned uploads and logs how many', async () =>
         ['Removed 0 left-over series steps and 0 stored files.'],
         ['Finished 0 series enrolments that had no step left.'],
         ['Removed 0 contact rows of mail that was never saved.'],
-        ['Finished the saves of 0 messages that stopped halfway.']
+        ['Finished the saves of 0 messages that stopped halfway. 0 failed and are tried again tomorrow.']
       ],
       swept: ['attachments/hello@acme.dev/uploads/old']
     })

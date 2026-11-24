@@ -67,7 +67,8 @@ import type {
 // daily scheduled run, at most 105 a day, what fits in its share of D1's
 // queries (maintenance/finish-interrupted-saves.ts). That repairs
 // a save that died after step 5, the outcome of a send included, which
-// nothing retries.
+// nothing retries. A message whose repair fails is logged and tried again
+// the next day; it does not stop the ones after it.
 //
 // Mail rows are deleted in six places only. Purge deletes an archived
 // mailbox and all its mail, from the terminal, after a typed confirmation.

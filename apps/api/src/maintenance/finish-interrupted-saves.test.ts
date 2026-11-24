@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { EmailAddress } from '@mailbox/core'
 import type { MessageId, ThreadId } from '@mailbox/core'
-import { Effect, Layer, Option, Schema } from 'effect'
+import { Effect, Layer, Logger, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 import { TestClock } from 'effect/testing'
 
@@ -129,7 +129,7 @@ test('finishes the save of mail that stopped after its message row, once it is a
 
   expect(result).toEqual({
     contact: Option.some({ lastSentAt: '2026-01-02T00:00:00.000Z', sentCount: 2 }),
-    first: { finishedSaves: 1 },
+    first: { failedSaves: 0, finishedSaves: 1 },
     messages: [
       { id: 'draft-1', thread_updated: 1 },
       { id: 'draft-2', thread_updated: 1 }
@@ -138,13 +138,97 @@ test('finishes the save of mail that stopped after its message row, once it is a
       { counts: 1, message_id: 'draft-1', sent_or_received_at: '2026-01-02T00:00:00.000Z' },
       { counts: 1, message_id: 'draft-2', sent_or_received_at: '2026-01-02T00:00:00.000Z' }
     ],
-    second: { finishedSaves: 1 },
-    third: { finishedSaves: 0 },
+    second: { failedSaves: 0, finishedSaves: 1 },
+    third: { failedSaves: 0, finishedSaves: 0 },
     threads: [
       { id: 'thread-1', last_message_at: '2026-01-02T00:00:00.000Z' },
       { id: 'thread-2', last_message_at: '2026-01-02T00:00:00.000Z' }
     ],
-    tooRecent: { finishedSaves: 0 }
+    tooRecent: { failedSaves: 0, finishedSaves: 0 }
+  })
+})
+
+const receivedMessage = {
+  cc: [],
+  from: { address: stripe, name: 'Stripe' },
+  html: null,
+  isParsed: true,
+  mailbox: hello,
+  receivedAt: new Date(Date.UTC(2026, 0, 1)),
+  state: 'received' as const,
+  subject: 'Hello',
+  text: 'Hi',
+  to: [hello]
+}
+
+test('a message that fails is logged and skipped, and the ones after it are finished', async () => {
+  const logged: unknown[] = []
+  const recording = Logger.layer([Logger.make(({ message }) => logged.push(message))])
+  const result = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const repository = yield* ThreadRepository
+        const sql = yield* SqlClient
+
+        yield* seedExampleDirectory
+        yield* TestClock.setTime(Date.UTC(2026, 0, 1))
+        // Three saves stop after their message row.
+        yield* sql.unsafe(`
+          CREATE TRIGGER broken_threads BEFORE UPDATE ON threads BEGIN
+            SELECT RAISE(ABORT, 'The database went away.');
+          END
+        `)
+
+        for (const number of [1, 2, 3]) {
+          yield* Effect.flip(
+            repository.saveMessage(
+              {
+                ...receivedMessage,
+                id: `message-${number}` as MessageId,
+                threadId: `thread-${number}` as ThreadId
+              },
+              { ...details, createdBy: null }
+            )
+          )
+        }
+
+        yield* sql.unsafe('DROP TRIGGER broken_threads')
+        // The first one keeps failing.
+        yield* sql.unsafe(`
+          CREATE TRIGGER broken_first BEFORE INSERT ON message_parties
+          WHEN new.message_id = 'message-1' BEGIN
+            SELECT RAISE(ABORT, 'The database went away.');
+          END
+        `)
+        yield* sql`DELETE FROM message_parties`
+
+        yield* TestClock.setTime(Date.UTC(2026, 0, 1, 2))
+
+        return {
+          first: yield* finishInterruptedSaves(),
+          messages: yield* sql<{ id: string; thread_updated: number }>`
+            SELECT id, thread_updated FROM messages ORDER BY id
+          `,
+          second: yield* finishInterruptedSaves()
+        }
+      }).pipe(
+        Effect.provide(Layer.mergeAll(layer, TestClock.layer(), recording))
+      )
+    )
+  )
+
+  expect(logged.map((message) => (Array.isArray(message) ? message[0] : message))).toEqual([
+    'The save of a message could not be finished. It is tried again tomorrow.',
+    'The save of a message could not be finished. It is tried again tomorrow.'
+  ])
+  expect(result).toEqual({
+    first: { failedSaves: 1, finishedSaves: 2 },
+    messages: [
+      { id: 'message-1', thread_updated: 0 },
+      { id: 'message-2', thread_updated: 1 },
+      { id: 'message-3', thread_updated: 1 }
+    ],
+    second: { failedSaves: 1, finishedSaves: 0 }
   })
 })
 
@@ -215,7 +299,7 @@ test('takes the party rows from the stored message, and none for a sender that s
   )
 
   expect(result).toEqual({
-    finished: { finishedSaves: 2 },
+    finished: { failedSaves: 0, finishedSaves: 2 },
     messages: [
       { id: 'message-1', thread_updated: 1 },
       { id: 'message-2', thread_updated: 1 }

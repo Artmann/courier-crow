@@ -460,7 +460,9 @@ export function createWorker(layers: WorkerLayers) {
           run: async () => {
             const finished = await runtime.runPromise(finishInterruptedSaves())
 
-            console.log(`Finished the saves of ${finished.finishedSaves} messages that stopped halfway.`)
+            console.log(
+              `Finished the saves of ${finished.finishedSaves} messages that stopped halfway. ${finished.failedSaves} failed and are tried again tomorrow.`
+            )
           }
         }
       ])
