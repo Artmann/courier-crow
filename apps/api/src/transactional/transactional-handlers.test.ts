@@ -251,6 +251,21 @@ test('an app sends a message: the row, the stored bodies and the mail', async ()
   })
 })
 
+test('an address that unsubscribed from the series of the app still gets its transactional mail', async () => {
+  const { rows, send, sent, sql } = await setup()
+
+  await sql((client) =>
+    client`
+      INSERT INTO suppressions (app_name, address, reason, created_at)
+      VALUES ('shop', 'kim@example.com', 'unsubscribed', '2026-11-01T00:00:00.000Z')
+    `
+  )
+
+  expect(await send(welcome)).toEqual({ body: sentResult, status: 200 })
+  expect<unknown>((await sent()).map((mail) => mail.to)).toEqual([['kim@example.com']])
+  expect((await rows()).map((row) => row.state)).toEqual(['sent'])
+})
+
 test('control characters leave the subject and the template name, and a missing template name is unnamed', async () => {
   const { rows, send, sent } = await setup()
   const { templateName: _templateName, ...withoutName } = welcome
