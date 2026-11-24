@@ -61,6 +61,10 @@ export type ContactFilter =
   | { _tag: 'waiting'; lastSentBefore: string }
 
 export interface ContactQuery {
+  // Only mail sent or received at or before this time counts. The export
+  // sets it to its start, so mail that comes in while it runs does not move
+  // a contact between its pages. Missing: all mail.
+  asOf?: string
   cursor: string | null
   filter: ContactFilter
   mailbox: EmailAddress
@@ -126,8 +130,13 @@ function escapeLike(value: string): string {
 
 // The party rows that count, of one mailbox, ranked per address: the first
 // mail first, and the latest mail with a name first. Ties in time go by
-// message id.
-function rankedParties(sql: SqlClient, mailbox: EmailAddress, address: EmailAddress | null) {
+// message id. With asOf, only the rows at or before it.
+function rankedParties(
+  sql: SqlClient,
+  mailbox: EmailAddress,
+  address: EmailAddress | null,
+  asOf: string | null = null
+) {
   return sql`
     SELECT
       address,
@@ -146,6 +155,7 @@ function rankedParties(sql: SqlClient, mailbox: EmailAddress, address: EmailAddr
     WHERE mailbox_address = ${mailbox}
       AND counts = 1
       AND ${address === null ? sql`1 = 1` : sql`address = ${address}`}
+      AND ${asOf === null ? sql`1 = 1` : sql`sent_or_received_at <= ${asOf}`}
       AND ${isOutsideAddress(sql, sql.literal('address'))}
   `
 }
@@ -154,13 +164,14 @@ function selectContacts(
   sql: SqlClient,
   options: {
     address: EmailAddress | null
+    asOf?: string | undefined
     conditions: readonly Fragment[]
     limit: number
     mailbox: EmailAddress
   }
 ) {
   return sql<ContactRow>`
-    WITH ranked AS (${rankedParties(sql, options.mailbox, options.address)}),
+    WITH ranked AS (${rankedParties(sql, options.mailbox, options.address, options.asOf ?? null)}),
     contacts AS (
       SELECT
         ranked.address AS address,
@@ -251,6 +262,7 @@ export function listContactsStatement(
 
   return selectContacts(sql, {
     address: null,
+    asOf: query.asOf,
     conditions,
     limit: size + 1,
     mailbox: query.mailbox
@@ -326,6 +338,7 @@ export class ContactQueries extends Context.Service<
               sql<{ count: number }>`
                 SELECT count(*) AS count FROM (${selectContacts(sql, {
                   address: null,
+                  asOf: query.asOf,
                   conditions: conditionsOf(sql, query),
                   limit,
                   mailbox: query.mailbox

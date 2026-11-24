@@ -158,7 +158,13 @@ export const ContactsHandlers = HttpApiBuilder.group(
         answerFailures(
           Effect.gen(function* () {
             const { mailbox } = yield* openMailbox(params.address)
+            // The export is taken as of this moment: the count and every
+            // page leave out mail that comes in while it runs, so no contact
+            // is skipped or repeated and the list cannot grow past the
+            // limit it was checked against.
+            const asOf = new Date(yield* Clock.currentTimeMillis).toISOString()
             const exported = {
+              asOf,
               filter: yield* readFilter(query),
               mailbox,
               search: readSearch(query.search)

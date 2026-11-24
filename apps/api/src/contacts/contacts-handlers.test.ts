@@ -443,6 +443,73 @@ test('an export over several pages has every contact once, the latest mail first
   })
 })
 
+test('an export is taken as of its start: mail that comes in while it runs neither skips nor repeats a contact', async () => {
+  const { request, sql } = await setupOutreach()
+  const addParty = (messageId: string, address: string, at: string) =>
+    sql((client) => client`
+      INSERT INTO message_parties (
+        message_id, mailbox_address, address, name, direction, sent_or_received_at, counts
+      ) VALUES (${messageId}, 'hello@acme.dev', ${address}, NULL, 'from', ${at}, 1)
+    `)
+
+  // 1,201 received messages from different addresses, a minute apart.
+  await sql((client) => client`
+    WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 1201)
+    INSERT INTO message_parties (
+      message_id, mailbox_address, address, name, direction, sent_or_received_at, counts
+    )
+    SELECT 'm' || n, 'hello@acme.dev', 'p' || n || '@outside.com', NULL, 'from',
+      strftime('%Y-%m-%dT%H:%M:%fZ', '2026-01-01', '+' || n || ' minutes'), 1
+    FROM numbers
+  `)
+
+  const response = await request(chris, 'GET', '/api/mailboxes/hello@acme.dev/contacts.csv')
+  const reader = (response.body as ReadableStream<Uint8Array>).getReader()
+  const chunks: Uint8Array[] = []
+
+  // The header, then the first page of 500.
+  for (const _ of [1, 2]) {
+    const { value } = await reader.read()
+
+    chunks.push(value ?? new Uint8Array())
+  }
+
+  // While the download runs: the oldest contact, not exported yet, and one
+  // that is, get new mail; a new address writes for the first time.
+  const later = new Date(Date.now() + 60_000).toISOString()
+
+  await addParty('late-1', 'p1@outside.com', later)
+  await addParty('late-2', 'p1201@outside.com', later)
+  await addParty('late-3', 'new@outside.com', later)
+
+  for (;;) {
+    const { done, value } = await reader.read()
+
+    if (done) {
+      break
+    }
+
+    chunks.push(value)
+  }
+
+  const text = chunks.map((chunk) => new TextDecoder().decode(chunk)).join('')
+  const addresses = text.split('\r\n').slice(1, -1).map((line) => line.split(',')[0])
+
+  expect({
+    count: addresses.length,
+    distinct: new Set(addresses).size,
+    first: addresses[0],
+    hasNew: addresses.includes('new@outside.com'),
+    last: addresses.at(-1)
+  }).toEqual({
+    count: 1201,
+    distinct: 1201,
+    first: 'p1201@outside.com',
+    hasNew: false,
+    last: 'p1@outside.com'
+  })
+})
+
 test('an export of more than 10,000 contacts is refused', async () => {
   const { request, sql } = await setupOutreach()
 
