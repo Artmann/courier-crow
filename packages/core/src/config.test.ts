@@ -450,6 +450,52 @@ describe('validateMailConfig', () => {
     }
   )
 
+  test('refuses names and keys that are too long, and addresses longer than 254 characters', async () => {
+    const long = (length: number) => 'a'.repeat(length)
+    const longDomain = `${'d'.repeat(60)}.${'d'.repeat(60)}.${'d'.repeat(60)}.${'d'.repeat(60)}.dev`
+    const app = { domain: 'acme.dev', senders: ['no-reply'], viewers: [] }
+
+    expect([
+      await failureMessage({
+        ...exampleConfig,
+        domains: { 'acme.dev': { mailboxes: { [long(65)]: { people: ['chris'] } } } }
+      }),
+      await failureMessage({ ...exampleConfig, apps: { shop: { ...app, senders: [long(65)] } } }),
+      await failureMessage({
+        ...exampleConfig,
+        people: { ...exampleConfig.people, [long(101)]: { email: 'kim@example.com', name: 'Kim' } }
+      }),
+      await failureMessage({
+        ...exampleConfig,
+        domains: { [longDomain]: { mailboxes: { [long(40)]: { people: ['chris'] } } } }
+      }),
+      await failureMessage({
+        ...exampleConfig,
+        apps: { shop: { ...app, domain: longDomain, senders: [long(40)] } },
+        domains: { ...exampleConfig.domains, [longDomain]: { mailboxes: {} } }
+      })
+    ]).toEqual([
+      `Mailbox name "${long(65)}" on acme.dev is longer than 64 characters. Shorten it.`,
+      `Sender "${long(65)}" of app shop is longer than 64 characters. Shorten it.`,
+      `The name "${long(101)}" under people is longer than 100 characters. Shorten it.`,
+      `The address ${long(40)}@${longDomain} is longer than 254 characters. Use a shorter name or domain.`,
+      `The address ${long(40)}@${longDomain} is longer than 254 characters. Use a shorter name or domain.`
+    ])
+    // At the limits it is taken.
+    expect(
+      (
+        await Effect.runPromise(
+          Effect.result(
+            validateMailConfig({
+              ...exampleConfig,
+              domains: { 'acme.dev': { mailboxes: { [long(64)]: { people: ['chris'] } } } }
+            })
+          )
+        )
+      )._tag
+    ).toEqual('Success')
+  })
+
   test('refuses a literal __proto__ key in every record, which would otherwise vanish', async () => {
     const message = '"__proto__" cannot be used as a name in mail.config.ts. Choose another name.'
     const app = { domain: 'acme.dev', senders: ['no-reply'], viewers: [] }

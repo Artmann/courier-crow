@@ -12,6 +12,20 @@ const reservedKeys = new Set(['__proto__', 'constructor', 'prototype'])
 // The API refuses a longer app name in a change list too.
 const maxAppNameLength = 100
 const maxPersonNameLength = 100
+// The keys of people, like app names.
+const maxKeyLength = 100
+// RFC 5321: a local part is at most 64 characters, an address at most 254.
+const maxLocalPartLength = 64
+const maxAddressLength = 254
+
+// Checked here, so building the address later never fails.
+function addressTooLong(localPart: string, domain: string): string | undefined {
+  const address = `${localPart}@${domain}`
+
+  return address.length > maxAddressLength
+    ? `The address ${address} is longer than ${maxAddressLength} characters. Use a shorter name or domain.`
+    : undefined
+}
 
 // Control characters, and the line and paragraph separators.
 const lineBreakPattern = /[\p{Cc}\p{Zl}\p{Zp}]/u
@@ -302,6 +316,10 @@ function findProblem(config: MailConfig): string | undefined {
 
   // The name is the sender name on mail, a header of one line.
   for (const [key, person] of Object.entries(config.people)) {
+    if (key.length > maxKeyLength) {
+      return `The name "${key}" under people is longer than ${maxKeyLength} characters. Shorten it.`
+    }
+
     if (person.name.trim() === '') {
       return `Person "${key}" needs a name, for example name: 'Chris'.`
     }
@@ -323,6 +341,16 @@ function findProblem(config: MailConfig): string | undefined {
 
       if (!isWellFormed(name)) {
         return `Mailbox name "${name}" on ${domain} is not valid. ${badEnds}`
+      }
+
+      if (name.length > maxLocalPartLength) {
+        return `Mailbox name "${name}" on ${domain} is longer than ${maxLocalPartLength} characters. Shorten it.`
+      }
+
+      const tooLong = addressTooLong(name, domain)
+
+      if (tooLong !== undefined) {
+        return tooLong
       }
 
       const seen = new Set<string>()
@@ -385,6 +413,16 @@ function findAppProblem(config: MailConfig): string | undefined {
 
       if (!isWellFormed(sender)) {
         return `Sender "${sender}" of app ${name} is not valid. ${badEnds}`
+      }
+
+      if (sender.length > maxLocalPartLength) {
+        return `Sender "${sender}" of app ${name} is longer than ${maxLocalPartLength} characters. Shorten it.`
+      }
+
+      const tooLong = addressTooLong(sender, app.domain)
+
+      if (tooLong !== undefined) {
+        return tooLong
       }
     }
 
