@@ -784,7 +784,7 @@ test('an attachment whose stored file is gone is a 404', async () => {
 
   await run(
     Effect.gen(function* () {
-      yield* (yield* RawMailStore).deleteByPrefix('attachments/')
+      yield* (yield* RawMailStore).deleteByPrefix('attachments/', 1000)
     })
   )
 
@@ -929,7 +929,7 @@ test('a raw message whose stored file is gone is a 404', async () => {
 
   await run(
     Effect.gen(function* () {
-      yield* (yield* RawMailStore).deleteByPrefix('raw/')
+      yield* (yield* RawMailStore).deleteByPrefix('raw/', 1000)
     })
   )
 

@@ -164,6 +164,61 @@ test('purges rows and objects of one mailbox only', async () => {
   })
 })
 
+test('a purge deletes at most 1000 objects per prefix in one call and is not finished while any remain', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const store = yield* RawMailStore
+      const count = (prefix: string) =>
+        Effect.gen(function* () {
+          let found = 0
+
+          for (let number = 0; number < 1500; number += 1) {
+            if (Option.isSome(yield* store.get(`${prefix}${number}`))) {
+              found += 1
+            }
+          }
+
+          return found
+        })
+
+      yield* setUp
+
+      for (let number = 0; number < 1500; number += 1) {
+        yield* store.put(`raw/billing@acme.dev/extra-${number}`, new Uint8Array([1]))
+      }
+
+      const first = yield* purgeMailboxAndMail(billing)
+      const afterFirst = yield* count('raw/billing@acme.dev/extra-')
+      const second = yield* purgeMailboxAndMail(billing)
+
+      return {
+        afterFirst,
+        afterSecond: yield* count('raw/billing@acme.dev/extra-'),
+        first,
+        remaining: yield* inspect,
+        second
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    afterFirst: 501,
+    afterSecond: 0,
+    first: { deletedMessages: 0, isFinished: false },
+    remaining: {
+      mailboxes: [{ address: 'hello@acme.dev' }],
+      messages: [{ id: 'message-2' }],
+      objects: [
+        'raw/hello@acme.dev/1.eml',
+        'raw/billing@acme.dev.evil.com/1.eml',
+        'raw/xbilling@acme.dev/1.eml',
+        'attachments/xbilling@acme.dev/1/0'
+      ]
+    },
+    second: { deletedMessages: 1, isFinished: true }
+  })
+})
+
 test('a purge never touches the stored mail of apps, even on the same domain', async () => {
   const keys = [
     'transactional/acme.dev/1.html',

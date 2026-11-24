@@ -51,7 +51,8 @@ test('deleteByPrefix deletes only keys under the prefix', async () => {
         yield* store.put(key, encode(key))
       }
 
-      yield* store.deleteByPrefix('raw/hello@acme.dev/')
+      const first = yield* store.deleteByPrefix('raw/hello@acme.dev/', 1)
+      const second = yield* store.deleteByPrefix('raw/hello@acme.dev/', 1)
 
       const found: Record<string, boolean> = {}
 
@@ -59,15 +60,18 @@ test('deleteByPrefix deletes only keys under the prefix', async () => {
         found[key] = Option.isSome(yield* store.get(key))
       }
 
-      return found
+      return { found, steps: [first, second] }
     })
   )
 
   expect<unknown>(result).toEqual({
-    'raw/hello@acme.dev/1': false,
-    'raw/hello@acme.dev/2': false,
-    'raw/hello@acme.dev.evil.com/1': true,
-    'raw/xhello@acme.dev/1': true
+    found: {
+      'raw/hello@acme.dev/1': false,
+      'raw/hello@acme.dev/2': false,
+      'raw/hello@acme.dev.evil.com/1': true,
+      'raw/xhello@acme.dev/1': true
+    },
+    steps: [{ isDone: false }, { isDone: true }]
   })
 })
 

@@ -16,6 +16,9 @@ import type { StorageError } from '../storage/raw-mail-store'
 // the CLI makes them until the purge is finished.
 const defaultMaxStatements = 20
 
+// How many stored objects of one prefix one call deletes.
+const maxObjectsPerPrefix = 1000
+
 // In order: the mailbox is marked purging (from then on it is never restored
 // and receives nothing), the stored mail is deleted, then the rows in chunks,
 // the mailbox row last. Whatever step fails, the mailbox is still there,
@@ -40,8 +43,18 @@ export function purgeMailboxAndMail(
     const maxStatements = options.maxStatements ?? defaultMaxStatements
 
     yield* directory.startPurge(address)
-    yield* store.deleteByPrefix(`raw/${address}/`)
-    yield* store.deleteByPrefix(`attachments/${address}/`)
+
+    // At most 1000 objects per prefix per call. While objects are left, the
+    // call ends unfinished and the rows wait: the CLI calls again.
+    const raw = yield* store.deleteByPrefix(`raw/${address}/`, maxObjectsPerPrefix)
+    const attachments = yield* store.deleteByPrefix(
+      `attachments/${address}/`,
+      maxObjectsPerPrefix
+    )
+
+    if (!raw.isDone || !attachments.isDone) {
+      return { deletedMessages: 0, isFinished: false }
+    }
 
     let deletedMessages = 0
 

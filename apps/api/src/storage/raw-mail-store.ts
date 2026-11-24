@@ -8,9 +8,13 @@ export class StorageError extends Schema.TaggedError<StorageError>()(
 
 interface RawMailStoreShape {
   delete: (keys: readonly string[]) => Effect.Effect<void, StorageError>
-  // Deletes every object whose key starts with the prefix. Callers end the
-  // prefix with "/" so one mailbox never matches another.
-  deleteByPrefix: (prefix: string) => Effect.Effect<void, StorageError>
+  // Deletes at most `limit` objects whose key starts with the prefix, and
+  // says whether none is left. Callers end the prefix with "/" so one
+  // mailbox never matches another, and call again until it is done.
+  deleteByPrefix: (
+    prefix: string,
+    limit: number
+  ) => Effect.Effect<{ isDone: boolean }, StorageError>
   get: (
     key: string
   ) => Effect.Effect<Option.Option<ReadableStream>, StorageError>
@@ -37,13 +41,17 @@ export const RawMailStoreMemory: Layer.Layer<RawMailStore> = Layer.sync(
           }
         }),
 
-      deleteByPrefix: (prefix) =>
+      deleteByPrefix: (prefix, limit) =>
         Effect.sync(() => {
-          for (const key of [...objects.keys()]) {
-            if (key.startsWith(prefix)) {
-              objects.delete(key)
-            }
+          const matching = [...objects.keys()].filter((key) =>
+            key.startsWith(prefix)
+          )
+
+          for (const key of matching.slice(0, limit)) {
+            objects.delete(key)
           }
+
+          return { isDone: matching.length <= limit }
         }),
 
       get: (key) =>
@@ -105,34 +113,28 @@ export const RawMailStoreR2 = (bucket: R2Bucket): Layer.Layer<RawMailStore> =>
           { discard: true }
         ),
 
-      deleteByPrefix: (prefix) =>
+      // One list of at most `limit` keys (R2 lists at most 1000), and one
+      // delete of them. The next call lists from the start again: what this
+      // one deleted is gone.
+      deleteByPrefix: (prefix, limit) =>
         Effect.gen(function* () {
-          let cursor: string | undefined = undefined
-          let isDone = false
+          const page = yield* guarded('list messages', async () => {
+            const listed = await bucket.list({
+              limit: Math.min(limit, deleteBatchSize),
+              prefix
+            })
 
-          while (!isDone) {
-            const page: { cursor?: string; keys: string[]; truncated: boolean } =
-              yield* guarded('list messages', async () => {
-                const listed = await bucket.list({
-                  ...(cursor === undefined ? {} : { cursor }),
-                  limit: deleteBatchSize,
-                  prefix
-                })
-
-                return {
-                  ...(listed.truncated ? { cursor: listed.cursor } : {}),
-                  keys: listed.objects.map((object) => object.key),
-                  truncated: listed.truncated
-                }
-              })
-
-            if (page.keys.length > 0) {
-              yield* guarded('delete messages', () => bucket.delete(page.keys))
+            return {
+              keys: listed.objects.map((object) => object.key),
+              truncated: listed.truncated
             }
+          })
 
-            cursor = page.cursor
-            isDone = !page.truncated
+          if (page.keys.length > 0) {
+            yield* guarded('delete messages', () => bucket.delete(page.keys))
           }
+
+          return { isDone: !page.truncated }
         }),
 
       get: (key) =>

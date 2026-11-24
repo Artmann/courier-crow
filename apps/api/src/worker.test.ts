@@ -306,7 +306,7 @@ test('an ordinary storage failure while handling a message keeps the mail runtim
     RawMailStore,
     RawMailStore.of({
       delete: () => Effect.void,
-      deleteByPrefix: () => Effect.void,
+      deleteByPrefix: () => Effect.succeed({ isDone: true }),
       get: () => Effect.succeed(Option.none()),
       put: () =>
         Effect.fail(new StorageError({ message: 'The store is down.' }))
@@ -384,7 +384,7 @@ test('the scheduled run sweeps abandoned uploads and logs how many', async () =>
         Effect.sync(() => {
           swept = keys
         }),
-      deleteByPrefix: () => Effect.void,
+      deleteByPrefix: () => Effect.succeed({ isDone: true }),
       get: () => Effect.succeed(Option.none()),
       put: () => Effect.void
     })
