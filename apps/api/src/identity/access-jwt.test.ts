@@ -1,8 +1,11 @@
 import { expect, test } from 'bun:test'
-import { Cause, Effect, Exit, Fiber, Layer, Logger } from 'effect'
+import { DomainName } from '@mailbox/core'
+import { Cause, Effect, Exit, Fiber, Layer, Logger, Schema } from 'effect'
 import { HttpServerRequest } from 'effect/http'
 import { TestClock } from 'effect/testing'
 
+import { DirectoryRepository } from '../database/directory-repository'
+import { TestDatabase } from '../database/test-database'
 import { AccessKeys, AccessKeysUnavailable, IdentityAccessWithKeys } from './access-jwt'
 import type { AccessKey } from './access-jwt'
 import { Identity } from './identity'
@@ -67,11 +70,32 @@ async function sign(
   return `${data}.${base64Url(new Uint8Array(signature))}`
 }
 
+const acme = Schema.decodeUnknownSync(DomainName)('acme.dev')
+
+// A directory with two apps: shop, and clash, whose client id is the deploy
+// command's.
+const withApps = Layer.effectDiscard(
+  Effect.gen(function* () {
+    yield* (yield* DirectoryRepository).applyChanges([
+      { _tag: 'AddDomain', domain: acme },
+      { _tag: 'AddApp', domain: acme, name: 'clash' },
+      { _tag: 'AddApp', domain: acme, name: 'shop' },
+      { _tag: 'SetAppClient', clientId: settings.deployClientId, name: 'clash' },
+      { _tag: 'SetAppClient', clientId: 'shop-client.access', name: 'shop' }
+    ])
+  })
+).pipe(
+  Layer.provideMerge(DirectoryRepository.layer),
+  Layer.provide(TestDatabase),
+  Layer.orDie
+)
+
 function identify(
   token: string | null,
   keys: () => readonly AccessKey[] = () => [signing.publicKey]
 ) {
   const layer = IdentityAccessWithKeys(settings).pipe(
+    Layer.provide(withApps),
     Layer.provide(
       Layer.succeed(
         AccessKeys,
@@ -193,6 +217,34 @@ test('the service token of the deploy command is the deploy client', async () =>
   })
 })
 
+test('the service token of an app is that sending app', async () => {
+  const token = await sign({
+    aud: [settings.audience],
+    common_name: 'shop-client.access',
+    exp: nowInSeconds + 600,
+    iss: issuer
+  })
+
+  expect<unknown>(await identify(token)).toEqual({
+    _tag: 'Success',
+    success: { _tag: 'SendingApp', name: 'shop' }
+  })
+})
+
+test('the deploy client id wins over an app with the same client id', async () => {
+  const token = await sign({
+    aud: [settings.audience],
+    common_name: settings.deployClientId,
+    exp: nowInSeconds + 600,
+    iss: issuer
+  })
+
+  expect<unknown>(await identify(token)).toEqual({
+    _tag: 'Success',
+    success: { _tag: 'DeployClient' }
+  })
+})
+
 test('the service token of another client is not signed in', async () => {
   const token = await sign({
     aud: [settings.audience],
@@ -236,6 +288,7 @@ test('an unknown key id after the second load is not signed in', async () => {
 test('keys are loaded once for many requests', async () => {
   let loads = 0
   const layer = IdentityAccessWithKeys(settings).pipe(
+    Layer.provide(withApps),
     Layer.provide(
       Layer.succeed(
         AccessKeys,
@@ -287,6 +340,7 @@ test('at most ten keys are kept', async () => {
 
 test('keys that cannot be loaded end as a failure of ours, not as not signed in', async () => {
   const layer = IdentityAccessWithKeys(settings).pipe(
+    Layer.provide(withApps),
     Layer.provide(
       Layer.succeed(
         AccessKeys,
@@ -364,6 +418,7 @@ test('a token with both an email and a client id is not signed in', async () => 
 // Several requests against one identity, on a clock the test moves.
 function session(fetch: () => Effect.Effect<readonly AccessKey[], AccessKeysUnavailable>) {
   const layer = IdentityAccessWithKeys(settings).pipe(
+    Layer.provide(withApps),
     Layer.provide(
       Layer.succeed(AccessKeys, AccessKeys.of({ fetch }))
     )

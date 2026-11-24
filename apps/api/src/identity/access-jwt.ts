@@ -9,6 +9,7 @@ import {
   Semaphore
 } from 'effect'
 
+import { DirectoryRepository } from '../database/directory-repository'
 import { notSignedInMessage, NotSignedIn } from '../http-errors'
 import { Identity } from './identity'
 import type { Caller } from './identity'
@@ -16,7 +17,8 @@ import type { Caller } from './identity'
 // Cloudflare Access puts a signed token (a JWT) in the Cf-Access-Jwt-Assertion
 // header of every request that passes the Access policy. A person's token has
 // an email claim. A service token's has no email and carries the client id in
-// common_name. The signing keys are published at
+// common_name: the deploy command's client id first, then the client ids of
+// apps. The signing keys are published at
 // https://<team domain>/cdn-cgi/access/certs.
 
 export interface AccessSettings {
@@ -162,11 +164,12 @@ type SigningKeys = ReadonlyMap<string, CryptoKey>
 // the token ends as NotSignedIn.
 export const IdentityAccessWithKeys = (
   settings: AccessSettings
-): Layer.Layer<Identity, never, AccessKeys> =>
+): Layer.Layer<Identity, never, AccessKeys | DirectoryRepository> =>
   Layer.effect(
     Identity,
     Effect.gen(function* () {
       const accessKeys = yield* AccessKeys
+      const directory = yield* DirectoryRepository
 
       // The keys (at most ten) live here, in this layer. A new set replaces
       // the old one only after a fetch succeeded, so a failed fetch never
@@ -386,6 +389,21 @@ export const IdentityAccessWithKeys = (
               return { _tag: 'DeployClient' } satisfies Caller
             }
 
+            if (clientId === undefined || clientId === '') {
+              return yield* notSignedIn
+            }
+
+            // Looked up on every request, so a removed app or a rotated
+            // secret stops working at once. A database that does not answer
+            // is our problem, not the caller's: it ends as a defect.
+            const app = yield* directory
+              .findAppByClientId(clientId)
+              .pipe(Effect.orDie)
+
+            if (Option.isSome(app)) {
+              return { _tag: 'SendingApp', name: app.value.name } satisfies Caller
+            }
+
             return yield* notSignedIn
           })
       })
@@ -394,7 +412,7 @@ export const IdentityAccessWithKeys = (
 
 export const IdentityAccess = (
   settings: AccessSettings
-): Layer.Layer<Identity> =>
+): Layer.Layer<Identity, never, DirectoryRepository> =>
   IdentityAccessWithKeys(settings).pipe(
     Layer.provide(AccessKeysFetch(settings.teamDomain))
   )

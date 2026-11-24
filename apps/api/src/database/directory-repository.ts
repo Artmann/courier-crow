@@ -51,6 +51,10 @@ interface DirectoryRepositoryShape {
     Option.Option<{ address: EmailAddress }>,
     DatabaseTimeout | SqlError
   >
+  // The app whose service token has this client id. One indexed query.
+  findAppByClientId: (
+    clientId: string
+  ) => Effect.Effect<Option.Option<{ name: string }>, DatabaseTimeout | SqlError>
   findMailbox: (
     address: EmailAddress
   ) => Effect.Effect<
@@ -341,6 +345,18 @@ export class DirectoryRepository extends Context.Service<
                   ? Option.none()
                   : Option.some({ address: decodeEmailAddress(row.address) })
               })
+            )
+          ),
+
+          findAppByClientId: timed('findAppByClientId', (clientId: string) =>
+            sql<{ name: string }>`
+              SELECT name FROM apps WHERE client_id = ${clientId}
+            `.pipe(
+              Effect.map((rows) =>
+                Option.map(Option.fromNullishOr(rows[0]), (row) => ({
+                  name: row.name
+                }))
+              )
             )
           ),
 

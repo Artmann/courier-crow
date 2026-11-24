@@ -18,17 +18,15 @@ export interface SignedInPerson {
 }
 
 // Who is calling, as a person who is listed under people. Fails with
-// NotSignedIn, or Forbidden for the deploy command and for people the config
-// does not list.
+// NotSignedIn, or Forbidden for the deploy command, sending apps and people
+// the config does not list.
 export const requirePerson = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest
   const caller = yield* (yield* Identity).caller(request)
 
-  if (caller._tag === 'DeployClient') {
+  if (caller._tag !== 'Person') {
     return yield* Effect.fail(
-      new Forbidden({
-        message: 'These endpoints are for people, not the deploy command.'
-      })
+      new Forbidden({ message: 'These endpoints are for people.' })
     )
   }
 

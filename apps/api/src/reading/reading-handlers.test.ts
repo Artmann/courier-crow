@@ -572,6 +572,8 @@ test('signing keys that cannot be loaded answer 500 with the generic message', a
     deployClientId: 'deploy',
     teamDomain: 'acme.cloudflareaccess.com'
   }).pipe(
+    Layer.provide(DirectoryRepository.layer.pipe(Layer.provide(TestDatabase))),
+    Layer.orDie,
     Layer.provide(
       Layer.succeed(
         AccessKeys,
@@ -619,20 +621,30 @@ test('every endpoint answers 401 to a request that is not signed in', async () =
   }
 })
 
-test('every endpoint turns the deploy command away with a 403', async () => {
+test('every endpoint turns the deploy command and sending apps away with a 403', async () => {
   const { handlerFor } = await setup()
-  const handler = handlerFor({ _tag: 'DeployClient' })
 
-  for (const path of paths) {
-    const response = await handler(new Request(`https://mail.acme.dev${path}`))
+  for (const caller of [
+    { _tag: 'DeployClient' as const },
+    { _tag: 'SendingApp' as const, name: 'shop' }
+  ]) {
+    const handler = handlerFor(caller)
 
-    expect({ body: await response.json(), path, status: response.status }).toEqual({
-      body: {
-        message: 'These endpoints are for people, not the deploy command.'
-      },
-      path,
-      status: 403
-    })
+    for (const path of paths) {
+      const response = await handler(new Request(`https://mail.acme.dev${path}`))
+
+      expect({
+        body: await response.json(),
+        caller: caller._tag,
+        path,
+        status: response.status
+      }).toEqual({
+        body: { message: 'These endpoints are for people.' },
+        caller: caller._tag,
+        path,
+        status: 403
+      })
+    }
   }
 })
 

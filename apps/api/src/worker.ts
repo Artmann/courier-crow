@@ -101,7 +101,7 @@ export const productionLayers: WorkerLayers = {
         audience: environment.ACCESS_AUDIENCE,
         deployClientId: environment.DEPLOY_CLIENT_ID,
         teamDomain: environment.ACCESS_TEAM_DOMAIN
-      }),
+      }).pipe(Layer.provide(DirectoryRepository.layer)),
       MailSenderCloudflare(environment.SEND_EMAIL),
       RawMailStoreR2(environment.MAIL_STORE),
       ReadingQueries.layer,

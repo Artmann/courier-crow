@@ -169,6 +169,22 @@ test('a person is refused on every administration endpoint', async () => {
   expect(await json(person, 'GET', '/api/admin/version')).toEqual(forbidden)
 })
 
+test('a sending app is refused on every administration endpoint', async () => {
+  const { json } = await setup(true)
+  const app: Caller = { _tag: 'SendingApp', name: 'shop' }
+  const forbidden = {
+    body: { message: 'Only the deploy command can call this endpoint.' },
+    status: 403
+  }
+
+  expect(await json(app, 'GET', '/api/admin/state')).toEqual(forbidden)
+  expect(await json(app, 'POST', '/api/admin/changes', [])).toEqual(forbidden)
+  expect(
+    await json(app, 'DELETE', '/api/admin/mailboxes/hello@acme.dev')
+  ).toEqual(forbidden)
+  expect(await json(app, 'GET', '/api/admin/version')).toEqual(forbidden)
+})
+
 test('a caller who is not signed in gets a 401 on every endpoint', async () => {
   const { json } = await setup(true)
   const refused = { body: { message: 'Sign in to continue.' }, status: 401 }
