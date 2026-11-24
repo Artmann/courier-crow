@@ -427,7 +427,7 @@ await mail.cancelEnrollment(`onboarding-${user.id}`)
 
 ### What recipients see
 
-Steps go out every 5 minutes: a step is at most about 5 minutes late. Every mail has a footer with your postal address and an `Unsubscribe` link, and the headers `List-Unsubscribe` (the page and an `unsubscribe+…@acme.dev` address) and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`, so mail programs show their own unsubscribe button.
+Steps go out every 5 minutes: a step is at most about 5 minutes late. The steps of one enrolment go out in order, one per run, so a step that is held back holds the later ones too. A step more than 7 days late (after a long outage) is skipped with `too late to send`; a later step still goes out on its own time. Every mail has a footer with your postal address and an `Unsubscribe` link, and the headers `List-Unsubscribe` (the page and an `unsubscribe+…@acme.dev` address) and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`, so mail programs show their own unsubscribe button.
 
 The link opens a small page on `mail.acme.dev/u/…` that asks `Unsubscribe kim@example.com from shop mail?` with one button. After the button, or a one-click unsubscribe from the mail program, or a mail to the unsubscribe address, it says `You are unsubscribed. You will still get mail about your account.` An unsubscribe stops every series of that app for that address. It does not stop transactional mail: a password reset still arrives. Enrolling an address that unsubscribed is accepted, but the enrolment is `unsubscribed` and nothing is sent, so your app does not need to know.
 
@@ -443,7 +443,7 @@ The stored content of an enrolment is deleted 30 days after it finished, was can
 - One recipient per enrolment.
 - The key is at most 200 characters, the series name at most 100.
 - Each step's HTML and text at most 500 KB each, the subject at most 1000 characters.
-- At most 100 steps go out per 5 minutes, with a short pause between sends to stay under Resend's rate limit. A rate-limited step can go out up to 75 minutes late, and may then go out after a later step of the same series.
+- At most 100 steps go out per 5 minutes, with a short pause between sends to stay under Resend's rate limit. A rate-limited step can go out up to 75 minutes late; the later steps of its enrolment wait for it.
 
 ## Troubleshooting
 

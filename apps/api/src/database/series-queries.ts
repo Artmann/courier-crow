@@ -169,7 +169,8 @@ interface SeriesQueriesShape {
   setSeriesPause: (
     pause: { reason: string; since: string } | null
   ) => Effect.Effect<void, Failure>
-  skipStep: (id: string, queuedAt: string) => Effect.Effect<void, Failure>
+  // reason: why, when it is not a cancel or an unsubscribe (too late).
+  skipStep: (id: string, queuedAt: string, reason: string | null) => Effect.Effect<void, Failure>
   // Suppresses the address for the app's series (a suppression that is there
   // keeps its date), then its active enrolments of the app become
   // unsubscribed, then their scheduled steps skipped. Safe to run again.
@@ -391,6 +392,15 @@ export class SeriesQueries extends Context.Service<SeriesQueries, SeriesQueriesS
             WHERE enrollment_steps.state = 'scheduled'
               AND enrollment_steps.due_at <= ${now}
               AND enrollments.state = 'active'
+              -- Steps go out in order: one waits while an earlier step of
+              -- its enrolment is still to go out. So a run has at most one
+              -- step of each enrolment.
+              AND NOT EXISTS (
+                SELECT 1 FROM enrollment_steps AS earlier
+                WHERE earlier.enrollment_id = enrollment_steps.enrollment_id
+                  AND earlier.position < enrollment_steps.position
+                  AND earlier.state IN ('queued', 'scheduled')
+              )
             ORDER BY enrollment_steps.due_at, enrollment_steps.position, enrollment_steps.id
             LIMIT ${limit}
           `.pipe(Effect.map((rows) => rows.map(toStepRow)))
@@ -542,9 +552,9 @@ export class SeriesQueries extends Context.Service<SeriesQueries, SeriesQueriesS
               })
         ),
 
-        skipStep: timed('skipStep', (id: string, queuedAt: string) =>
+        skipStep: timed('skipStep', (id: string, queuedAt: string, reason: string | null) =>
           sql`
-            UPDATE enrollment_steps SET state = 'skipped'
+            UPDATE enrollment_steps SET state = 'skipped', failure_reason = ${reason}
             WHERE id = ${id} AND state = 'queued' AND queued_at = ${queuedAt}
           `.pipe(Effect.asVoid)
         ),

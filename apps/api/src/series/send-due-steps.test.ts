@@ -146,6 +146,8 @@ test('puts the footer before </body>, escapes the postal address, and sends a te
     ]
   })
 
+  // One step of an enrolment per run.
+  await runAt(world, createdAt + minute)
   await runAt(world, createdAt + minute)
 
   const [token] = await tokenOf(world)
@@ -213,14 +215,23 @@ test('the last step finishes the enrolment', async () => {
 
 test('two overlapping runs send each step once', async () => {
   const world = await setupSeries()
-  const { createdAt } = await enrolled(world, {
-    ...onboarding,
-    steps: [
-      { after: '0 minutes', html: '<p>1</p>', subject: 'One', text: '1' },
-      { after: '1 minute', html: '<p>2</p>', subject: 'Two', text: '2' },
-      { after: '2 minutes', html: '<p>3</p>', subject: 'Three', text: '3' }
-    ]
-  })
+  let createdAt = 0
+
+  for (const [key, to] of [
+    ['one', 'one@example.com'],
+    ['two', 'two@example.com'],
+    ['three', 'three@example.com']
+  ] as const) {
+    const made = await enrolled(world, {
+      key,
+      series: 'welcome',
+      steps: [{ after: '0 minutes', html: '<p>Hi</p>', subject: key, text: 'Hi' }],
+      to
+    })
+
+    createdAt = Math.max(createdAt, made.createdAt)
+  }
+
   let overlaps = 0
 
   // While the first run sends its first mail, a second run starts.
@@ -236,9 +247,79 @@ test('two overlapping runs send each step once', async () => {
   await runAt(world, createdAt + 10 * minute)
   await world.duringSend(null)
 
-  expect((await world.sent()).map((mail) => mail.subject).sort()).toEqual(['One', 'Three', 'Two'])
+  expect((await world.sent()).map((mail) => mail.subject).sort()).toEqual(['one', 'three', 'two'])
   expect((await world.steps()).map((step) => step.state)).toEqual(['sent', 'sent', 'sent'])
-  expect((await world.enrollments()).map((row) => row.state)).toEqual(['finished'])
+  expect((await world.enrollments()).map((row) => row.state)).toEqual([
+    'finished',
+    'finished',
+    'finished'
+  ])
+})
+
+test('steps of one enrolment go out in order, one per run', async () => {
+  const world = await setupSeries()
+  const { createdAt } = await enrolled(world, {
+    ...onboarding,
+    steps: [
+      { after: '0 minutes', html: '<p>1</p>', subject: 'One', text: '1' },
+      { after: '1 minute', html: '<p>2</p>', subject: 'Two', text: '2' },
+      { after: '2 minutes', html: '<p>3</p>', subject: 'Three', text: '3' }
+    ]
+  })
+  const subjects = async () => (await world.sent()).map((mail) => mail.subject)
+
+  await runAt(world, createdAt + 10 * minute)
+  expect(await subjects()).toEqual(['One'])
+
+  await runAt(world, createdAt + 10 * minute)
+  await runAt(world, createdAt + 10 * minute)
+  expect(await subjects()).toEqual(['One', 'Two', 'Three'])
+})
+
+test('a step put back by a retry holds the later steps of its enrolment', async () => {
+  const world = await setupSeries()
+  const { createdAt } = await enrolled(world, {
+    ...onboarding,
+    steps: [
+      { after: '0 minutes', html: '<p>1</p>', subject: 'One', text: '1' },
+      { after: '5 minutes', html: '<p>2</p>', subject: 'Two', text: '2' }
+    ]
+  })
+
+  await world.failWith(rateLimitReason)
+  await runAt(world, createdAt + minute)
+  await world.failWith(null)
+
+  // Step two is due, but step one waits until 16 minutes.
+  await runAt(world, createdAt + 10 * minute)
+  expect(await world.sent()).toEqual([])
+
+  await runAt(world, createdAt + 16 * minute)
+  await runAt(world, createdAt + 16 * minute)
+  expect((await world.sent()).map((mail) => mail.subject)).toEqual(['One', 'Two'])
+})
+
+test('a step more than 7 days late is skipped; a later step still goes out on its own time', async () => {
+  const world = await setupSeries()
+  const { createdAt } = await enrolled(world)
+
+  // Eight days late for the welcome, five for the tips, one for the check-in.
+  expect(await runAt(world, createdAt + 8 * day)).toEqual({
+    failed: 0,
+    postponed: 0,
+    sent: 0,
+    skipped: 1
+  })
+  await runAt(world, createdAt + 8 * day)
+  await runAt(world, createdAt + 8 * day)
+
+  expect(
+    (await world.steps()).map((step) => [step.position, step.state, step.failure_reason])
+  ).toEqual([
+    [1, 'skipped', 'too late to send'],
+    [2, 'sent', null],
+    [3, 'sent', null]
+  ])
 })
 
 test('a cancel between the claim and the send stops the step', async () => {

@@ -48,8 +48,13 @@ type Outcome =
   | { _tag: 'Failed'; reason: string }
   | { _tag: 'Retry'; reason: string }
   | { _tag: 'Sent'; providerMessageId: string }
-  | { _tag: 'Skipped' }
+  | { _tag: 'Skipped'; reason?: string }
   | { _tag: 'Uncertain'; reason: string }
+
+// A step this late is not sent any more: after a long outage a welcome a
+// week late does more harm than good. Later steps go out on their own time.
+export const tooLateMilliseconds = 7 * 24 * 60 * 60_000
+export const tooLateReason = 'too late to send'
 
 const base32Alphabet = 'abcdefghijklmnopqrstuvwxyz234567'
 
@@ -132,6 +137,10 @@ export function sendDueSteps(options: {
     // means nothing went out, so the step may be tried again later.
     const prepare = (step: StepRow) =>
       Effect.gen(function* () {
+        if (now - Date.parse(step.dueAt) > tooLateMilliseconds) {
+          return { _tag: 'Skipped', reason: tooLateReason } satisfies Outcome
+        }
+
         const enrollment = yield* queries.findEnrollmentById(step.enrollmentId)
 
         if (Option.isNone(enrollment) || enrollment.value.state !== 'active') {
@@ -291,7 +300,7 @@ export function sendDueSteps(options: {
             break
           case 'Skipped':
             counts.skipped += 1
-            yield* queries.skipStep(step.id, queuedAt)
+            yield* queries.skipStep(step.id, queuedAt, outcome.reason ?? null)
             break
           case 'Uncertain':
             counts.failed += 1

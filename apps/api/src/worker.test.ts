@@ -75,9 +75,13 @@ const seriesLayer = Layer.effectDiscard(
       INSERT INTO apps (name, domain, client_id, series_from, series_postal_address)
       VALUES ('shop', 'acme.dev', 'shop-client', 'hello@acme.dev', 'Acme, Dublin')
     `
+    // Due a minute ago: a step more than 7 days late is not sent.
     yield* sql`
       INSERT INTO enrollment_steps (id, enrollment_id, position, due_at, subject, state)
-      VALUES ('step-1', 'enrollment-1', 1, '2026-01-01T00:00:00.000Z', 'Welcome', 'scheduled')
+      VALUES (
+        'step-1', 'enrollment-1', 1, ${new Date(Date.now() - 60_000).toISOString()},
+        'Welcome', 'scheduled'
+      )
     `
     yield* sql`
       INSERT INTO enrollments (
