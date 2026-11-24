@@ -244,8 +244,12 @@ export function applyAppCredentials(hostname: string) {
 
     for (const credentials of issued) {
       yield* saveAppClient(credentials).pipe(
-        Effect.catch((error) =>
-          printCredentials(hostname, saved).pipe(Effect.andThen(Effect.fail(error)))
+        Effect.catch(() =>
+          printCredentials(hostname, saved).pipe(
+            Effect.andThen(
+              Effect.fail(new MailboxApiError({ message: notSavedMessage(credentials.name) }))
+            )
+          )
         )
       )
 
@@ -256,9 +260,16 @@ export function applyAppCredentials(hostname: string) {
   })
 }
 
+// Deploy's message, the same whether the save was refused or could not be
+// checked: the next deploy shows which.
 export function notSavedMessage(app: string): string {
-  return `Could not save the credentials of ${app}. Run deploy again; if it shows no changes, run mailbox rotate-app-secret ${app}.`
+  return `Could not save the credentials of ${app}. Run deploy again. If it prints no credentials for ${app}, run mailbox rotate-app-secret ${app}.`
 }
+
+// notSaved: the API answered and does not use the new token.
+// unconfirmed: neither the save nor the check got an answer, so the API may
+// use the new token or the old one.
+type SaveFailure = { _tag: 'NotSaved' } | { _tag: 'Unconfirmed' }
 
 // Tells the API which token the app uses. When the call fails, the API may
 // still have applied it and only the answer was lost, so the state is read
@@ -279,17 +290,19 @@ function saveAppClient(credentials: AppCredentials) {
       .pipe(
         Effect.catch(() =>
           Effect.gen(function* () {
-            const state = yield* api
-              .currentState()
-              .pipe(Effect.catch(() => Effect.succeed(Option.none())))
-            const app = Option.isSome(state)
-              ? state.value.apps.find((candidate) => candidate.name === credentials.name)
-              : undefined
+            const state = yield* api.currentState().pipe(
+              Effect.map((value) => (Option.isSome(value) ? value : null)),
+              Effect.catch(() => Effect.succeed(null))
+            )
+
+            if (state === null) {
+              return yield* Effect.fail<SaveFailure>({ _tag: 'Unconfirmed' })
+            }
+
+            const app = state.value.apps.find((candidate) => candidate.name === credentials.name)
 
             if (app?.clientId !== credentials.clientId) {
-              return yield* new MailboxApiError({
-                message: notSavedMessage(credentials.name)
-              })
+              return yield* Effect.fail<SaveFailure>({ _tag: 'NotSaved' })
             }
           })
         )
@@ -341,9 +354,12 @@ export function rotateAppToken(
 
     yield* saveAppClient(credentials).pipe(
       Effect.mapError(
-        () =>
+        (failure) =>
           new MailboxApiError({
-            message: `Could not save the new secret of ${name}. The current secret still works. Run mailbox rotate-app-secret ${name} again.`
+            message:
+              failure._tag === 'NotSaved'
+                ? `Could not save the new secret of ${name}. The current secret still works. Run mailbox rotate-app-secret ${name} again.`
+                : `Could not confirm that the new credentials of ${name} were saved. If ${name} can no longer send, run mailbox rotate-app-secret ${name} again.`
           })
       )
     )

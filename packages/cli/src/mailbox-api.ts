@@ -54,6 +54,8 @@ export interface MailboxApiFakeOptions {
   // Applies the nth applyChanges call, then fails it, as when the answer is
   // lost on the way back. Counted like applyFailureOnCall.
   answerLostOnCall?: { call: number; error: MailboxApiError }
+  // Fails only the nth currentState call, counted from 1.
+  currentStateFailureOnCall?: { call: number; error: MailboxApiError }
   // How many messages a purge reports, in one call.
   deletedMessages?: number
   purgeFailure?: MailboxApiError
@@ -255,6 +257,7 @@ export function MailboxApiFake(
 ): Layer.Layer<MailboxApi> {
   let state = options.state ?? Option.none<CurrentState>()
   let applyCalls = 0
+  let stateCalls = 0
   const purgeRounds = [...(options.purgeRounds ?? [options.deletedMessages ?? 0])]
 
   const log = (entry: string) => {
@@ -324,12 +327,17 @@ export function MailboxApiFake(
             : applied
         }),
       currentState: () =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
           log('currentState')
+          stateCalls += 1
 
-          return options.visible?.() === false
-            ? Option.none<CurrentState>()
-            : state
+          if (options.currentStateFailureOnCall?.call === stateCalls) {
+            return Effect.fail(options.currentStateFailureOnCall.error)
+          }
+
+          return Effect.succeed(
+            options.visible?.() === false ? Option.none<CurrentState>() : state
+          )
         }),
       hasSeriesProviderKey: () =>
         Effect.sync(() => {

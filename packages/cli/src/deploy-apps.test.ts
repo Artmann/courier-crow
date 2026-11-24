@@ -261,7 +261,7 @@ test('a token whose app never got it is replaced on the next deploy, which says 
   expect(error).toEqual(
     new MailboxApiError({
       message:
-        'Could not save the credentials of shop. Run deploy again; if it shows no changes, run mailbox rotate-app-secret shop.'
+        'Could not save the credentials of shop. Run deploy again. If it prints no credentials for shop, run mailbox rotate-app-secret shop.'
     })
   )
   expect(first.calls.some((line) => line.startsWith('  MAILBOX_CLIENT_SECRET'))).toEqual(
@@ -472,6 +472,29 @@ test('a rotate that fails before the API uses the new token leaves the old secre
   expect((await Effect.runPromise(Effect.flip(unsaved.run('shop')))).message).toEqual(
     'Could not save the new secret of shop. The current secret still works. Run mailbox rotate-app-secret shop again.'
   )
+})
+
+test('a rotate whose save cannot be confirmed says so instead of saying the old secret works', async () => {
+  for (const api of [
+    // Refused, and the state cannot be read to check.
+    {
+      applyFailureOnCall: { call: 1, error: apiDown },
+      currentStateFailureOnCall: { call: 2, error: apiDown }
+    },
+    // Applied, but the answer and the check were lost.
+    {
+      answerLostOnCall: { call: 1, error: apiDown },
+      currentStateFailureOnCall: { call: 2, error: apiDown }
+    }
+  ]) {
+    const world = rotateWorld({ answers: ['yes'] }, { api })
+    const error = await Effect.runPromise(Effect.flip(world.run('shop')))
+
+    expect(error.message).toEqual(
+      'Could not confirm that the new credentials of shop were saved. If shop can no longer send, run mailbox rotate-app-secret shop again.'
+    )
+    expect(world.calls.some((line) => line.startsWith('  MAILBOX_CLIENT_SECRET'))).toEqual(false)
+  }
 })
 
 test('a rotate whose save answer was lost prints the new secret', async () => {
