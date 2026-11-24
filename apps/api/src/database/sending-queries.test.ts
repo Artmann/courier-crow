@@ -73,7 +73,8 @@ function upload(id: string, mailbox: typeof hello) {
     id,
     mailbox,
     sizeInBytes: 4,
-    storageKey: `attachments/${mailbox}/uploads/${id}`
+    storageKey: `attachments/${mailbox}/uploads/${id}`,
+    uploadedAt: queuedAt
   }
 }
 

@@ -1360,6 +1360,28 @@ test('a send whose provider id is already stored is answered as sent', async () 
   ])
 })
 
+test('an upload is stamped with the time it came in, so the daily sweep can find it', async () => {
+  const { call, run } = await setup()
+  const before = new Date().toISOString()
+  const upload = await call(chris, '/api/mailboxes/hello@acme.dev/attachments', {
+    body: new Uint8Array([1, 2, 3]),
+    method: 'POST'
+  })
+  const { id } = (await upload.json()) as { id: string }
+  const rows = await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+
+      return yield* sql<{ message_id: string; uploaded_at: string }>`
+        SELECT message_id, uploaded_at FROM attachments WHERE id = ${id}
+      `
+    })
+  )
+
+  expect(rows.map((row) => row.message_id)).toEqual([''])
+  expect((rows[0]?.uploaded_at ?? '') >= before).toEqual(true)
+})
+
 test('an upload that a draft drops is deleted from the object store', async () => {
   const { call, draft, json, run, writeDraft } = await setup()
   const upload = await call(chris, '/api/mailboxes/hello@acme.dev/attachments', {

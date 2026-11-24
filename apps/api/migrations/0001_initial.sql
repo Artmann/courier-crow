@@ -97,7 +97,11 @@ CREATE TABLE attachments (
   filename TEXT NOT NULL,
   content_type TEXT NOT NULL,
   size_in_bytes INTEGER NOT NULL,
-  storage_key TEXT NOT NULL
+  storage_key TEXT NOT NULL,
+  -- When an upload came in. Null for the attachments of received mail. An
+  -- upload that no message took (message_id = '') for 24 hours is deleted by
+  -- the daily sweep.
+  uploaded_at TEXT
 );
 -- statement-breakpoint
 

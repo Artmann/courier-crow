@@ -137,14 +137,15 @@ SPF, DKIM and DMARC results are read only from the `Authentication-Results` head
 
 D1 has no transactions. Every write path is ordered so a failure at any step leaves nothing visible that is wrong, and running it again completes it. For a message: raw bytes in R2, then the thread row (invisible until it has a message), then the attachment rows, then the message row, which is the commit marker. Every read needs a message row. The thread's time and flags are updated last, and a flag on the message row says whether that happened, so a retry or a duplicate delivery finishes it. Header values that are stored are capped (subject 1000 characters, 200 recipients, 50 references, sender name, `In-Reply-To` and authentication results 998 characters, text and HTML 500 KB) so a row stays under D1's row limit.
 
-Mail rows are deleted in four places only, and `deploy` is not one of them:
+Mail rows are deleted in five places only, and `deploy` is not one of them:
 
 1. `mailbox purge <address>`: an archived mailbox and all its mail, from the terminal, after typing the address. Purge first marks the mailbox `purging` (one conditional update from `archived`), then deletes its stored files, then its rows in chunks of at most 500 per statement, the mailbox row last. A purging mailbox receives nothing (mail to it bounces like mail to an archived one) and is never restored: `POST /api/admin/changes` refuses with `<address> is being purged and cannot be restored. Run purge again to finish, then add the mailbox as new.` Each API call does part of the work and says whether it finished; the CLI calls again until it has, and running purge again after an interruption goes on where it stopped.
 2. The empty thread and attachment rows of a save that lost a race to a duplicate.
 3. The uploads a draft lets go of.
 4. A discarded draft, only while it is a draft: the message row first (one conditional delete, the commit point, so a send that claims the draft afterwards finds nothing), then its attachment rows and their files, then its thread if nothing is left in it.
+5. Uploads that no draft took for 24 hours (`uploaded_at`, set when the file came in): a Cron Trigger runs the Worker's scheduled handler once a day at 03:00 UTC, which deletes at most 500 such rows in one statement and then their files.
 
-The last three only ever delete what was never committed as mail. Config rows (domains, people, access) are deleted when the config says so.
+The last four only ever delete what was never committed as mail. Config rows (domains, people, access) are deleted when the config says so.
 
 ### Sending mail
 

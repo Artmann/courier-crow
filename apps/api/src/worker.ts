@@ -13,6 +13,7 @@ import { SendingQueries } from './database/sending-queries'
 import { ThreadRepository } from './database/thread-repository'
 import { somethingWentWrongMessage } from './http-errors'
 import { IdentityAccess } from './identity/access-jwt'
+import { sweepAbandonedUploads } from './maintenance/sweep-uploads'
 import { handleEmail } from './receiving/handle-email'
 import type { IncomingEmail, MailServices } from './receiving/handle-email'
 import { MailSenderCloudflare } from './sending/mail-sender'
@@ -36,10 +37,24 @@ export interface Environment {
   SEND_EMAIL: SendEmail
 }
 
+// What the daily maintenance run needs.
+export type MaintenanceServices = Effect.Services<
+  ReturnType<typeof sweepAbandonedUploads>
+>
+
 // What the Worker is made of. Tests pass their own.
 export interface WorkerLayers {
   mail: (environment: Environment) => Layer.Layer<MailServices, unknown>
+  maintenance: (
+    environment: Environment
+  ) => Layer.Layer<MaintenanceServices, unknown>
   web: (environment: Environment) => Layer.Layer<ApiServices, unknown>
+}
+
+// The part of Cloudflare's ScheduledController that is used here.
+export interface ScheduledEvent {
+  cron: string
+  scheduledTime: number
 }
 
 const requiredVariables = [
@@ -71,6 +86,12 @@ export const productionLayers: WorkerLayers = {
       DirectoryRepository.layer,
       RawMailStoreR2(environment.MAIL_STORE),
       ThreadRepository.layer
+    ).pipe(Layer.provide(databaseLayer(environment))),
+
+  maintenance: (environment) =>
+    Layer.mergeAll(
+      RawMailStoreR2(environment.MAIL_STORE),
+      SendingQueries.layer
     ).pipe(Layer.provide(databaseLayer(environment))),
 
   web: (environment) =>
@@ -166,6 +187,28 @@ export function createWorker(layers: WorkerLayers) {
         runtime,
         trustedAuthenticationHost: host === '' ? null : host
       })
+    },
+
+    // The daily Cron Trigger in wrangler.jsonc. The runtime lives for this
+    // run only: it runs once a day. A failure is logged and thrown, so the
+    // run shows as failed in Cloudflare.
+    async scheduled(
+      event: ScheduledEvent,
+      environment: Environment
+    ): Promise<void> {
+      const runtime = ManagedRuntime.make(layers.maintenance(environment))
+
+      try {
+        const result = await runtime.runPromise(sweepAbandonedUploads())
+
+        console.log(`Deleted ${result.deletedUploads} abandoned uploads.`)
+      } catch (error) {
+        console.error(`The scheduled run (${event.cron}) failed`, error)
+
+        throw error
+      } finally {
+        await runtime.dispose().catch(() => undefined)
+      }
     },
 
     async fetch(request: Request, environment: Environment): Promise<Response> {

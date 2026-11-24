@@ -39,13 +39,15 @@ import type {
 //      delivery, runs the update. A message with thread_updated = 1 is never
 //      applied again, so a reader's later changes to the flags stay.
 //
-// Mail rows are deleted in four places only. Purge deletes an archived
+// Mail rows are deleted in five places only. Purge deletes an archived
 // mailbox and all its mail, from the terminal, after a typed confirmation.
-// The other three delete what was never committed as mail:
+// The other four delete what was never committed as mail:
 //
 //   - The empty thread and attachment rows of a save that lost the race in
 //     step 5.
 //   - The uploads a draft lets go of (SendingQueries.replaceDraftAttachments).
+//   - Uploads that no draft took for 24 hours, at most 500 a day, by the
+//     daily scheduled run (maintenance/sweep-uploads.ts).
 //   - A discarded draft (DELETE /api/drafts/:id). First the message row, only
 //     while it is a draft: that one statement is the commit point, so a send
 //     that claims the draft later finds nothing, and a send that claimed it

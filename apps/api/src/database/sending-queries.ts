@@ -134,8 +134,15 @@ interface SendingQueriesShape {
     Failure
   >
   saveUpload: (
-    upload: OutgoingAttachment & { mailbox: EmailAddress }
+    upload: OutgoingAttachment & { mailbox: EmailAddress; uploadedAt: string }
   ) => Effect.Effect<void, Failure>
+  // One statement: deletes at most `limit` uploads that no message took and
+  // that came in at or before `uploadedBefore`, and gives their storage keys
+  // for the caller to remove from the object store.
+  sweepUploads: (
+    uploadedBefore: string,
+    limit: number
+  ) => Effect.Effect<readonly string[], Failure>
   // False when the message is not a draft any more. Nothing is written then.
   updateDraft: (
     id: string,
@@ -381,16 +388,37 @@ export class SendingQueries extends Context.Service<
 
           saveUpload: timed(
             'saveUpload',
-            (upload: OutgoingAttachment & { mailbox: EmailAddress }) =>
+            (
+              upload: OutgoingAttachment & {
+                mailbox: EmailAddress
+                uploadedAt: string
+              }
+            ) =>
               sql`
                 INSERT INTO attachments (
                   id, message_id, mailbox_address, filename, content_type,
-                  size_in_bytes, storage_key
+                  size_in_bytes, storage_key, uploaded_at
                 ) VALUES (
                   ${upload.id}, '', ${upload.mailbox}, ${upload.filename},
-                  ${upload.contentType}, ${upload.sizeInBytes}, ${upload.storageKey}
+                  ${upload.contentType}, ${upload.sizeInBytes}, ${upload.storageKey},
+                  ${upload.uploadedAt}
                 )
               `.pipe(Effect.asVoid)
+          ),
+
+          sweepUploads: timed(
+            'sweepUploads',
+            (uploadedBefore: string, limit: number) =>
+              sql<{ storage_key: string }>`
+                DELETE FROM attachments WHERE id IN (
+                  SELECT id FROM attachments
+                  WHERE message_id = '' AND uploaded_at IS NOT NULL
+                    AND uploaded_at <= ${uploadedBefore}
+                  ORDER BY uploaded_at
+                  LIMIT ${limit}
+                )
+                RETURNING storage_key
+              `.pipe(Effect.map((rows) => rows.map((row) => row.storage_key)))
           ),
 
           updateDraft: timed('updateDraft', (id: string, content: DraftContent) =>

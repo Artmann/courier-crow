@@ -49,8 +49,15 @@ function isDown<Provided, Failure>(layer: Layer.Layer<Provided, Failure>) {
   )
 }
 
+const maintenanceLayer = Layer.mergeAll(
+  DirectoryRepository.layer,
+  RawMailStoreMemory,
+  SendingQueries.layer
+).pipe(Layer.provideMerge(TestDatabase))
+
 const testLayers: WorkerLayers = {
   mail: () => mailLayer,
+  maintenance: () => maintenanceLayer,
   web: () => webLayer
 }
 
@@ -360,6 +367,58 @@ test('a layer that throws while it is built is logged and rethrown', async () =>
     ).rejects.toThrow('Cannot build.')
 
     expect(log).toHaveBeenCalledTimes(1)
+  } finally {
+    log.mockRestore()
+  }
+})
+
+test('the scheduled run sweeps abandoned uploads and logs how many', async () => {
+  let swept: unknown = null
+  const store = Layer.succeed(
+    RawMailStore,
+    RawMailStore.of({
+      delete: (keys) =>
+        Effect.sync(() => {
+          swept = keys
+        }),
+      deleteByPrefix: () => Effect.void,
+      get: () => Effect.succeed(Option.none()),
+      put: () => Effect.void
+    })
+  )
+  // The services, with one upload from long ago already stored.
+  const maintenance = Layer.effectDiscard(
+    Effect.gen(function* () {
+      yield* seedExampleDirectory
+      yield* (yield* SendingQueries).saveUpload({
+        contentType: 'text/plain',
+        filename: 'a.txt',
+        id: 'old',
+        mailbox: 'hello@acme.dev' as never,
+        sizeInBytes: 1,
+        storageKey: 'attachments/hello@acme.dev/uploads/old',
+        uploadedAt: '2020-01-01T00:00:00.000Z'
+      })
+    })
+  ).pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(DirectoryRepository.layer, SendingQueries.layer, store)
+    ),
+    Layer.provideMerge(TestDatabase)
+  )
+  const worker = createWorker({
+    ...testLayers,
+    maintenance: () => maintenance
+  })
+  const log = spyOn(console, 'log').mockImplementation(() => undefined)
+
+  try {
+    await worker.scheduled({ cron: '0 3 * * *', scheduledTime: 0 }, environmentWith({}))
+
+    expect({ logged: log.mock.calls, swept }).toEqual({
+      logged: [['Deleted 1 abandoned uploads.']],
+      swept: ['attachments/hello@acme.dev/uploads/old']
+    })
   } finally {
     log.mockRestore()
   }

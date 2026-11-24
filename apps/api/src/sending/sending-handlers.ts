@@ -686,7 +686,8 @@ export const SendingHandlers = HttpApiBuilder.group(
               id,
               mailbox,
               sizeInBytes: size,
-              storageKey
+              storageKey,
+              uploadedAt: new Date(yield* Clock.currentTimeMillis).toISOString()
             })
 
             return { id }
