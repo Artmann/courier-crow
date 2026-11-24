@@ -35,7 +35,8 @@ const deployed: CurrentState = {
     ...mailbox,
     state: 'active' as const
   })),
-  people: desired.people
+  people: desired.people,
+  seriesProvider: null
 }
 
 function layers(
@@ -101,7 +102,8 @@ test('plans everything when nothing is deployed', async () => {
       apps: [],
       domains: [],
       mailboxes: [],
-      people: []
+      people: [],
+      seriesProvider: null
     }),
     resources: [
       { _tag: 'Database', name: 'mailbox', state: 'create' },

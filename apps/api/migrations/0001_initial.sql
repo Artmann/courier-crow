@@ -33,11 +33,24 @@ CREATE INDEX mailbox_access_by_person ON mailbox_access (person_email);
 -- statement-breakpoint
 
 -- Apps that send transactional mail. client_id is the client id of the app's
--- Access service token; null until deploy has created it.
+-- Access service token; null until deploy has created it. series_from and
+-- series_postal_address are both set when the app may enrol people in
+-- series, and both null when it may not.
 CREATE TABLE apps (
   name TEXT PRIMARY KEY,
   domain TEXT NOT NULL,
-  client_id TEXT UNIQUE
+  client_id TEXT UNIQUE,
+  series_from TEXT,
+  series_postal_address TEXT,
+  CHECK ((series_from IS NULL) = (series_postal_address IS NULL))
+);
+-- statement-breakpoint
+
+-- Settings of the whole deployment, one row each. series_provider: the
+-- provider series go through ('resend'); no row when none is set up.
+CREATE TABLE deployment_settings (
+  name TEXT PRIMARY KEY CHECK (name IN ('series_provider')),
+  value TEXT NOT NULL
 );
 -- statement-breakpoint
 

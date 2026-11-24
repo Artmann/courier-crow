@@ -326,7 +326,8 @@ test('the fake keeps the mailboxes of a removed domain and renames on AddPerson'
     apps: [],
     domains: [domain],
     mailboxes: [{ address: hello, domain, people: [chris], state: 'active' }],
-    people: [{ email: chris, name: 'Chris' }]
+    people: [{ email: chris, name: 'Chris' }],
+    seriesProvider: null
   }
 
   const result = await Effect.runPromise(
@@ -347,7 +348,8 @@ test('the fake keeps the mailboxes of a removed domain and renames on AddPerson'
       apps: [],
       domains: [],
       mailboxes: [{ address: hello, domain, people: [chris], state: 'active' }],
-      people: [{ email: chris, name: 'Christoffer' }]
+      people: [{ email: chris, name: 'Christoffer' }],
+      seriesProvider: null
     })
   )
 })
@@ -404,7 +406,10 @@ test('the fake stores apps the way the API does: upserts, full lists, viewers le
         { _tag: 'SetAppViewers', name: 'shop', viewers: [sam, chris] },
         { _tag: 'SetAppViewers', name: 'missing', viewers: [chris] },
         { _tag: 'RemovePerson', email: sam },
-        { _tag: 'RemoveApp', name: 'blog' }
+        { _tag: 'RemoveApp', name: 'blog' },
+        { _tag: 'SetSeriesProvider', provider: 'resend' },
+        { _tag: 'SetAppSeries', name: 'shop', series: { from: noReply, postalAddress: 'Acme' } },
+        { _tag: 'SetAppSeries', name: 'missing', series: { from: noReply, postalAddress: 'Acme' } }
       ])
 
       return yield* service.currentState()
@@ -419,12 +424,14 @@ test('the fake stores apps the way the API does: upserts, full lists, viewers le
           domain: 'other.dev',
           name: 'shop',
           senders: ['no-reply@other.dev'],
+          series: { from: 'no-reply@other.dev', postalAddress: 'Acme' },
           viewers: ['chris@example.com']
         }
       ],
       domains: [],
       mailboxes: [],
-      people: []
+      people: [],
+      seriesProvider: 'resend'
     })
   )
 })

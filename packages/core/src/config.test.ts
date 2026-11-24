@@ -318,6 +318,96 @@ describe('validateMailConfig', () => {
     expect(await failureMessage({ ...exampleConfig, apps })).toEqual(expected)
   })
 
+  describe('series', () => {
+    const shop = (series: unknown) => ({
+      shop: { domain: 'acme.dev', senders: ['no-reply', 'hello'], series, viewers: [] }
+    })
+    const providerMessage =
+      "Series need a mail provider that allows them. Add series: { provider: 'resend' } to mail.config.ts, deploy, and run mailbox set-secret RESEND_API_KEY."
+    const postalMessage =
+      'Series for shop need a postalAddress. It is shown in the footer of every mail.'
+
+    test('accepts an app with series and the provider', async () => {
+      const withSeries = {
+        ...exampleConfig,
+        apps: shop({ from: 'hello', postalAddress: 'Acme, 1 Main St, Dublin' }),
+        series: { provider: 'resend' }
+      }
+
+      expect<unknown>(await Effect.runPromise(validateMailConfig(withSeries))).toEqual(
+        withSeries
+      )
+    })
+
+    test('accepts the provider without any app that uses it', async () => {
+      const withProvider = { ...exampleConfig, series: { provider: 'resend' } }
+
+      expect<unknown>(await Effect.runPromise(validateMailConfig(withProvider))).toEqual(
+        withProvider
+      )
+    })
+
+    test.each([
+      [
+        'series but no provider',
+        { apps: shop({ from: 'hello', postalAddress: 'Acme, Dublin' }) },
+        providerMessage
+      ],
+      [
+        'an empty postal address',
+        {
+          apps: shop({ from: 'hello', postalAddress: '  ' }),
+          series: { provider: 'resend' }
+        },
+        postalMessage
+      ],
+      [
+        'no postal address',
+        { apps: shop({ from: 'hello' }), series: { provider: 'resend' } },
+        postalMessage
+      ],
+      [
+        'a postal address on two lines',
+        {
+          apps: shop({ from: 'hello', postalAddress: 'Acme\n1 Main St' }),
+          series: { provider: 'resend' }
+        },
+        'The postalAddress of shop must fit on one line. Separate its parts with commas.'
+      ],
+      [
+        'a postal address longer than 300 characters',
+        {
+          apps: shop({ from: 'hello', postalAddress: 'a'.repeat(301) }),
+          series: { provider: 'resend' }
+        },
+        'The postalAddress of shop is longer than 300 characters. Shorten it.'
+      ],
+      [
+        'a from that is not a sender',
+        {
+          apps: shop({ from: 'news', postalAddress: 'Acme, Dublin' }),
+          series: { provider: 'resend' }
+        },
+        'Series for shop send from "news", which is not one of its senders. Add "news" to senders or use one of them.'
+      ],
+      [
+        'no from',
+        {
+          apps: shop({ postalAddress: 'Acme, Dublin' }),
+          series: { provider: 'resend' }
+        },
+        "apps.shop.series needs a from and a postalAddress, for example { from: 'hello', postalAddress: 'Acme, 1 Main St, Dublin' }."
+      ],
+      [
+        'an unknown provider',
+        { series: { provider: 'mailgun' } },
+        "series.provider must be 'resend', the only provider Mailbox supports for now."
+      ]
+    ])('rejects %s', async (_situation, extra, expected) => {
+      expect(await failureMessage({ ...exampleConfig, ...extra })).toEqual(expected)
+    })
+  })
+
   test.each([
     ['', 'Person "chris" needs a name, for example name: \'Chris\'.'],
     ['   ', 'Person "chris" needs a name, for example name: \'Chris\'.'],

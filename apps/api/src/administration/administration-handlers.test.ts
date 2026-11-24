@@ -94,10 +94,17 @@ const exampleState = {
   people: [
     { email: 'chris@example.com', name: 'Chris' },
     { email: 'sam@example.com', name: 'Sam' }
-  ]
+  ],
+  seriesProvider: null
 }
 
-const emptyState = { apps: [], domains: [], mailboxes: [], people: [] }
+const emptyState = {
+  apps: [],
+  domains: [],
+  mailboxes: [],
+  people: [],
+  seriesProvider: null
+}
 
 async function setup(isSeeded = false) {
   const scope = await Effect.runPromise(Scope.make())
@@ -259,7 +266,8 @@ test('changes are applied in order', async () => {
           state: 'active'
         }
       ],
-      people: [{ email: 'sam@example.com', name: 'Sam' }]
+      people: [{ email: 'sam@example.com', name: 'Sam' }],
+      seriesProvider: null
     },
     status: 200
   })
@@ -333,6 +341,7 @@ test('the deploy command adds an app, gives it a client id, and removes it', asy
     domain: 'acme.dev',
     name: 'shop',
     senders: ['no-reply@acme.dev'],
+    series: { from: 'no-reply@acme.dev', postalAddress: 'Acme, Dublin' },
     viewers: ['chris@example.com']
   }
 
@@ -340,6 +349,12 @@ test('the deploy command adds an app, gives it a client id, and removes it', asy
     await json(deploy, 'POST', '/api/admin/changes', {
       changes: [
         { _tag: 'AddApp', domain: 'acme.dev', name: 'shop' },
+        { _tag: 'SetSeriesProvider', provider: 'resend' },
+        {
+          _tag: 'SetAppSeries',
+          name: 'shop',
+          series: { from: 'no-reply@acme.dev', postalAddress: 'Acme, Dublin' }
+        },
         { _tag: 'SetAppSenders', name: 'shop', senders: ['no-reply@acme.dev'] },
         { _tag: 'SetAppViewers', name: 'shop', viewers: ['chris@example.com'] },
         { _tag: 'SetAppClient', clientId: 'client-shop', name: 'shop' }
@@ -347,12 +362,15 @@ test('the deploy command adds an app, gives it a client id, and removes it', asy
     })
   ).toEqual({ body: null, status: 204 })
   expect(await json(deploy, 'GET', '/api/admin/state')).toEqual({
-    body: { ...exampleState, apps: [shop] },
+    body: { ...exampleState, apps: [shop], seriesProvider: 'resend' },
     status: 200
   })
 
   await json(deploy, 'POST', '/api/admin/changes', {
-    changes: [{ _tag: 'RemoveApp', name: 'shop' }]
+    changes: [
+      { _tag: 'SetSeriesProvider', provider: null },
+      { _tag: 'RemoveApp', name: 'shop' }
+    ]
   })
 
   expect(await json(deploy, 'GET', '/api/admin/state')).toEqual({

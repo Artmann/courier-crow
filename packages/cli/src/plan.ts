@@ -66,7 +66,8 @@ const emptyState: CurrentState = {
   apps: [],
   domains: [],
   mailboxes: [],
-  people: []
+  people: [],
+  seriesProvider: null
 }
 
 export function missingPermissionMessage(domain: DomainName): string {

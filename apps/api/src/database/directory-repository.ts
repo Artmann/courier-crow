@@ -236,6 +236,14 @@ export class DirectoryRepository extends Context.Service<
                 values: change.senders
               })
 
+            case 'SetAppSeries':
+              return sql`
+                UPDATE apps SET
+                  series_from = ${change.series?.from ?? null},
+                  series_postal_address = ${change.series?.postalAddress ?? null}
+                WHERE name = ${change.name}
+              `.pipe(Effect.asVoid)
+
             case 'SetAppViewers':
               return replaceAppList({
                 appName: change.name,
@@ -243,6 +251,17 @@ export class DirectoryRepository extends Context.Service<
                 table: 'app_viewers',
                 values: change.viewers
               })
+
+            case 'SetSeriesProvider':
+              return (
+                change.provider === null
+                  ? sql`DELETE FROM deployment_settings WHERE name = 'series_provider'`
+                  : sql`
+                      INSERT INTO deployment_settings (name, value)
+                      VALUES ('series_provider', ${change.provider})
+                      ON CONFLICT (name) DO UPDATE SET value = excluded.value
+                    `
+              ).pipe(Effect.asVoid)
           }
         }
 
@@ -298,7 +317,15 @@ export class DirectoryRepository extends Context.Service<
                 client_id: string | null
                 domain: string
                 name: string
-              }>`SELECT name, domain, client_id FROM apps ORDER BY name`
+                series_from: string | null
+                series_postal_address: string | null
+              }>`
+                SELECT name, domain, client_id, series_from, series_postal_address
+                FROM apps ORDER BY name
+              `
+              const settings = yield* sql<{ value: string }>`
+                SELECT value FROM deployment_settings WHERE name = 'series_provider'
+              `
               const senders = yield* sql<{ address: string; app_name: string }>`
                 SELECT app_name, address FROM app_senders ORDER BY app_name, address
               `
@@ -318,6 +345,13 @@ export class DirectoryRepository extends Context.Service<
                   senders: senders
                     .filter((row) => row.app_name === app.name)
                     .map((row) => row.address),
+                  series:
+                    app.series_from === null || app.series_postal_address === null
+                      ? null
+                      : {
+                          from: app.series_from,
+                          postalAddress: app.series_postal_address
+                        },
                   viewers: viewers
                     .filter((row) => row.app_name === app.name)
                     .map((row) => row.person_email)
@@ -331,7 +365,8 @@ export class DirectoryRepository extends Context.Service<
                     .map((row) => row.person_email),
                   state: mailbox.state
                 })),
-                people
+                people,
+                seriesProvider: settings[0]?.value ?? null
               })
             })
           ),

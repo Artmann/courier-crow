@@ -81,7 +81,8 @@ function deployedState(config: MailConfig, clientId: string | null): CurrentStat
       ...mailbox,
       state: 'active' as const
     })),
-    people: desired.people
+    people: desired.people,
+    seriesProvider: desired.seriesProvider
   }
 }
 

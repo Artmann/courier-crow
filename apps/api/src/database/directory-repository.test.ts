@@ -41,7 +41,8 @@ const exampleState = {
   people: [
     { email: 'chris@example.com', name: 'Chris' },
     { email: 'sam@example.com', name: 'Sam' }
-  ]
+  ],
+  seriesProvider: null
 }
 
 function run<Value, Failure>(
@@ -101,7 +102,8 @@ test('applying the same changes twice changes nothing', async () => {
         state: 'archived'
       }
     ],
-    people: [{ email: 'chris@example.com', name: 'Chris' }]
+    people: [{ email: 'chris@example.com', name: 'Chris' }],
+    seriesProvider: null
   })
 })
 
@@ -316,6 +318,7 @@ const appState = [
     domain: 'acme.dev',
     name: 'blog',
     senders: ['no-reply@acme.dev'],
+    series: null,
     viewers: []
   },
   {
@@ -323,9 +326,63 @@ const appState = [
     domain: 'acme.dev',
     name: 'shop',
     senders: ['no-reply@acme.dev', 'receipts@acme.dev'],
+    series: null,
     viewers: ['chris@example.com', 'sam@example.com']
   }
 ]
+
+test('series settings and the provider are stored, replaced and taken away', async () => {
+  const series = { from: noReply, postalAddress: 'Acme, 1 Main St, Dublin' }
+
+  const states = await run(
+    Effect.gen(function* () {
+      const repository = yield* DirectoryRepository
+
+      yield* seedExampleDirectory
+      yield* repository.applyChanges([
+        ...appChanges,
+        { _tag: 'SetSeriesProvider', provider: 'resend' },
+        { _tag: 'SetAppSeries', name: 'shop', series },
+        { _tag: 'SetAppSeries', name: 'missing', series }
+      ])
+      const set = yield* repository.currentState()
+
+      yield* repository.applyChanges([
+        { _tag: 'SetAppSeries', name: 'shop', series: { ...series, postalAddress: 'Acme, 2 Main St' } }
+      ])
+      const changed = yield* repository.currentState()
+
+      yield* repository.applyChanges([
+        { _tag: 'SetSeriesProvider', provider: null },
+        { _tag: 'SetAppSeries', name: 'shop', series: null }
+      ])
+      const removed = yield* repository.currentState()
+
+      return [set, changed, removed].map((state) => ({
+        provider: state.seriesProvider,
+        series: state.apps.map((app) => [app.name, app.series])
+      }))
+    })
+  )
+
+  expect<unknown>(states).toEqual([
+    {
+      provider: 'resend',
+      series: [
+        ['blog', null],
+        ['shop', { from: 'no-reply@acme.dev', postalAddress: 'Acme, 1 Main St, Dublin' }]
+      ]
+    },
+    {
+      provider: 'resend',
+      series: [
+        ['blog', null],
+        ['shop', { from: 'no-reply@acme.dev', postalAddress: 'Acme, 2 Main St' }]
+      ]
+    },
+    { provider: null, series: [['blog', null], ['shop', null]] }
+  ])
+})
 
 test('apps are stored with their senders, viewers and client id, and twice is the same as once', async () => {
   const states = await run(
@@ -382,6 +439,7 @@ test('setting senders and viewers replaces the lists, and an app added again mov
       domain: 'other.dev',
       name: 'shop',
       senders: ['hi@other.dev'],
+      series: null,
       viewers: []
     }
   ])

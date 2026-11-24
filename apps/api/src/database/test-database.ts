@@ -41,6 +41,12 @@ export const seedExampleDirectory = Effect.gen(function* () {
   const desired = desiredState(yield* validateMailConfig(exampleConfig))
 
   yield* repository.applyChanges(
-    planChanges(desired, { apps: [], domains: [], mailboxes: [], people: [] })
+    planChanges(desired, {
+      apps: [],
+      domains: [],
+      mailboxes: [],
+      people: [],
+      seriesProvider: null
+    })
   )
 })

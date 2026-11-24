@@ -319,7 +319,8 @@ test('applies Cloudflare and mail changes without the app when it is current', a
           ...mailbox,
           state: 'active' as const
         })),
-        people: desired.people
+        people: desired.people,
+        seriesProvider: null
       }),
       version: Option.some(appVersion)
     },
@@ -468,7 +469,8 @@ test('posts mail changes in batches of 500 in plan order', async () => {
       apps: [],
       domains: [],
       mailboxes: [],
-      people: []
+      people: [],
+      seriesProvider: null
     })
   )
 })
@@ -610,7 +612,8 @@ test('prints the no-changes line and does not ask when the plan is empty', async
           ...mailbox,
           state: 'active' as const
         })),
-        people: desired.people
+        people: desired.people,
+        seriesProvider: null
       }),
       version: Option.some(appVersion)
     },
@@ -641,7 +644,8 @@ test('sets the session cookie of an existing Access application to SameSite=Lax 
           ...mailbox,
           state: 'active' as const
         })),
-        people: desired.people
+        people: desired.people,
+        seriesProvider: null
       }),
       version: Option.some(appVersion)
     },

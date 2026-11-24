@@ -3,11 +3,21 @@ import { Schema } from 'effect'
 import { DomainName, EmailAddress, mailboxAddress } from './addresses'
 import type { MailConfig } from './config'
 
+// What an app's series go out with: the sender and the postal address in the
+// footer.
+export interface AppSeries {
+  from: EmailAddress
+  postalAddress: string
+}
+
+export type SeriesProvider = 'resend'
+
 export interface DesiredState {
   apps: readonly {
     domain: DomainName
     name: string
     senders: readonly EmailAddress[]
+    series: AppSeries | null
     viewers: readonly EmailAddress[]
   }[]
   domains: readonly DomainName[]
@@ -17,6 +27,7 @@ export interface DesiredState {
     people: readonly EmailAddress[]
   }[]
   people: readonly { email: EmailAddress; name: string }[]
+  seriesProvider: SeriesProvider | null
 }
 
 const decodeDomainName = Schema.decodeUnknownSync(DomainName)
@@ -51,6 +62,13 @@ export function desiredState(config: MailConfig): DesiredState {
       senders: sortedSet(
         app.senders.map((sender) => mailboxAddress(sender, app.domain))
       ),
+      series:
+        app.series === undefined
+          ? null
+          : {
+              from: mailboxAddress(app.series.from, app.domain),
+              postalAddress: app.series.postalAddress.trim()
+            },
       viewers: sortedSet(emailsOf(app.viewers))
     }))
     .sort((left, right) => compare(left.name, right.name))
@@ -75,6 +93,7 @@ export function desiredState(config: MailConfig): DesiredState {
     mailboxes: mailboxes.sort((left, right) =>
       compare(left.address, right.address)
     ),
-    people
+    people,
+    seriesProvider: config.series?.provider ?? null
   }
 }

@@ -40,7 +40,8 @@ const deployed: CurrentState = {
     ...mailbox,
     state: 'active' as const
   })),
-  people: desired.people
+  people: desired.people,
+  seriesProvider: null
 }
 
 const settledDomains = {
@@ -698,7 +699,8 @@ test('stops receiving for a removed domain and archives its mailboxes', async ()
           ...deployed.mailboxes,
           { address: oldBox, domain: oldDomain, people: [chris], state: 'active' as const }
         ],
-        people: deployed.people
+        people: deployed.people,
+        seriesProvider: null
       }),
       version: Option.some(appVersion)
     },

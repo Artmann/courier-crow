@@ -3,12 +3,111 @@ import { describe, expect, test } from 'bun:test'
 import {
   emailPattern,
   encodedSizeInBytes,
+  findStepsProblem,
+  formatDuration,
   formatSize,
+  parseDuration,
   replySubject,
   sendLimits,
+  seriesLimits,
   stripControlCharacters,
   tooLargeMessage
 } from './mail-rules'
+
+const minute = 60_000
+const hour = 60 * minute
+const day = 24 * hour
+
+describe('seriesLimits', () => {
+  test('are the limits of a series', () => {
+    expect(seriesLimits).toEqual({
+      keyLength: 200,
+      lastStepAfterMilliseconds: 90 * day,
+      nameLength: 100,
+      stepCount: 10
+    })
+  })
+})
+
+describe('parseDuration', () => {
+  test('reads minutes, hours and days, in the singular too', () => {
+    expect(
+      ['0 minutes', '1 minute', '90 minutes', '1 hour', '12 hours', '1 day', '3 days', ' 3 days '].map(
+        parseDuration
+      )
+    ).toEqual([0, minute, 90 * minute, hour, 12 * hour, day, 3 * day, 3 * day])
+  })
+
+  test('refuses what is not a duration', () => {
+    expect(
+      ['3 weeks', '3days', '-1 days', '1.5 days', 'days', '', '3  days', '1234567 days', '3 Days'].map(
+        parseDuration
+      )
+    ).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined
+    ])
+  })
+})
+
+describe('formatDuration', () => {
+  test('uses the largest whole unit', () => {
+    expect([0, minute, 90 * minute, 2 * hour, day, 120 * day, 25 * hour].map(formatDuration)).toEqual([
+      '0 minutes',
+      '1 minute',
+      '90 minutes',
+      '2 hours',
+      '1 day',
+      '120 days',
+      '25 hours'
+    ])
+  })
+})
+
+describe('findStepsProblem', () => {
+  const step = (after: string) => ({ after })
+
+  test('accepts steps in order within the limits', () => {
+    expect(
+      findStepsProblem([step('0 minutes'), step('3 days'), step('3 days'), step('90 days')])
+    ).toEqual(undefined)
+  })
+
+  test('needs a step', () => {
+    expect(findStepsProblem([])).toEqual('A series needs at least one step.')
+  })
+
+  test('refuses more than 10 steps', () => {
+    expect(findStepsProblem(Array.from({ length: 12 }, () => step('1 day')))).toEqual(
+      'A series can have at most 10 steps. This one has 12.'
+    )
+  })
+
+  test('refuses a duration it cannot read', () => {
+    expect(findStepsProblem([step('1 day'), step('3 weeks')])).toEqual(
+      '"3 weeks" is not a duration. Use minutes, hours or days, for example "3 days".'
+    )
+  })
+
+  test('refuses steps out of order', () => {
+    expect(findStepsProblem([step('1 day'), step('5 days'), step('2 days')])).toEqual(
+      'Steps must be in order of time. Step 3 (2 days) comes before step 2 (5 days).'
+    )
+  })
+
+  test('refuses a last step past 90 days', () => {
+    expect(findStepsProblem([step('1 day'), step('120 days')])).toEqual(
+      'The last step is 120 days after enrolment. The limit is 90 days.'
+    )
+  })
+})
 
 describe('sendLimits', () => {
   test('are the limits of the sending service and the store', () => {

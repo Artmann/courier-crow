@@ -103,6 +103,7 @@ function applyChange(state: CurrentState, change: Change): CurrentState {
                 domain: change.domain,
                 name: change.name,
                 senders: [],
+                series: null,
                 viewers: []
               }
             ].sort((left, right) => (left.name < right.name ? -1 : 1))
@@ -230,11 +231,16 @@ function applyChange(state: CurrentState, change: Change): CurrentState {
         ...app,
         senders: sorted([...new Set(change.senders)])
       }))
+    // An app that is not there is left alone, like the API's update.
+    case 'SetAppSeries':
+      return updateApp(change.name, (app) => ({ ...app, series: change.series }))
     case 'SetAppViewers':
       return updateApp(change.name, (app) => ({
         ...app,
         viewers: sorted([...new Set(change.viewers)])
       }))
+    case 'SetSeriesProvider':
+      return { ...state, seriesProvider: change.provider }
   }
 }
 
@@ -272,12 +278,16 @@ export function MailboxApiFake(
           const applied = Effect.suspend(() => {
             calls.appliedChanges.push([...changes])
 
-            let next = Option.getOrElse(state, () => ({
-              apps: [],
-              domains: [],
-              mailboxes: [],
-              people: []
-            }))
+            let next = Option.getOrElse(
+              state,
+              (): CurrentState => ({
+                apps: [],
+                domains: [],
+                mailboxes: [],
+                people: [],
+                seriesProvider: null
+              })
+            )
 
             for (const change of changes) {
               if (

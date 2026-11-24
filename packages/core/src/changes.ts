@@ -13,6 +13,16 @@ export const AppName = Schema.String.pipe(
   )
 )
 
+// The postal address goes on one line of every series mail's footer.
+export const AppSeriesSettings = Schema.Struct({
+  from: EmailAddress,
+  postalAddress: Schema.String.pipe(
+    Schema.check(Schema.isMinLength(1), Schema.isMaxLength(300))
+  )
+})
+
+export const SeriesProviderName = Schema.Literal('resend')
+
 export const CurrentState = Schema.Struct({
   apps: Schema.Array(
     Schema.Struct({
@@ -22,6 +32,8 @@ export const CurrentState = Schema.Struct({
       domain: DomainName,
       name: AppName,
       senders: Schema.Array(EmailAddress),
+      // Null: the app cannot enrol people in series.
+      series: Schema.NullOr(AppSeriesSettings),
       viewers: Schema.Array(EmailAddress)
     })
   ),
@@ -35,7 +47,8 @@ export const CurrentState = Schema.Struct({
       state: Schema.Literals(['active', 'archived', 'purging'])
     })
   ),
-  people: Schema.Array(Schema.Struct({ email: EmailAddress, name: Schema.String }))
+  people: Schema.Array(Schema.Struct({ email: EmailAddress, name: Schema.String })),
+  seriesProvider: Schema.NullOr(SeriesProviderName)
 })
 export type CurrentState = typeof CurrentState.Type
 
@@ -77,9 +90,19 @@ export const Change = Schema.Union([
     name: AppName,
     senders: Schema.Array(EmailAddress)
   }),
+  // Null takes series away from the app; enrolments already made stop
+  // sending.
+  Schema.TaggedStruct('SetAppSeries', {
+    name: AppName,
+    series: Schema.NullOr(AppSeriesSettings)
+  }),
   Schema.TaggedStruct('SetAppViewers', {
     name: AppName,
     viewers: Schema.Array(EmailAddress)
+  }),
+  // The provider of the whole deployment. Null when no series are set up.
+  Schema.TaggedStruct('SetSeriesProvider', {
+    provider: Schema.NullOr(SeriesProviderName)
   })
 ])
 export type Change = typeof Change.Type
@@ -254,6 +277,26 @@ export function planChanges(
     .filter((app) => currentApps.get(app.name)?.domain !== app.domain)
     .map((app) => ({ _tag: 'AddApp' as const, domain: app.domain, name: app.name }))
 
+  const setSeriesProvider =
+    desired.seriesProvider === current.seriesProvider
+      ? []
+      : [{ _tag: 'SetSeriesProvider' as const, provider: desired.seriesProvider }]
+
+  const setAppSeries = desired.apps
+    .filter((app) => {
+      const existing = currentApps.get(app.name)?.series ?? null
+
+      return (
+        existing?.from !== app.series?.from ||
+        existing?.postalAddress !== app.series?.postalAddress
+      )
+    })
+    .map((app) => ({
+      _tag: 'SetAppSeries' as const,
+      name: app.name,
+      series: app.series === null ? null : { ...app.series }
+    }))
+
   const setAppSenders = desired.apps
     .filter(
       (app) => !sameList(app.senders, currentApps.get(app.name)?.senders ?? [])
@@ -293,6 +336,8 @@ export function planChanges(
     ...sorted(addMailboxes, (change) => change.address),
     ...sorted(restoreMailboxes, (change) => change.address),
     ...sorted(addApps, (change) => change.name),
+    ...setSeriesProvider,
+    ...sorted(setAppSeries, (change) => change.name),
     ...sorted(setAppSenders, (change) => change.name),
     ...sorted(setAppViewers, (change) => change.name),
     ...sorted(grantAccess, (change) => `${change.mailbox}\n${change.person}`),

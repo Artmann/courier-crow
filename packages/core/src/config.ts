@@ -35,6 +35,11 @@ const mailConfigSchema = Schema.Struct({
       Schema.Struct({
         domain: DomainName,
         senders: Schema.Array(Schema.String),
+        // Series the app may enrol people in: sent from one of its senders,
+        // with the postal address in the footer of every mail.
+        series: Schema.optionalKey(
+          Schema.Struct({ from: Schema.String, postalAddress: Schema.String })
+        ),
         viewers: Schema.Array(Schema.String)
       })
     )
@@ -51,7 +56,10 @@ const mailConfigSchema = Schema.Struct({
   people: Schema.Record(
     Schema.String,
     Schema.Struct({ email: EmailAddress, name: Schema.String })
-  )
+  ),
+  // The provider series go through. Cloudflare's sending is for
+  // transactional mail only.
+  series: Schema.optionalKey(Schema.Struct({ provider: Schema.Literal('resend') }))
 })
 
 export type MailConfig = typeof mailConfigSchema.Type
@@ -86,6 +94,16 @@ function formatPath(path: readonly PropertyKey[]): string {
 const exampleApp =
   "{ domain: 'acme.dev', senders: ['no-reply'], viewers: ['chris'] }"
 const exampleMailbox = "{ people: ['chris'] }"
+const exampleSeries = "{ from: 'hello', postalAddress: 'Acme, 1 Main St, Dublin' }"
+
+const maxPostalAddressLength = 300
+
+export const seriesProviderMessage =
+  "Series need a mail provider that allows them. Add series: { provider: 'resend' } to mail.config.ts, deploy, and run mailbox set-secret RESEND_API_KEY."
+
+export function postalAddressMessage(app: string): string {
+  return `Series for ${app} need a postalAddress. It is shown in the footer of every mail.`
+}
 
 // Says which entry is wrong and what to write instead.
 function describeIssue(path: readonly PropertyKey[], message: string): string {
@@ -109,6 +127,14 @@ function describeIssue(path: readonly PropertyKey[], message: string): string {
 
       if (third === 'domain' && !isMissing) {
         return `${formatPath(path.slice(0, 3))} must be a domain name in lower case, for example 'acme.dev'.`
+      }
+
+      if (third === 'series') {
+        if (path[3] === 'postalAddress' && isMissing) {
+          return postalAddressMessage(String(second))
+        }
+
+        return `${formatPath(path.slice(0, 3))} needs a from and a postalAddress, for example ${exampleSeries}.`
       }
 
       return `${formatPath(path.slice(0, 2))} needs a domain, senders and viewers, for example ${exampleApp}.`
@@ -147,6 +173,9 @@ function describeIssue(path: readonly PropertyKey[], message: string): string {
       }
 
       return `${formatPath(path.slice(0, 2))} needs an email and a name.`
+
+    case 'series':
+      return "series.provider must be 'resend', the only provider Mailbox supports for now."
 
     default:
       return path.length === 0
@@ -315,6 +344,44 @@ function findAppProblem(config: MailConfig): string | undefined {
         return `App ${name} lists "${viewer}" as a viewer, but there is no person named "${viewer}" under people. Add them or remove the name.`
       }
     }
+
+    if (app.series !== undefined) {
+      const problem = findSeriesProblem(config, name, app.senders, app.series)
+
+      if (problem !== undefined) {
+        return problem
+      }
+    }
+  }
+
+  return undefined
+}
+
+function findSeriesProblem(
+  config: MailConfig,
+  name: string,
+  senders: readonly string[],
+  series: { from: string; postalAddress: string }
+): string | undefined {
+  if (config.series === undefined) {
+    return seriesProviderMessage
+  }
+
+  if (series.postalAddress.trim() === '') {
+    return postalAddressMessage(name)
+  }
+
+  // The footer puts it on one line of the text body.
+  if (lineBreakPattern.test(series.postalAddress)) {
+    return `The postalAddress of ${name} must fit on one line. Separate its parts with commas.`
+  }
+
+  if ([...series.postalAddress].length > maxPostalAddressLength) {
+    return `The postalAddress of ${name} is longer than ${maxPostalAddressLength} characters. Shorten it.`
+  }
+
+  if (!senders.includes(series.from)) {
+    return `Series for ${name} send from "${series.from}", which is not one of its senders. Add "${series.from}" to senders or use one of them.`
   }
 
   return undefined

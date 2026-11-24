@@ -28,11 +28,18 @@ function currentFrom(
       state: 'active' as const
     })),
     people: state.people,
+    seriesProvider: state.seriesProvider,
     ...overrides
   }
 }
 
-const empty: CurrentState = { apps: [], domains: [], mailboxes: [], people: [] }
+const empty: CurrentState = {
+  apps: [],
+  domains: [],
+  mailboxes: [],
+  people: [],
+  seriesProvider: null
+}
 
 const withShop = desiredState(
   await Effect.runPromise(
@@ -73,6 +80,7 @@ function applyPlan(
                   domain: change.domain,
                   name: change.name,
                   senders: [],
+                  series: null,
                   viewers: []
                 }
               ]
@@ -176,6 +184,13 @@ function applyPlan(
             app.name === change.name ? { ...app, senders: change.senders } : app
           )
         }
+      case 'SetAppSeries':
+        return {
+          ...state,
+          apps: state.apps.map((app) =>
+            app.name === change.name ? { ...app, series: change.series } : app
+          )
+        }
       case 'SetAppViewers':
         return {
           ...state,
@@ -183,6 +198,8 @@ function applyPlan(
             app.name === change.name ? { ...app, viewers: change.viewers } : app
           )
         }
+      case 'SetSeriesProvider':
+        return { ...state, seriesProvider: change.provider }
     }
   }, current)
 }
@@ -197,9 +214,101 @@ function reported(state: CurrentState): unknown {
     mailboxes: state.mailboxes
       .filter((mailbox) => mailbox.state === 'active')
       .map(({ state: _state, ...mailbox }) => mailbox),
-    people: state.people
+    people: state.people,
+    seriesProvider: state.seriesProvider
   }
 }
+
+const withSeries: DesiredState = desiredState(
+  await Effect.runPromise(
+    validateMailConfig({
+      ...exampleConfig,
+      apps: {
+        shop: {
+          domain: 'acme.dev',
+          senders: ['no-reply', 'hello'],
+          series: { from: 'hello', postalAddress: 'Acme, 1 Main St, Dublin' },
+          viewers: ['chris']
+        }
+      },
+      series: { provider: 'resend' }
+    })
+  )
+)
+
+describe('series', () => {
+  test('sets the provider and the series of a new app right after adding it', () => {
+    expect<unknown>(planChanges(withSeries, currentFrom(desired))).toEqual([
+      { _tag: 'AddApp', domain: 'acme.dev', name: 'shop' },
+      { _tag: 'SetSeriesProvider', provider: 'resend' },
+      {
+        _tag: 'SetAppSeries',
+        name: 'shop',
+        series: { from: 'hello@acme.dev', postalAddress: 'Acme, 1 Main St, Dublin' }
+      },
+      {
+        _tag: 'SetAppSenders',
+        name: 'shop',
+        senders: ['hello@acme.dev', 'no-reply@acme.dev']
+      },
+      { _tag: 'SetAppViewers', name: 'shop', viewers: ['chris@example.com'] }
+    ])
+  })
+
+  test('plans nothing when the series match', () => {
+    expect(planChanges(withSeries, currentFrom(withSeries))).toEqual([])
+  })
+
+  test('changes the postal address', () => {
+    const moved: DesiredState = {
+      ...withSeries,
+      apps: withSeries.apps.map((app) => ({
+        ...app,
+        series: { from: email('hello@acme.dev'), postalAddress: 'Acme, 2 Main St' }
+      }))
+    }
+
+    expect<unknown>(planChanges(moved, currentFrom(withSeries))).toEqual([
+      {
+        _tag: 'SetAppSeries',
+        name: 'shop',
+        series: { from: 'hello@acme.dev', postalAddress: 'Acme, 2 Main St' }
+      }
+    ])
+  })
+
+  test('removes the series and the provider', () => {
+    const without: DesiredState = {
+      ...withSeries,
+      apps: withSeries.apps.map((app) => ({ ...app, series: null })),
+      seriesProvider: null
+    }
+
+    expect<unknown>(planChanges(without, currentFrom(withSeries))).toEqual([
+      { _tag: 'SetSeriesProvider', provider: null },
+      { _tag: 'SetAppSeries', name: 'shop', series: null }
+    ])
+  })
+
+  test('does not set series on an app that is removed', () => {
+    expect<unknown>(planChanges(desired, currentFrom(withSeries))).toEqual([
+      { _tag: 'SetSeriesProvider', provider: null },
+      { _tag: 'RemoveApp', name: 'shop' }
+    ])
+  })
+
+  test.each([
+    ['nothing', empty, withSeries],
+    ['no series', currentFrom(withShop), withSeries],
+    ['series', currentFrom(withSeries), withShop],
+    ['series', currentFrom(withSeries), desired]
+  ])('applying the plan to a state with %s gives the desired state', (_name, current, wanted) => {
+    const next = applyPlan(current, planChanges(wanted, current))
+
+    expect(reported(next)).toEqual(reported(currentFrom(wanted)))
+    expect(planChanges(wanted, next)).toEqual([])
+  })
+})
 
 describe('apps', () => {
   test('adds an app after the mailboxes and before access', () => {
@@ -307,7 +416,8 @@ describe('apps', () => {
       ...mailbox,
       people: mailbox.people.filter((person) => person !== 'sam@example.com')
     })),
-    people: withShop.people.filter((person) => person.email !== 'sam@example.com')
+    people: withShop.people.filter((person) => person.email !== 'sam@example.com'),
+    seriesProvider: null
   }
 
   test('takes a removed person off the viewers before removing them', () => {
@@ -417,7 +527,8 @@ test('archives a mailbox and removes a person in one plan', () => {
     mailboxes: desired.mailboxes.filter(
       (mailbox) => mailbox.address === 'billing@acme.dev'
     ),
-    people: desired.people.filter((person) => person.email !== 'sam@example.com')
+    people: desired.people.filter((person) => person.email !== 'sam@example.com'),
+    seriesProvider: null
   }
 
   expect<unknown>(planChanges(smaller, currentFrom(desired))).toEqual([
@@ -606,9 +717,9 @@ test('revokes a removed person on an archived mailbox before removing them', () 
 })
 
 test('removes a domain but keeps its archived mailboxes', () => {
-  const none: DesiredState = { apps: [], domains: [], mailboxes: [], people: [] }
+  const none: DesiredState = { ...empty, apps: [] }
   const current: CurrentState = {
-    apps: [],
+    ...empty,
     domains: [domain('old.io')],
     mailboxes: [
       {
@@ -617,8 +728,7 @@ test('removes a domain but keeps its archived mailboxes', () => {
         people: [],
         state: 'archived'
       }
-    ],
-    people: []
+    ]
   }
 
   expect<unknown>(planChanges(none, current)).toEqual([
@@ -627,7 +737,7 @@ test('removes a domain but keeps its archived mailboxes', () => {
 })
 
 test('archives the mailboxes of a removed domain, then removes it', () => {
-  const none: DesiredState = { apps: [], domains: [], mailboxes: [], people: [] }
+  const none: DesiredState = { ...empty, apps: [] }
 
   expect<unknown>(planChanges(none, currentFrom(desired))).toEqual([
     {

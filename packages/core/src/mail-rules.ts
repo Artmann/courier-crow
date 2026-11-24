@@ -16,6 +16,104 @@ export const sendLimits = {
   textBytes: 500_000
 } as const
 
+const minute = 60_000
+const hour = 60 * minute
+const day = 24 * hour
+
+// What one enrolment in a series may hold. The key and the series name are
+// counted in characters.
+export const seriesLimits = {
+  keyLength: 200,
+  lastStepAfterMilliseconds: 90 * day,
+  nameLength: 100,
+  stepCount: 10
+} as const
+
+const durationPattern = /^(\d{1,6}) (minute|minutes|hour|hours|day|days)$/
+const unitMilliseconds: Record<string, number> = {
+  day,
+  days: day,
+  hour,
+  hours: hour,
+  minute,
+  minutes: minute
+}
+
+// '3 days' → milliseconds. Minutes, hours and days, a whole number, one
+// space. Anything else is undefined.
+export function parseDuration(value: string): number | undefined {
+  const match = durationPattern.exec(value.trim())
+
+  if (match === null) {
+    return undefined
+  }
+
+  const [, count, unit] = match
+  const size = unitMilliseconds[unit ?? '']
+
+  return size === undefined ? undefined : Number(count) * size
+}
+
+// A duration in the largest unit it is a whole number of.
+export function formatDuration(milliseconds: number): string {
+  const [size, name] =
+    milliseconds > 0 && milliseconds % day === 0
+      ? [day, 'day']
+      : milliseconds > 0 && milliseconds % hour === 0
+        ? [hour, 'hour']
+        : [minute, 'minute']
+  const count = Math.floor(milliseconds / size)
+
+  return `${count} ${name}${count === 1 ? '' : 's'}`
+}
+
+export function notADurationMessage(value: string): string {
+  return `"${value}" is not a duration. Use minutes, hours or days, for example "3 days".`
+}
+
+// What is wrong with the steps of a series, as the person enrolling should
+// read it, or undefined. The client and the API check the same way.
+export function findStepsProblem(
+  steps: readonly { after: string }[]
+): string | undefined {
+  if (steps.length === 0) {
+    return 'A series needs at least one step.'
+  }
+
+  if (steps.length > seriesLimits.stepCount) {
+    return `A series can have at most ${seriesLimits.stepCount} steps. This one has ${steps.length}.`
+  }
+
+  const times: number[] = []
+
+  for (const step of steps) {
+    const time = parseDuration(step.after)
+
+    if (time === undefined) {
+      return notADurationMessage(step.after)
+    }
+
+    times.push(time)
+  }
+
+  for (let index = 1; index < times.length; index++) {
+    const previous = times[index - 1] ?? 0
+    const current = times[index] ?? 0
+
+    if (current < previous) {
+      return `Steps must be in order of time. Step ${index + 1} (${steps[index]?.after.trim()}) comes before step ${index} (${steps[index - 1]?.after.trim()}).`
+    }
+  }
+
+  const last = times.at(-1) ?? 0
+
+  if (last > seriesLimits.lastStepAfterMilliseconds) {
+    return `The last step is ${formatDuration(last)} after enrolment. The limit is ${formatDuration(seriesLimits.lastStepAfterMilliseconds)}.`
+  }
+
+  return undefined
+}
+
 // A send that has been queued this long never finished. It counts as failed,
 // and as possibly sent.
 export const stuckAfterMilliseconds = 5 * 60_000

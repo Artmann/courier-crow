@@ -870,7 +870,8 @@ test('removing a domain leaves its archived mailboxes and their mail', async () 
       people: [
         { email: 'chris@example.com', name: 'Chris' },
         { email: 'sam@example.com', name: 'Sam' }
-      ]
+      ],
+      seriesProvider: null
     },
     threads: { nextCursor: null, threads: [summary(1)] }
   })

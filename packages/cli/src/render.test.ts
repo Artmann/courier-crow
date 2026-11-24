@@ -101,7 +101,8 @@ test('renders a removed mailbox as one archive line: its people keep reading it'
           ...mailbox,
           state: 'active' as const
         })),
-        people: desired.people
+        people: desired.people,
+        seriesProvider: null
       }
     ),
     resources: []
@@ -341,6 +342,41 @@ test('renders apps in their own section, a new app as one line with its senders'
       '  + add app shop (sends as no-reply@acme.dev, receipts@acme.dev)'
     ].join('\n')
   )
+})
+
+test('renders the series provider first, and the series of each app', () => {
+  const hi = email('hello@acme.dev')
+  const plan: DeployPlan = {
+    app: 'unchanged',
+    cloudflare: [],
+    appsWithoutCredentials: [],
+    currentPeople: [],
+    mail: [
+      { _tag: 'AddApp', domain, name: 'shop' },
+      { _tag: 'SetSeriesProvider', provider: 'resend' },
+      { _tag: 'SetAppSeries', name: 'blog', series: null },
+      { _tag: 'SetAppSeries', name: 'news', series: { from: hi, postalAddress: 'Acme, 2 Main St' } },
+      { _tag: 'SetAppSeries', name: 'shop', series: { from: hi, postalAddress: 'Acme, 1 Main St' } },
+      { _tag: 'SetAppSenders', name: 'shop', senders: [hi] }
+    ],
+    resources: []
+  }
+  const removed: DeployPlan = {
+    ...plan,
+    mail: [{ _tag: 'SetSeriesProvider', provider: null }]
+  }
+
+  expect([renderPlan(plan, config), renderPlan(removed, config)]).toEqual([
+    [
+      'Apps',
+      '  + send series through Resend',
+      '  - stop series of blog (enrolments left stop sending)',
+      '  ~ news sends series from hello@acme.dev, with "Acme, 2 Main St" in the footer',
+      '  + add app shop (sends as hello@acme.dev)',
+      '  + shop sends series from hello@acme.dev, with "Acme, 1 Main St" in the footer'
+    ].join('\n'),
+    ['Apps', '  - stop sending series (no provider is set up)'].join('\n')
+  ])
 })
 
 test('an app that changes domain is moved, not added', () => {

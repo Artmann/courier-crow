@@ -76,6 +76,7 @@ type AppChange = Extract<
       | 'RemoveApp'
       | 'SetAppClient'
       | 'SetAppSenders'
+      | 'SetAppSeries'
       | 'SetAppViewers'
   }
 >
@@ -86,7 +87,21 @@ function isAppChange(change: Change): change is AppChange {
     change._tag === 'RemoveApp' ||
     change._tag === 'SetAppClient' ||
     change._tag === 'SetAppSenders' ||
+    change._tag === 'SetAppSeries' ||
     change._tag === 'SetAppViewers'
+  )
+}
+
+const providerNames = { resend: 'Resend' } as const
+
+// The line of the series provider, at the top of the Apps section.
+function providerLines(plan: DeployPlan): string[] {
+  return plan.mail.flatMap((change) =>
+    change._tag !== 'SetSeriesProvider'
+      ? []
+      : change.provider === null
+        ? ['- stop sending series (no provider is set up)']
+        : [`+ send series through ${providerNames[change.provider]}`]
   )
 }
 
@@ -170,14 +185,22 @@ function changeLines(
         return []
       case 'SetAppSenders':
         return added.has(change.name) ? [] : [`~ change senders of ${change.name}`]
+      case 'SetAppSeries':
+        return change.series === null
+          ? [`- stop series of ${change.name} (enrolments left stop sending)`]
+          : [
+              `${added.has(change.name) ? '+' : '~'} ${change.name} sends series from ${change.series.from}, with "${change.series.postalAddress}" in the footer`
+            ]
       case 'SetAppViewers':
         return added.has(change.name) ? [] : [`~ change viewers of ${change.name}`]
     }
   })
 }
 
+type MailChange = Exclude<Change, AppChange | { _tag: 'SetSeriesProvider' }>
+
 // The domain a mail change belongs to, or undefined for the People section.
-function mailDomain(change: Exclude<Change, AppChange>): string | undefined {
+function mailDomain(change: MailChange): string | undefined {
   switch (change._tag) {
     case 'AddDomain':
     case 'AddMailbox':
@@ -197,7 +220,7 @@ function mailDomain(change: Exclude<Change, AppChange>): string | undefined {
 }
 
 function mailLine(
-  change: Exclude<Change, AppChange>,
+  change: MailChange,
   currentPeople: DeployPlan['currentPeople']
 ): string {
   switch (change._tag) {
@@ -266,7 +289,7 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
   const peopleLines: string[] = []
 
   for (const change of plan.mail) {
-    if (isAppChange(change)) {
+    if (isAppChange(change) || change._tag === 'SetSeriesProvider') {
       continue
     }
 
@@ -310,7 +333,7 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
       .sort(compare)
       .flatMap((domain) => section(domain, domainLines.get(domain) ?? [])),
     ...section('People', peopleLines),
-    ...section('Apps', appLines(plan, config)),
+    ...section('Apps', [...providerLines(plan), ...appLines(plan, config)]),
     ...section('Access to the app', accessLines)
   ]
 
