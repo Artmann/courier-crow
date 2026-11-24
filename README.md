@@ -271,7 +271,8 @@ The repository is a Bun workspace:
 - `apps/api`: the Cloudflare Worker: receiving, reading, sending, sign-in checks, the admin endpoints for the CLI, D1 and R2 storage.
 - `apps/web`: the React web app.
 - `packages/ui`: shared React components.
-- `packages/cli`: the `mailbox` command (`plan`, `deploy`, `purge`).
+- `packages/cli`: the `mailbox` command (`plan`, `deploy`, `purge`, `rotate-app-secret`).
+- `packages/client`: `@mailbox/client`, the library apps send transactional mail with. No Effect, plain `fetch`.
 - `docs/superpowers/specs/`: the design.
 
 Commands, from the repository root:

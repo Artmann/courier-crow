@@ -1,0 +1,306 @@
+// Sends mail through a Mailbox deployment, as an app declared in
+// mail.config.ts. Plain fetch and Web APIs only, so it runs in Node, Bun,
+// Workers and edge runtimes. It never retries on its own.
+
+export class MailClientError extends Error {
+  override name = 'MailClientError'
+}
+
+export interface MailClientOptions {
+  clientId?: string | undefined
+  clientSecret?: string | undefined
+  // For tests, and for runtimes with their own fetch.
+  fetch?: typeof fetch | undefined
+  // Where the Mailbox app lives, for example https://mail.acme.dev.
+  url?: string | undefined
+}
+
+// A React element, as far as the client needs to know one. Typed by shape so
+// apps without React need no React types.
+export interface TemplateElement {
+  key: unknown
+  props: unknown
+  type: unknown
+}
+
+interface MessageBase {
+  // Send again although the first send may have gone out. Only for a key
+  // whose earlier send ended uncertain.
+  allowDuplicate?: boolean
+  from: string
+  // Unique per message, for example `reset-${user.id}-${token.id}`. A retry
+  // with the same key never sends twice.
+  idempotencyKey: string
+  replyTo?: string
+  subject: string
+  // Shown in the log. Defaults to the template's component name.
+  templateName?: string
+  to: string
+}
+
+export type MailMessage = MessageBase &
+  ({ html: string; text: string } | { template: TemplateElement })
+
+export type SendResult =
+  | { id: string; state: 'sent' }
+  | { id: string; state: 'queued' }
+  // id is null when Mailbox did not answer, so the outcome is unknown.
+  | {
+      id: string | null
+      isOutcomeUncertain: boolean
+      notice: string
+      state: 'failed'
+    }
+
+export interface StoredMessage {
+  createdAt: string
+  failureReason: string | null
+  from: string
+  id: string
+  idempotencyKey: string
+  isOutcomeUncertain: boolean
+  notice: string | null
+  replyTo: string | null
+  sentAt: string | null
+  state: 'failed' | 'queued' | 'sent'
+  subject: string
+  templateName: string
+  to: string
+}
+
+export interface MailClient {
+  getMessage: (id: string) => Promise<StoredMessage>
+  send: (message: MailMessage) => Promise<SendResult>
+}
+
+const timeoutInMilliseconds = 30_000
+
+const missingSettingsMessage =
+  'Set MAILBOX_URL, MAILBOX_CLIENT_ID and MAILBOX_CLIENT_SECRET for this app. Run mailbox deploy to get them.'
+const credentialsMessage =
+  "Mailbox rejected this app's credentials. Check MAILBOX_CLIENT_ID and MAILBOX_CLIENT_SECRET, or run mailbox rotate-app-secret <name>."
+const rendererMissingMessage =
+  'Install @react-email/render to send React templates, or pass html and text.'
+
+type Answer =
+  | { _tag: 'Body'; body: unknown }
+  | { _tag: 'Unknown'; notice: string }
+
+function isTimeout(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'name' in error &&
+    (error.name === 'TimeoutError' || error.name === 'AbortError')
+  )
+}
+
+// The { message } of an answer of ours, or null for anything else (an Access
+// page, a proxy's error page).
+async function messageOf(response: Response): Promise<string | null> {
+  if (!(response.headers.get('content-type') ?? '').includes('application/json')) {
+    return null
+  }
+
+  try {
+    const body: unknown = await response.json()
+
+    return typeof body === 'object' &&
+      body !== null &&
+      'message' in body &&
+      typeof body.message === 'string'
+      ? body.message
+      : null
+  } catch {
+    return null
+  }
+}
+
+function templateNameOf(template: TemplateElement): string {
+  const type = template.type
+
+  if (typeof type === 'function') {
+    const named = type as { displayName?: unknown; name?: unknown }
+    const name =
+      typeof named.displayName === 'string' && named.displayName !== ''
+        ? named.displayName
+        : named.name
+
+    return typeof name === 'string' && name !== '' ? name : 'unnamed'
+  }
+
+  return 'unnamed'
+}
+
+type Renderer = typeof import('@react-email/render')
+
+// The renderer is an optional peer dependency, loaded only for a template.
+// `load` is for tests.
+export async function renderTemplate(
+  template: TemplateElement,
+  load: () => Promise<Pick<Renderer, 'render'>> = () =>
+    import('@react-email/render')
+): Promise<{ html: string; text: string }> {
+  let render: Renderer['render']
+
+  try {
+    ;({ render } = await load())
+  } catch {
+    throw new MailClientError(rendererMissingMessage)
+  }
+
+  // A React element by shape; the renderer takes it as one.
+  const node = template as Parameters<typeof render>[0]
+
+  return {
+    html: await render(node),
+    text: await render(node, { plainText: true })
+  }
+}
+
+export function createMailClient(options: MailClientOptions): MailClient {
+  const { clientId, clientSecret, url } = options
+
+  if (
+    clientId === undefined ||
+    clientId.trim() === '' ||
+    clientSecret === undefined ||
+    clientSecret.trim() === '' ||
+    url === undefined ||
+    url.trim() === ''
+  ) {
+    throw new MailClientError(missingSettingsMessage)
+  }
+
+  const base = url.trim().replace(/\/+$/, '')
+  const send = options.fetch ?? globalThis.fetch
+
+  // One request, read as the API's body, or as an unknown outcome when
+  // Mailbox did not answer. Everything else throws.
+  const request = async (
+    method: 'GET' | 'POST',
+    path: string,
+    body?: unknown
+  ): Promise<Answer> => {
+    let response: Response
+
+    try {
+      response = await send(`${base}${path}`, {
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        headers: {
+          'cf-access-client-id': clientId,
+          'cf-access-client-secret': clientSecret,
+          ...(body === undefined ? {} : { 'content-type': 'application/json' })
+        },
+        method,
+        // Access sends a request it does not let through to its sign-in
+        // page. That is never an answer of ours.
+        redirect: 'manual',
+        signal: AbortSignal.timeout(timeoutInMilliseconds)
+      })
+    } catch (error) {
+      return {
+        _tag: 'Unknown',
+        notice: isTimeout(error)
+          ? `Mailbox at ${base} did not answer within ${timeoutInMilliseconds / 1000} seconds. The message may or may not have been sent.`
+          : `Could not reach Mailbox at ${base}. The message may or may not have been sent.`
+      }
+    }
+
+    if (
+      response.type === 'opaqueredirect' ||
+      (response.status >= 300 && response.status < 400)
+    ) {
+      throw new MailClientError(credentialsMessage)
+    }
+
+    if (response.ok) {
+      return { _tag: 'Body', body: await response.json() }
+    }
+
+    const message = await messageOf(response)
+
+    if (response.status >= 500) {
+      return {
+        _tag: 'Unknown',
+        notice: `${message ?? `Mailbox answered with status ${response.status}.`} The message may or may not have been sent.`
+      }
+    }
+
+    if (message === null) {
+      throw new MailClientError(
+        response.status === 401 || response.status === 403
+          ? credentialsMessage
+          : `Mailbox answered with status ${response.status}. Check MAILBOX_URL.`
+      )
+    }
+
+    throw new MailClientError(message)
+  }
+
+  return {
+    getMessage: async (id) => {
+      const answer = await request(
+        'GET',
+        `/api/transactional/messages/${encodeURIComponent(id)}`
+      )
+
+      if (answer._tag === 'Unknown') {
+        throw new MailClientError(
+          answer.notice.replace(' The message may or may not have been sent.', ' Try again.')
+        )
+      }
+
+      return answer.body as StoredMessage
+    },
+
+    send: async (message) => {
+      const content =
+        'template' in message
+          ? await renderTemplate(message.template)
+          : { html: message.html, text: message.text }
+      const templateName =
+        message.templateName ??
+        ('template' in message ? templateNameOf(message.template) : 'unnamed')
+
+      const answer = await request('POST', '/api/transactional/messages', {
+        ...(message.allowDuplicate === undefined
+          ? {}
+          : { allowDuplicate: message.allowDuplicate }),
+        from: message.from,
+        html: content.html,
+        idempotencyKey: message.idempotencyKey,
+        ...(message.replyTo === undefined ? {} : { replyTo: message.replyTo }),
+        subject: message.subject,
+        templateName,
+        text: content.text,
+        to: message.to
+      })
+
+      if (answer._tag === 'Unknown') {
+        return {
+          id: null,
+          isOutcomeUncertain: true,
+          notice: answer.notice,
+          state: 'failed'
+        }
+      }
+
+      const result = answer.body as {
+        id: string
+        isOutcomeUncertain: boolean
+        notice: string | null
+        state: 'failed' | 'queued' | 'sent'
+      }
+
+      return result.state === 'failed'
+        ? {
+            id: result.id,
+            isOutcomeUncertain: result.isOutcomeUncertain,
+            notice: result.notice ?? 'The message was not sent.',
+            state: 'failed'
+          }
+        : { id: result.id, state: result.state }
+    }
+  }
+}
