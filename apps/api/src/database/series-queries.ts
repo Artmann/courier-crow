@@ -157,6 +157,11 @@ interface SeriesQueriesShape {
     key: string
   ) => Effect.Effect<Option.Option<EnrollmentRow>, Failure>
   findSeriesApp: (name: string) => Effect.Effect<Option.Option<SeriesAppRow>, Failure>
+  // The app and address of an unsubscribe token. The token is compared
+  // exactly.
+  findToken: (
+    token: string
+  ) => Effect.Effect<Option.Option<{ address: EmailAddress; appName: string }>, Failure>
   // One statement per step, each an insert that keeps a row already there.
   insertSteps: (steps: readonly NewStep[]) => Effect.Effect<void, Failure>
   isSuppressed: (
@@ -423,6 +428,19 @@ export class SeriesQueries extends Context.Service<SeriesQueries, SeriesQueriesS
                         from: row.series_from,
                         postalAddress: row.series_postal_address
                       })
+              }))
+            )
+          )
+        ),
+
+        findToken: timed('findToken', (token: string) =>
+          sql<{ address: string; app_name: string }>`
+            SELECT app_name, address FROM unsubscribe_tokens WHERE token = ${token}
+          `.pipe(
+            Effect.map((rows) =>
+              Option.map(Option.fromNullishOr(rows[0]), (row) => ({
+                address: decodeEmailAddress(row.address),
+                appName: row.app_name
               }))
             )
           )

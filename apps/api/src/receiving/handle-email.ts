@@ -1,6 +1,7 @@
 import { mebibyte } from '@mailbox/core'
 import type { Effect } from 'effect'
 
+import { unsubscribeByToken, unsubscribeTokenOfAddress } from '../series/unsubscribe'
 import { receiveMail } from './receive-mail'
 
 // Email Routing's limit for a received message. It happens to equal the
@@ -20,7 +21,9 @@ export interface IncomingEmail {
   to: string
 }
 
-export type MailServices = Effect.Services<ReturnType<typeof receiveMail>>
+export type MailServices =
+  | Effect.Services<ReturnType<typeof receiveMail>>
+  | Effect.Services<ReturnType<typeof unsubscribeByToken>>
 
 // Anything that can run the receiving code with its services. The Worker
 // passes a ManagedRuntime that is built once per isolate.
@@ -105,6 +108,17 @@ export async function handleEmail(
   }
 ): Promise<void> {
   try {
+    // Mail to unsubscribe+<token>@<domain> unsubscribes and is not stored,
+    // whatever it says. An unknown token is dropped the same way, so the
+    // answer does not tell whether a token exists.
+    const token = unsubscribeTokenOfAddress(message.to)
+
+    if (token !== null) {
+      await options.runtime.runPromise(unsubscribeByToken(token))
+
+      return
+    }
+
     if (message.rawSize > maxMailBytes) {
       message.setReject(tooLarge)
 

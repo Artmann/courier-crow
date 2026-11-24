@@ -184,7 +184,7 @@ test('fills the Worker config in .mailbox/build', async () => {
       binding: 'ASSETS',
       directory: '../../bundle/web',
       not_found_handling: 'single-page-application',
-      run_worker_first: ['/api', '/api/*']
+      run_worker_first: ['/api', '/api/*', '/u/*']
     },
     d1: [
       {

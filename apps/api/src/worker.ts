@@ -22,6 +22,14 @@ import type { IncomingEmail, MailServices } from './receiving/handle-email'
 import { MailSenderCloudflare } from './sending/mail-sender'
 import { sendDueSteps } from './series/send-due-steps'
 import { SeriesSender } from './series/series-sender'
+import {
+  failurePage,
+  isUnsubscribePath,
+  methodNotAllowed,
+  notFoundPage,
+  unsubscribePage,
+  unsubscribeTokenOf
+} from './series/unsubscribe'
 import { RawMailStoreR2 } from './storage/raw-mail-store'
 import { makeWebHandler } from './web-handler'
 import type { ApiServices } from './web-handler'
@@ -112,6 +120,7 @@ export const productionLayers: WorkerLayers = {
     Layer.mergeAll(
       DirectoryRepository.layer,
       RawMailStoreR2(environment.MAIL_STORE),
+      SeriesQueries.layer,
       ThreadRepository.layer
     ).pipe(Layer.provide(databaseLayer(environment))),
 
@@ -219,6 +228,47 @@ export function createWorker(layers: WorkerLayers) {
     return runtime
   }
 
+  // The mail runtime, built on first use. Only a failed build is forgotten,
+  // so the next message builds again. A failure while handling a message
+  // keeps the runtime.
+  async function useMailRuntime(environment: Environment): Promise<MailRuntime> {
+    const building = (mailRuntime ??= buildMailRuntime(environment))
+
+    try {
+      return await building
+    } catch (error) {
+      if (mailRuntime === building) {
+        mailRuntime = undefined
+      }
+
+      throw error
+    }
+  }
+
+  // The public unsubscribe page. It runs on the mail runtime, never through
+  // the API and its sign-in check.
+  async function unsubscribe(request: Request, environment: Environment): Promise<Response> {
+    const token = unsubscribeTokenOf(new URL(request.url).pathname)
+
+    if (token === null) {
+      return notFoundPage()
+    }
+
+    if (request.method !== 'GET' && request.method !== 'POST') {
+      return methodNotAllowed()
+    }
+
+    try {
+      const runtime = await useMailRuntime(environment)
+
+      return await runtime.runPromise(unsubscribePage(request.method, token))
+    } catch (error) {
+      console.error('The unsubscribe page failed', error)
+
+      return failurePage()
+    }
+  }
+
   return {
     async email(
       message: IncomingEmail,
@@ -227,19 +277,7 @@ export function createWorker(layers: WorkerLayers) {
       let runtime: MailRuntime
 
       try {
-        const building = (mailRuntime ??= buildMailRuntime(environment))
-
-        try {
-          runtime = await building
-        } catch (error) {
-          // Only a failed build is forgotten, so the next message builds
-          // again. A failure while handling a message keeps the runtime.
-          if (mailRuntime === building) {
-            mailRuntime = undefined
-          }
-
-          throw error
-        }
+        runtime = await useMailRuntime(environment)
       } catch (error) {
         // handleEmail logs its own failures. This is the one it cannot see.
         console.error('Could not build the mail services', error)
@@ -319,7 +357,17 @@ export function createWorker(layers: WorkerLayers) {
     },
 
     async fetch(request: Request, environment: Environment): Promise<Response> {
-      if (!isApiPath(new URL(request.url).pathname)) {
+      const { pathname } = new URL(request.url)
+
+      // Recipients of series mail are not signed in, and mail clients post
+      // the one-click unsubscribe from elsewhere. So this path, and only
+      // this one, skips the sign-in and the cross-site check below. It takes
+      // a token and nothing else.
+      if (isUnsubscribePath(pathname)) {
+        return unsubscribe(request, environment)
+      }
+
+      if (!isApiPath(pathname)) {
         return environment.ASSETS.fetch(request)
       }
 

@@ -45,6 +45,7 @@ const webLayer = Layer.mergeAll(
 const mailLayer = Layer.mergeAll(
   DirectoryRepository.layer,
   RawMailStoreMemory,
+  SeriesQueries.layer,
   ThreadRepository.layer
 ).pipe(Layer.provideMerge(TestDatabase))
 
@@ -358,6 +359,7 @@ test('an ordinary storage failure while handling a message keeps the mail runtim
   const base = Layer.mergeAll(
     DirectoryRepository.layer,
     failingStore,
+    SeriesQueries.layer,
     ThreadRepository.layer
   ).pipe(Layer.provideMerge(TestDatabase))
   const seeded = Layer.merge(

@@ -3,6 +3,7 @@ import { Effect, Layer, ManagedRuntime, Option } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 
 import { DirectoryRepository } from '../database/directory-repository'
+import { SeriesQueries } from '../database/series-queries'
 import { seedExampleDirectory, TestDatabase } from '../database/test-database'
 import { ThreadRepository } from '../database/thread-repository'
 import { RawMailStore, RawMailStoreMemory, StorageError } from '../storage/raw-mail-store'
@@ -22,6 +23,7 @@ const failingStore = Layer.succeed(
 function layerWith(store: Layer.Layer<RawMailStore>) {
   return Layer.mergeAll(
     DirectoryRepository.layer,
+    SeriesQueries.layer,
     store,
     ThreadRepository.layer
   ).pipe(Layer.provideMerge(TestDatabase))
