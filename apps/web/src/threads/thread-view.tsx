@@ -305,6 +305,26 @@ function ThreadContent({
     // Stored text is dealt with first, so starting something new cannot bury it.
     const isLocked = recovered !== undefined
 
+    // A thread whose only message was the discarded draft is gone, so the
+    // reader goes back to the mailbox instead of to a thread that is not
+    // there any more.
+    function handleDraftDiscarded(draftId: string) {
+      const isThreadGone = data.messages.every(
+        (message) => message.id === draftId
+      )
+
+      if (!isThreadGone) {
+        void refresh()
+
+        return
+      }
+
+      queryClient.removeQueries({ queryKey: ['thread', threadId] })
+      void queryClient.invalidateQueries({ queryKey: ['threads'] })
+      void queryClient.invalidateQueries({ queryKey: ['me'] })
+      void navigate(mailboxPath(address))
+    }
+
     // A reply is always a new draft. Drafts of the thread, a colleague's
     // included, are opened only with their own Edit draft button.
     function startReply() {
@@ -414,7 +434,7 @@ function ThreadContent({
               message={message}
               now={now}
               onDraftDiscarded={() => {
-                void refresh()
+                handleDraftDiscarded(message.id)
               }}
               onEditDraft={(draft) => {
                 startSession(draftStart(draft))
@@ -472,8 +492,15 @@ function ThreadContent({
               }}
               onConflict={handleConflict}
               onDiscarded={() => {
+                const draftId = session.draftId
+
                 setSession(null)
-                void refresh()
+
+                if (draftId === null) {
+                  void refresh()
+                } else {
+                  handleDraftDiscarded(draftId)
+                }
               }}
               onDraftCreated={(id) => {
                 setSession((current) =>

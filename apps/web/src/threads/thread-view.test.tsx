@@ -1486,6 +1486,88 @@ describe('Discarding drafts', () => {
     expect(writes(calls)).toEqual(['DELETE /api/drafts/m2'])
   })
 
+  it('goes back to the mailbox when the discarded draft was the only message', async () => {
+    const user = userEvent.setup()
+    let isDiscarded = false
+    const calls = serveApi({
+      respond: (call) => {
+        if (call.method === 'DELETE') {
+          isDiscarded = true
+
+          return new Response(null, { status: 204 })
+        }
+
+        if (isDiscarded && call.path === '/api/threads/t1') {
+          return jsonResponse(
+            {
+              message:
+                'This thread no longer exists. Go back to the mailbox and refresh.'
+            },
+            404
+          )
+        }
+
+        return undefined
+      },
+      thread: () =>
+        thread({ messages: [ownDraft({ id: 'm2', subject: 'Hello' })] })
+    })
+
+    renderThread()
+
+    const row = await screen.findByRole('article', { name: 'Draft' })
+
+    await user.click(within(row).getByRole('button', { name: 'Discard' }))
+    await user.click(
+      within(
+        screen.getByRole('dialog', { name: 'Discard this draft?' })
+      ).getByRole('button', { name: 'Discard' })
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('location').textContent).toEqual(
+        '/hello%40acme.dev'
+      )
+    })
+    expect(
+      calls
+        .filter((call) => call.path === '/api/threads/t1')
+        .map((call) => call.method)
+    ).toEqual(['GET'])
+    expect(screen.queryByText(/This thread no longer exists/)).toBeNull()
+  })
+
+  it('goes back to the mailbox when the open form discards the only message', async () => {
+    const user = userEvent.setup()
+    serveApi({
+      respond: (call) =>
+        call.method === 'DELETE' ? new Response(null, { status: 204 }) : undefined,
+      thread: () =>
+        thread({ messages: [ownDraft({ id: 'm2', subject: 'Hello' })] })
+    })
+
+    renderThread()
+
+    const row = await screen.findByRole('article', { name: 'Draft' })
+
+    await user.click(within(row).getByRole('button', { name: 'Edit draft' }))
+
+    const form = screen.getByRole('form', { name: 'New message' })
+
+    await user.click(within(form).getByRole('button', { name: 'Discard' }))
+    await user.click(
+      within(
+        screen.getByRole('dialog', { name: 'Discard this draft?' })
+      ).getByRole('button', { name: 'Discard' })
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('location').textContent).toEqual(
+        '/hello%40acme.dev'
+      )
+    })
+  })
+
   it('shows why a draft could not be discarded', async () => {
     const user = userEvent.setup()
 
