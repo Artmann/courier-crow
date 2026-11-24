@@ -184,6 +184,20 @@ CREATE TABLE suppressions (
 );
 -- statement-breakpoint
 
+CREATE INDEX suppressions_by_age ON suppressions (app_name, created_at DESC, address);
+-- statement-breakpoint
+
+-- Who allowed an address to get an app's series again, and when. Written
+-- before the suppression is deleted, so no removal goes unrecorded.
+CREATE TABLE suppression_removals (
+  id TEXT PRIMARY KEY,
+  app_name TEXT NOT NULL,
+  address TEXT NOT NULL,
+  removed_by TEXT NOT NULL,
+  removed_at TEXT NOT NULL
+);
+-- statement-breakpoint
+
 -- One token per app and address, made before the first series mail to it.
 -- The token is 32 random bytes, base64url.
 CREATE TABLE unsubscribe_tokens (

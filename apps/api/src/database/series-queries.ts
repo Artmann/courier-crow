@@ -162,8 +162,48 @@ interface SeriesQueriesShape {
   findToken: (
     token: string
   ) => Effect.Effect<Option.Option<{ address: EmailAddress; appName: string }>, Failure>
+  // At most `limit` enrolments that ended at or before endedBefore whose
+  // bodies are still kept, oldest first.
+  findExpiringEnrollments: (
+    endedBefore: string,
+    limit: number
+  ) => Effect.Effect<readonly { domain: DomainName; id: string }[], Failure>
   // One statement per step, each an insert that keeps a row already there.
   insertSteps: (steps: readonly NewStep[]) => Effect.Effect<void, Failure>
+  // One page of an app's enrolments: 50, newest first, each with the time of
+  // its next scheduled step. The cursor is the one the page before gave.
+  listEnrollments: (query: {
+    appName: string
+    cursor: string | null
+    state: EnrollmentState | 'all'
+  }) => Effect.Effect<
+    {
+      enrollments: readonly (EnrollmentRow & { nextStepAt: string | null })[]
+      nextCursor: string | null
+    },
+    Failure
+  >
+  // One page of an app's suppressed addresses: 50, newest first.
+  listSuppressions: (
+    appName: string,
+    cursor: string | null
+  ) => Effect.Effect<
+    {
+      nextCursor: string | null
+      suppressions: readonly { address: EmailAddress; createdAt: string; reason: 'unsubscribed' }[]
+    },
+    Failure
+  >
+  markEnrollmentBodiesExpired: (ids: readonly string[]) => Effect.Effect<void, Failure>
+  // Lets the address get the app's series again. The removal is logged with
+  // who did it before the suppression goes. Nothing happens when the address
+  // is not suppressed.
+  removeSuppression: (
+    appName: string,
+    address: EmailAddress,
+    removedBy: EmailAddress,
+    removedAt: string
+  ) => Effect.Effect<void, Failure>
   isSuppressed: (
     appName: string,
     address: EmailAddress
@@ -198,6 +238,30 @@ export interface StepRecord {
   sent_at: string | null
   state: StepState
   subject: string
+}
+
+const pageSize = 50
+
+// D1 takes at most 100 bound values in one statement.
+const maxBoundIds = 90
+
+function encodeCursor(first: string, second: string): string {
+  return btoa(JSON.stringify([first, second]))
+}
+
+const decodeCursor = Schema.decodeUnknownOption(Schema.Tuple([Schema.String, Schema.String]))
+
+// A cursor this did not make starts from the top.
+function readCursor(cursor: string | null): Option.Option<readonly [string, string]> {
+  if (cursor === null) {
+    return Option.none()
+  }
+
+  try {
+    return decodeCursor(JSON.parse(atob(cursor)))
+  } catch {
+    return Option.none()
+  }
 }
 
 export function toEnrollmentRow(row: EnrollmentRecord): EnrollmentRow {
@@ -444,6 +508,136 @@ export class SeriesQueries extends Context.Service<SeriesQueries, SeriesQueriesS
               }))
             )
           )
+        ),
+
+        findExpiringEnrollments: timed(
+          'findExpiringEnrollments',
+          (endedBefore: string, limit: number) =>
+            sql<{ domain: string; id: string }>`
+              SELECT id, domain FROM enrollments
+              WHERE body_expired = 0 AND ended_at IS NOT NULL AND ended_at <= ${endedBefore}
+              ORDER BY ended_at, id
+              LIMIT ${limit}
+            `.pipe(
+              Effect.map((rows) =>
+                rows.map((row) => ({ domain: decodeDomainName(row.domain), id: row.id }))
+              )
+            )
+        ),
+
+        listEnrollments: timed(
+          'listEnrollments',
+          (query: { appName: string; cursor: string | null; state: EnrollmentState | 'all' }) =>
+            Effect.gen(function* () {
+              const conditions = [sql`app_name = ${query.appName}`]
+
+              if (query.state !== 'all') {
+                conditions.push(sql`state = ${query.state}`)
+              }
+
+              const cursor = readCursor(query.cursor)
+
+              if (Option.isSome(cursor)) {
+                const [createdAt, id] = cursor.value
+
+                conditions.push(sql`(
+                  created_at < ${createdAt}
+                  OR (created_at = ${createdAt} AND id > ${id})
+                )`)
+              }
+
+              const rows = yield* sql<EnrollmentRecord & { next_step_at: string | null }>`
+                SELECT enrollments.*, (
+                  SELECT MIN(due_at) FROM enrollment_steps
+                  WHERE enrollment_id = enrollments.id AND state = 'scheduled'
+                ) AS next_step_at
+                FROM enrollments
+                WHERE ${sql.and(conditions)}
+                ORDER BY created_at DESC, id ASC
+                LIMIT ${pageSize + 1}
+              `
+              const page = rows.slice(0, pageSize)
+              const last = page.at(-1)
+
+              return {
+                enrollments: page.map((row) => ({
+                  ...toEnrollmentRow(row),
+                  nextStepAt: row.next_step_at
+                })),
+                nextCursor:
+                  rows.length > pageSize && last !== undefined
+                    ? encodeCursor(last.created_at, last.id)
+                    : null
+              }
+            })
+        ),
+
+        listSuppressions: timed('listSuppressions', (appName: string, cursor: string | null) =>
+          Effect.gen(function* () {
+            const conditions = [sql`app_name = ${appName}`]
+            const after = readCursor(cursor)
+
+            if (Option.isSome(after)) {
+              const [createdAt, address] = after.value
+
+              conditions.push(sql`(
+                created_at < ${createdAt}
+                OR (created_at = ${createdAt} AND address > ${address})
+              )`)
+            }
+
+            const rows = yield* sql<{ address: string; created_at: string }>`
+              SELECT address, created_at FROM suppressions
+              WHERE ${sql.and(conditions)}
+              ORDER BY created_at DESC, address ASC
+              LIMIT ${pageSize + 1}
+            `
+            const page = rows.slice(0, pageSize)
+            const last = page.at(-1)
+
+            return {
+              nextCursor:
+                rows.length > pageSize && last !== undefined
+                  ? encodeCursor(last.created_at, last.address)
+                  : null,
+              suppressions: page.map((row) => ({
+                address: decodeEmailAddress(row.address),
+                createdAt: row.created_at,
+                reason: 'unsubscribed' as const
+              }))
+            }
+          })
+        ),
+
+        markEnrollmentBodiesExpired: timed(
+          'markEnrollmentBodiesExpired',
+          (ids: readonly string[]) =>
+            Effect.forEach(
+              Array.from({ length: Math.ceil(ids.length / maxBoundIds) }, (unused, index) =>
+                ids.slice(index * maxBoundIds, (index + 1) * maxBoundIds)
+              ),
+              (chunk) => sql`
+                UPDATE enrollments SET body_expired = 1 WHERE ${sql.in('id', chunk)}
+              `,
+              { discard: true }
+            )
+        ),
+
+        removeSuppression: timed(
+          'removeSuppression',
+          (appName: string, address: EmailAddress, removedBy: EmailAddress, removedAt: string) =>
+            Effect.gen(function* () {
+              yield* sql`
+                INSERT INTO suppression_removals (id, app_name, address, removed_by, removed_at)
+                SELECT ${crypto.randomUUID()}, ${appName}, ${address}, ${removedBy}, ${removedAt}
+                WHERE EXISTS (
+                  SELECT 1 FROM suppressions WHERE app_name = ${appName} AND address = ${address}
+                )
+              `
+              yield* sql`
+                DELETE FROM suppressions WHERE app_name = ${appName} AND address = ${address}
+              `
+            })
         ),
 
         insertSteps: timed('insertSteps', (steps: readonly NewStep[]) =>

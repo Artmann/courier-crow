@@ -16,6 +16,7 @@ import { TransactionalQueries } from './database/transactional-queries'
 import { somethingWentWrongMessage } from './http-errors'
 import { IdentityAccess } from './identity/access-jwt'
 import { expireTransactionalBodies } from './maintenance/expire-bodies'
+import { expireSeriesBodies } from './maintenance/expire-series-bodies'
 import { sweepAbandonedUploads } from './maintenance/sweep-uploads'
 import { handleEmail } from './receiving/handle-email'
 import type { IncomingEmail, MailServices } from './receiving/handle-email'
@@ -58,6 +59,7 @@ export interface Environment {
 
 // What the daily maintenance run needs.
 export type MaintenanceServices =
+  | Effect.Services<ReturnType<typeof expireSeriesBodies>>
   | Effect.Services<ReturnType<typeof expireTransactionalBodies>>
   | Effect.Services<ReturnType<typeof sweepAbandonedUploads>>
 
@@ -128,6 +130,7 @@ export const productionLayers: WorkerLayers = {
     Layer.mergeAll(
       RawMailStoreR2(environment.MAIL_STORE),
       SendingQueries.layer,
+      SeriesQueries.layer,
       TransactionalQueries.layer
     ).pipe(Layer.provide(databaseLayer(environment))),
 
@@ -350,6 +353,16 @@ export function createWorker(layers: WorkerLayers) {
 
             console.log(
               `Deleted the stored bodies of ${expired.expiredBodies} messages sent by apps.`
+            )
+          }
+        },
+        {
+          name: 'expire the bodies of ended series enrolments',
+          run: async () => {
+            const expired = await runtime.runPromise(expireSeriesBodies())
+
+            console.log(
+              `Deleted the stored bodies of ${expired.expiredEnrollments} series enrolments.`
             )
           }
         }

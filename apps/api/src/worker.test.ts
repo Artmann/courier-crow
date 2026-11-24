@@ -61,6 +61,7 @@ const maintenanceLayer = Layer.mergeAll(
   DirectoryRepository.layer,
   RawMailStoreMemory,
   SendingQueries.layer,
+  SeriesQueries.layer,
   TransactionalQueries.layer
 ).pipe(Layer.provideMerge(TestDatabase))
 
@@ -435,6 +436,7 @@ test('the scheduled run expires app bodies even when the sweep fails, and then f
   const maintenance = Layer.mergeAll(
     RawMailStoreMemory,
     failingSweep,
+    SeriesQueries.layer,
     TransactionalQueries.layer
   ).pipe(Layer.provideMerge(TestDatabase))
   const worker = createWorker({ ...testLayers, maintenance: () => maintenance })
@@ -455,7 +457,10 @@ test('the scheduled run expires app bodies even when the sweep fails, and then f
       outcome
     }).toEqual({
       errors: ['The scheduled run (0 3 * * *) failed to sweep abandoned uploads'],
-      logged: [['Deleted the stored bodies of 0 messages sent by apps.']],
+      logged: [
+        ['Deleted the stored bodies of 0 messages sent by apps.'],
+        ['Deleted the stored bodies of 0 series enrolments.']
+      ],
       outcome: 'failed'
     })
   } finally {
@@ -529,6 +534,7 @@ test('the daily run does not need the series services, and the 5-minute run does
       errors: [
         'The scheduled run (0 3 * * *) failed to sweep abandoned uploads',
         'The scheduled run (0 3 * * *) failed to expire the bodies of mail sent by apps',
+        'The scheduled run (0 3 * * *) failed to expire the bodies of ended series enrolments',
         'The scheduled run (*/5 * * * *) failed to send the due series mail'
       ],
       outcomes: ['failed', 'failed']
@@ -572,6 +578,7 @@ test('the scheduled run sweeps abandoned uploads and logs how many', async () =>
       Layer.mergeAll(
         DirectoryRepository.layer,
         SendingQueries.layer,
+        SeriesQueries.layer,
         TransactionalQueries.layer,
         store
       )
@@ -590,7 +597,8 @@ test('the scheduled run sweeps abandoned uploads and logs how many', async () =>
     expect({ logged: log.mock.calls, swept }).toEqual({
       logged: [
         ['Deleted 1 abandoned uploads.'],
-        ['Deleted the stored bodies of 0 messages sent by apps.']
+        ['Deleted the stored bodies of 0 messages sent by apps.'],
+        ['Deleted the stored bodies of 0 series enrolments.']
       ],
       swept: ['attachments/hello@acme.dev/uploads/old']
     })
