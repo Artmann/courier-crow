@@ -294,6 +294,79 @@ test('the state says until when mail already sent links to the unsubscribe page'
   ])
 })
 
+test('addresses stored under an older, looser pattern come back as stored and can be removed', async () => {
+  const { json, run } = await setup()
+  // Two dots in a row: today's pattern refuses it.
+  const old = 'old..name@acme.dev'
+
+  await json(deploy, 'POST', '/api/admin/changes', { changes: exampleChanges })
+  await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+
+      yield* sql`INSERT INTO people (email, name) VALUES (${old}, 'Old')`
+      yield* sql`INSERT INTO mailboxes (address, domain, state) VALUES (${old}, 'acme.dev', 'active')`
+      yield* sql`INSERT INTO mailbox_access (mailbox_address, person_email) VALUES (${old}, ${old})`
+      yield* sql`
+        INSERT INTO apps (name, domain, series_from, series_postal_address)
+        VALUES ('shop', 'acme.dev', ${old}, 'Acme, Dublin')
+      `
+      yield* sql`INSERT INTO app_senders (app_name, address) VALUES ('shop', ${old})`
+      yield* sql`INSERT INTO app_viewers (app_name, person_email) VALUES ('shop', ${old})`
+    })
+  )
+
+  const state = await json(deploy, 'GET', '/api/admin/state')
+
+  expect(state).toEqual({
+    body: {
+      ...exampleState,
+      apps: [
+        {
+          clientId: null,
+          domain: 'acme.dev',
+          name: 'shop',
+          senders: [old],
+          series: { from: old, postalAddress: 'Acme, Dublin' },
+          viewers: [old]
+        }
+      ],
+      mailboxes: [
+        ...exampleState.mailboxes,
+        { address: old, domain: 'acme.dev', people: [old], state: 'active' }
+      ],
+      people: [
+        { email: 'chris@example.com', name: 'Chris' },
+        { email: old, name: 'Old' },
+        { email: 'sam@example.com', name: 'Sam' }
+      ]
+    },
+    status: 200
+  })
+
+  // The removals the CLI plans for them are taken.
+  expect(
+    await json(deploy, 'POST', '/api/admin/changes', {
+      changes: [
+        { _tag: 'RevokeAccess', mailbox: old, person: old },
+        { _tag: 'ArchiveMailbox', address: old },
+        { _tag: 'RemoveApp', name: 'shop' },
+        { _tag: 'RemovePerson', email: old }
+      ]
+    })
+  ).toEqual({ body: null, status: 204 })
+  expect(await json(deploy, 'GET', '/api/admin/state')).toEqual({
+    body: {
+      ...exampleState,
+      mailboxes: [
+        ...exampleState.mailboxes,
+        { address: old, domain: 'acme.dev', people: [], state: 'archived' }
+      ]
+    },
+    status: 200
+  })
+})
+
 test('changes are applied in order', async () => {
   const { json } = await setup(true)
 

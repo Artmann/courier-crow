@@ -32,6 +32,12 @@ export const EmailAddress = Schema.String.pipe(
 )
 export type EmailAddress = typeof EmailAddress.Type
 
+// An address the API stored earlier. It was checked against the pattern of
+// that time; today's pattern may refuse it. It is passed on as it is, so the
+// state stays readable and such an address can still be removed. Only for
+// what the API reads back and for removing it, never for a new address.
+export const StoredEmailAddress = Schema.String.pipe(Schema.brand('EmailAddress'))
+
 const decodeEmailAddress = Schema.decodeUnknownSync(EmailAddress)
 
 export function mailboxAddress(

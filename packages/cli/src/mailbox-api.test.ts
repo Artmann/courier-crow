@@ -1,4 +1,4 @@
-import { DomainName, EmailAddress } from '@mailbox/core'
+import { DomainName, EmailAddress, planChanges } from '@mailbox/core'
 import type { CurrentState } from '@mailbox/core'
 import { Effect, Fiber, Layer, Option, Schema } from 'effect'
 import { HttpClient, HttpClientError, HttpClientResponse } from 'effect/http'
@@ -295,6 +295,53 @@ test('maps a state of the wrong shape to a MailboxApiError', async () => {
       )
     )._tag
   ).toEqual('MailboxApiError')
+})
+
+test('an address stored under an older, looser pattern is read as it is and the plan removes it', async () => {
+  // Two dots in a row: today's pattern refuses it.
+  const old = 'old..name@acme.dev'
+  const state = {
+    apps: [
+      {
+        clientId: 'shop-client',
+        domain: 'acme.dev',
+        name: 'shop',
+        senders: [old],
+        series: { from: old, postalAddress: 'Acme, Dublin' },
+        viewers: [old]
+      }
+    ],
+    domains: ['acme.dev'],
+    hasEnrollments: false,
+    hasSeriesProviderKey: false,
+    mailboxes: [{ address: old, domain: 'acme.dev', people: [old], state: 'active' }],
+    people: [{ email: old, name: 'Old' }],
+    seriesProvider: null,
+    unsubscribePageNeededUntil: null
+  }
+  const { layer } = api(() => json(200, state))
+  const current = await succeeds(layer, (service) => service.currentState())
+
+  const { hasSeriesProviderKey: _hasKey, ...read } = state
+
+  expect(Option.getOrThrow(current)).toEqual(read as never)
+  expect(
+    planChanges(
+      {
+        apps: [],
+        domains: [Schema.decodeUnknownSync(DomainName)('acme.dev')],
+        mailboxes: [],
+        people: [],
+        seriesProvider: null
+      },
+      Option.getOrThrow(current)
+    )
+  ).toEqual([
+    { _tag: 'RevokeAccess', mailbox: old, person: old },
+    { _tag: 'ArchiveMailbox', address: old },
+    { _tag: 'RemoveApp', name: 'shop' },
+    { _tag: 'RemovePerson', email: old }
+  ] as never)
 })
 
 test('posts changes and accepts an empty answer', async () => {

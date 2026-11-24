@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 
-import { DomainName, EmailAddress } from './addresses'
+import { DomainName, EmailAddress, StoredEmailAddress } from './addresses'
 import type { DesiredState } from './desired-state'
 
 // The name of an app in mail.config.ts: lower-case letters, digits and dashes.
@@ -25,6 +25,9 @@ export type AppSeriesSettings = typeof AppSeriesSettings.Type
 
 export const SeriesProviderName = Schema.Literal('resend')
 
+// Addresses in the state are as the API stored them: an address that an
+// older, looser pattern let in is passed on as it is, and the plan removes it
+// like any other.
 export const CurrentState = Schema.Struct({
   apps: Schema.Array(
     Schema.Struct({
@@ -33,23 +36,30 @@ export const CurrentState = Schema.Struct({
       clientId: Schema.NullOr(Schema.String),
       domain: DomainName,
       name: AppName,
-      senders: Schema.Array(EmailAddress),
+      senders: Schema.Array(StoredEmailAddress),
       // Null: the app cannot enrol people in series.
-      series: Schema.NullOr(AppSeriesSettings),
-      viewers: Schema.Array(EmailAddress)
+      series: Schema.NullOr(
+        Schema.Struct({
+          from: StoredEmailAddress,
+          postalAddress: AppSeriesSettings.fields.postalAddress
+        })
+      ),
+      viewers: Schema.Array(StoredEmailAddress)
     })
   ),
   domains: Schema.Array(DomainName),
   mailboxes: Schema.Array(
     Schema.Struct({
-      address: EmailAddress,
+      address: StoredEmailAddress,
       domain: DomainName,
-      people: Schema.Array(EmailAddress),
+      people: Schema.Array(StoredEmailAddress),
       // purging: `mailbox purge` started deleting it and has not finished.
       state: Schema.Literals(['active', 'archived', 'purging'])
     })
   ),
-  people: Schema.Array(Schema.Struct({ email: EmailAddress, name: Schema.String })),
+  people: Schema.Array(
+    Schema.Struct({ email: StoredEmailAddress, name: Schema.String })
+  ),
   seriesProvider: Schema.NullOr(SeriesProviderName)
 })
 export type CurrentState = typeof CurrentState.Type
@@ -67,6 +77,8 @@ export const AdminState = Schema.Struct({
 })
 export type AdminState = typeof AdminState.Type
 
+// The changes that only take something away name it as stored (see
+// CurrentState); the rest take only addresses today's pattern accepts.
 export const Change = Schema.Union([
   // An upsert: an app that is there already moves to the domain.
   Schema.TaggedStruct('AddApp', { domain: DomainName, name: AppName }),
@@ -76,7 +88,7 @@ export const Change = Schema.Union([
     domain: DomainName
   }),
   Schema.TaggedStruct('AddPerson', { email: EmailAddress, name: Schema.String }),
-  Schema.TaggedStruct('ArchiveMailbox', { address: EmailAddress }),
+  Schema.TaggedStruct('ArchiveMailbox', { address: StoredEmailAddress }),
   Schema.TaggedStruct('GrantAccess', {
     mailbox: EmailAddress,
     person: EmailAddress
@@ -84,15 +96,15 @@ export const Change = Schema.Union([
   // The app's log rows are kept.
   Schema.TaggedStruct('RemoveApp', { name: AppName }),
   Schema.TaggedStruct('RemoveDomain', { domain: DomainName }),
-  Schema.TaggedStruct('RemovePerson', { email: EmailAddress }),
+  Schema.TaggedStruct('RemovePerson', { email: StoredEmailAddress }),
   Schema.TaggedStruct('RenamePerson', {
     email: EmailAddress,
     name: Schema.String
   }),
   Schema.TaggedStruct('RestoreMailbox', { address: EmailAddress }),
   Schema.TaggedStruct('RevokeAccess', {
-    mailbox: EmailAddress,
-    person: EmailAddress
+    mailbox: StoredEmailAddress,
+    person: StoredEmailAddress
   }),
   // Which Access service token the app sends with. Only deploy and
   // rotate-app-secret post it; planChanges never does.
