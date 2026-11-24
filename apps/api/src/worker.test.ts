@@ -3,6 +3,7 @@ import { maxEnrollmentRequestBytes } from '@mailbox/core'
 import { Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 
+import { ContactQueries } from './database/contact-queries'
 import { DirectoryRepository } from './database/directory-repository'
 import { ReadingQueries } from './database/reading-queries'
 import { SendingQueries } from './database/sending-queries'
@@ -61,6 +62,7 @@ function isDown<Provided, Failure>(layer: Layer.Layer<Provided, Failure>) {
 }
 
 const maintenanceLayer = Layer.mergeAll(
+  ContactQueries.layer,
   DirectoryRepository.layer,
   RawMailStoreMemory,
   SendingQueries.layer,
@@ -442,6 +444,7 @@ test('the scheduled run expires app bodies even when the sweep fails, and then f
     })
   ).pipe(Layer.provide(SendingQueries.layer))
   const maintenance = Layer.mergeAll(
+    ContactQueries.layer,
     RawMailStoreMemory,
     failingSweep,
     SeriesQueries.layer,
@@ -469,7 +472,8 @@ test('the scheduled run expires app bodies even when the sweep fails, and then f
         ['Deleted the stored bodies of 0 messages sent by apps.'],
         ['Deleted the stored bodies of 0 series enrolments.'],
         ['Removed 0 left-over series steps and 0 stored files.'],
-        ['Finished 0 series enrolments that had no step left.']
+        ['Finished 0 series enrolments that had no step left.'],
+        ['Removed 0 contact rows of mail that was never saved.']
       ],
       outcome: 'failed'
     })
@@ -584,6 +588,7 @@ test('the daily run does not need the series services, and the 5-minute run does
         'The scheduled run (0 3 * * *) failed to expire the bodies of ended series enrolments',
         'The scheduled run (0 3 * * *) failed to remove what unsaved series enrolments left behind',
         'The scheduled run (0 3 * * *) failed to finish series enrolments with no step left',
+        'The scheduled run (0 3 * * *) failed to remove the contact rows of mail that was never saved',
         'The scheduled run (*/5 * * * *) failed to send the due series mail'
       ],
       outcomes: ['failed', 'failed']
@@ -626,6 +631,7 @@ test('the scheduled run sweeps abandoned uploads and logs how many', async () =>
   ).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
+        ContactQueries.layer,
         DirectoryRepository.layer,
         SendingQueries.layer,
         SeriesQueries.layer,
@@ -650,7 +656,8 @@ test('the scheduled run sweeps abandoned uploads and logs how many', async () =>
         ['Deleted the stored bodies of 0 messages sent by apps.'],
         ['Deleted the stored bodies of 0 series enrolments.'],
         ['Removed 0 left-over series steps and 0 stored files.'],
-        ['Finished 0 series enrolments that had no step left.']
+        ['Finished 0 series enrolments that had no step left.'],
+        ['Removed 0 contact rows of mail that was never saved.']
       ],
       swept: ['attachments/hello@acme.dev/uploads/old']
     })

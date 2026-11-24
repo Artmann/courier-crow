@@ -21,6 +21,7 @@ import { IdentityAccess } from './identity/access-jwt'
 import { expireTransactionalBodies } from './maintenance/expire-bodies'
 import { expireSeriesBodies } from './maintenance/expire-series-bodies'
 import { finishEnrollments } from './maintenance/finish-enrollments'
+import { sweepOrphanParties } from './maintenance/sweep-orphan-parties'
 import { sweepSeriesOrphans } from './maintenance/sweep-series-orphans'
 import { sweepAbandonedUploads } from './maintenance/sweep-uploads'
 import { handleEmail } from './receiving/handle-email'
@@ -67,6 +68,7 @@ export type MaintenanceServices =
   | Effect.Services<ReturnType<typeof expireSeriesBodies>>
   | Effect.Services<ReturnType<typeof expireTransactionalBodies>>
   | Effect.Services<ReturnType<typeof sweepAbandonedUploads>>
+  | Effect.Services<ReturnType<typeof sweepOrphanParties>>
 
 // What the run every 5 minutes needs.
 export type SeriesRunServices = Effect.Services<ReturnType<typeof sendDueSteps>>
@@ -133,6 +135,7 @@ export const productionLayers: WorkerLayers = {
 
   maintenance: (environment) =>
     Layer.mergeAll(
+      ContactQueries.layer,
       RawMailStoreR2(environment.MAIL_STORE),
       SendingQueries.layer,
       SeriesQueries.layer,
@@ -439,6 +442,14 @@ export function createWorker(layers: WorkerLayers) {
             const done = await runtime.runPromise(finishEnrollments())
 
             console.log(`Finished ${done.finished} series enrolments that had no step left.`)
+          }
+        },
+        {
+          name: 'remove the contact rows of mail that was never saved',
+          run: async () => {
+            const swept = await runtime.runPromise(sweepOrphanParties())
+
+            console.log(`Removed ${swept.removedParties} contact rows of mail that was never saved.`)
           }
         }
       ])

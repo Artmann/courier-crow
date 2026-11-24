@@ -340,8 +340,10 @@ test('an export of more than 10,000 contacts is refused', async () => {
     FROM numbers
   `)
   await sql((client) => client`
-    INSERT INTO message_parties (message_id, mailbox_address, address, name, direction)
-    SELECT id, mailbox_address, from_address, NULL, 'from' FROM messages
+    INSERT INTO message_parties (
+      message_id, mailbox_address, address, name, direction, sent_or_received_at, counts
+    )
+    SELECT id, mailbox_address, from_address, NULL, 'from', created_at, 1 FROM messages
   `)
 
   const response = await request(chris, 'GET', '/api/mailboxes/hello@acme.dev/contacts.csv')

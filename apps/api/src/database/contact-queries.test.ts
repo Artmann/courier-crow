@@ -6,7 +6,7 @@ import { SqlClient } from 'effect/sql/SqlClient'
 
 import { receiveMail } from '../receiving/receive-mail'
 import { RawMailStoreMemory } from '../storage/raw-mail-store'
-import { ContactQueries } from './contact-queries'
+import { ContactQueries, listContactsStatement } from './contact-queries'
 import type { ContactFilter, ContactSummary } from './contact-queries'
 import { DirectoryRepository } from './directory-repository'
 import { seedExampleDirectory, TestDatabase } from './test-database'
@@ -239,6 +239,106 @@ test('mailboxes of this deployment, drafts, queued and failed mail make no conta
       { address: 'bob@outside.com', direction: 'to', message_id: 's1' }
     ]
   })
+})
+
+test('party rows carry the time of their message and whether it counts, also after its state changes', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+
+      yield* receive({ at: at(1), from: 'ada@outside.com', messageId: 'a1', name: 'Ada' })
+      yield* send('s1', { to: [bob] }, at(2), 'draft')
+
+      const asDraft = yield* sql<{ counts: number }>`
+        SELECT counts FROM message_parties WHERE message_id = 's1'
+      `
+
+      yield* send('s1', { to: [bob] }, at(2))
+
+      return {
+        asDraft,
+        rows: yield* sql<{
+          address: string
+          counts: number
+          direction: string
+          sent_or_received_at: string
+        }>`
+          SELECT address, direction, counts, sent_or_received_at FROM message_parties
+          ORDER BY sent_or_received_at
+        `
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    asDraft: [{ counts: 0 }],
+    rows: [
+      {
+        address: 'ada@outside.com',
+        counts: 1,
+        direction: 'from',
+        sent_or_received_at: at(1).toISOString()
+      },
+      {
+        address: 'bob@outside.com',
+        counts: 1,
+        direction: 'to',
+        sent_or_received_at: at(2).toISOString()
+      }
+    ]
+  })
+})
+
+test('the contact list reads only party rows and notes, through the index, among 5,000 messages', async () => {
+  const plan = await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+
+      yield* sql`
+        WITH RECURSIVE numbers (number) AS (
+          SELECT 1 UNION ALL SELECT number + 1 FROM numbers WHERE number < 5000
+        )
+        INSERT INTO messages (
+          id, thread_id, mailbox_address, state, from_address, to_json, cc_json,
+          subject, text, thread_updated, created_at, sent_at
+        )
+        SELECT 'm' || number, 't' || number, 'hello@acme.dev', 'sent', 'hello@acme.dev',
+          json_array('person' || (number % 700) || '@outside.com'), '[]', 'Hello', 'Hi.', 1,
+          '2026-11-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', '2026-11-01', '+' || number || ' minutes')
+        FROM numbers
+      `
+      yield* sql`
+        INSERT INTO message_parties (
+          message_id, mailbox_address, address, name, direction, sent_or_received_at, counts
+        )
+        SELECT id, mailbox_address, json_extract(to_json, '$[0]'), NULL, 'to', sent_at, 1
+        FROM messages
+      `
+
+      const [text, parameters] = listContactsStatement(sql, {
+        cursor: null,
+        filter: { _tag: 'waiting', lastSentBefore: '2026-11-03T00:00:00.000Z' },
+        mailbox: hello,
+        search: 'person1'
+      }).compile()
+      const rows = yield* sql.unsafe<{ detail: string }>(
+        `EXPLAIN QUERY PLAN ${text}`,
+        parameters
+      )
+      const page = yield* list({ _tag: 'all' })
+
+      return {
+        details: rows.map((row) => row.detail),
+        pageSize: page.contacts.length
+      }
+    })
+  )
+
+  expect({
+    pageSize: plan.pageSize,
+    readsMessages: plan.details.some((detail) => /\bmessages\b/.test(detail)),
+    usesIndex: plan.details.some((detail) => detail.includes('message_parties_by_contact'))
+  }).toEqual({ pageSize: 50, readsMessages: false, usesIndex: true })
 })
 
 test('saving a message again replaces its party rows', async () => {
@@ -591,24 +691,63 @@ test('the backfill statement in the migration finds the parties of stored mail',
 
       yield* receive({ at: at(1), from: 'ada@outside.com', messageId: 'a1', name: 'Ada' })
       yield* send('s1', { cc: [ada, billing], to: [bob, ada] }, at(2))
+      yield* send('d1', { to: [bob] }, at(3), 'draft')
       yield* sql`DELETE FROM message_parties`
       yield* sql.unsafe(backfill ?? '')
 
       return yield* sql<{
         address: string
+        counts: number
         direction: string
         mailbox_address: string
+        message_id: string
         name: string | null
+        sent_or_received_at: string
       }>`
-        SELECT mailbox_address, address, name, direction FROM message_parties
-        ORDER BY address, direction
+        SELECT message_id, mailbox_address, address, name, direction, counts,
+          sent_or_received_at
+        FROM message_parties
+        ORDER BY address, direction, counts
       `
     })
   )
 
   expect<unknown>(result).toEqual([
-    { address: 'ada@outside.com', direction: 'from', mailbox_address: 'hello@acme.dev', name: 'Ada' },
-    { address: 'ada@outside.com', direction: 'to', mailbox_address: 'hello@acme.dev', name: null },
-    { address: 'bob@outside.com', direction: 'to', mailbox_address: 'hello@acme.dev', name: null }
+    {
+      address: 'ada@outside.com',
+      counts: 1,
+      direction: 'from',
+      mailbox_address: 'hello@acme.dev',
+      message_id: expect.any(String),
+      name: 'Ada',
+      sent_or_received_at: at(1).toISOString()
+    },
+    {
+      address: 'ada@outside.com',
+      counts: 1,
+      direction: 'to',
+      mailbox_address: 'hello@acme.dev',
+      message_id: 's1',
+      name: null,
+      sent_or_received_at: at(2).toISOString()
+    },
+    {
+      address: 'bob@outside.com',
+      counts: 0,
+      direction: 'to',
+      mailbox_address: 'hello@acme.dev',
+      message_id: 'd1',
+      name: null,
+      sent_or_received_at: expect.any(String)
+    },
+    {
+      address: 'bob@outside.com',
+      counts: 1,
+      direction: 'to',
+      mailbox_address: 'hello@acme.dev',
+      message_id: 's1',
+      name: null,
+      sent_or_received_at: at(2).toISOString()
+    }
   ])
 })

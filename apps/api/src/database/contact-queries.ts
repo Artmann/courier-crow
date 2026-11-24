@@ -12,8 +12,10 @@ import type { DatabaseTimeout } from './database-timeout'
 // received mail from, worked out from message_parties (see the comment at the
 // top of thread-repository.ts for how those rows are written). A party row
 // counts only when its message exists and is sent ('to') or received
-// ('from'). The status and the note are in contact_notes. Every public method
-// fails with DatabaseTimeout after 10 seconds.
+// ('from'): counts = 1. The list, the export and today's count read only
+// party rows and contact_notes, never messages. The status and the note are
+// in contact_notes. Every public method fails with DatabaseTimeout after 10
+// seconds.
 
 type Failure = DatabaseTimeout | SqlError
 
@@ -111,6 +113,133 @@ function escapeLike(value: string): string {
   return value.replaceAll(/[\\%_]/g, (character) => `\\${character}`)
 }
 
+// The party rows that count, of one mailbox, ranked per address: the first
+// mail first, and the latest mail with a name first. Ties in time go by
+// message id.
+function rankedParties(sql: SqlClient, mailbox: EmailAddress, address: EmailAddress | null) {
+  return sql`
+    SELECT
+      address,
+      name,
+      direction,
+      sent_or_received_at AS at,
+      row_number() OVER (
+        PARTITION BY address
+        ORDER BY sent_or_received_at, message_id
+      ) AS first_rank,
+      row_number() OVER (
+        PARTITION BY address
+        ORDER BY coalesce(name, '') = '', sent_or_received_at DESC, message_id DESC
+      ) AS name_rank
+    FROM message_parties
+    WHERE mailbox_address = ${mailbox}
+      AND counts = 1
+      AND ${address === null ? sql`1 = 1` : sql`address = ${address}`}
+  `
+}
+
+function selectContacts(
+  sql: SqlClient,
+  options: {
+    address: EmailAddress | null
+    conditions: readonly Fragment[]
+    limit: number
+    mailbox: EmailAddress
+  }
+) {
+  return sql<ContactRow>`
+    WITH ranked AS (${rankedParties(sql, options.mailbox, options.address)}),
+    contacts AS (
+      SELECT
+        ranked.address AS address,
+        min(ranked.at) AS first_contact_at,
+        max(ranked.at) AS last_message_at,
+        max(CASE WHEN ranked.direction = 'to' THEN ranked.at END) AS last_sent_at,
+        max(CASE WHEN ranked.direction = 'from' THEN ranked.at END) AS last_received_at,
+        sum(ranked.direction = 'to') AS sent_count,
+        sum(ranked.direction = 'from') AS received_count,
+        max(CASE WHEN ranked.first_rank = 1 THEN ranked.direction END) AS first_direction,
+        max(
+          CASE WHEN ranked.name_rank = 1 AND coalesce(ranked.name, '') <> ''
+          THEN ranked.name END
+        ) AS name
+      FROM ranked
+      GROUP BY ranked.address
+    ),
+    summaries AS (
+      SELECT contacts.*,
+        coalesce(contact_notes.status, 'none') AS status,
+        coalesce(contact_notes.note, '') AS note
+      FROM contacts
+      LEFT JOIN contact_notes ON contact_notes.mailbox_address = ${options.mailbox}
+        AND contact_notes.address = contacts.address
+    )
+    SELECT * FROM summaries
+    WHERE ${sql.and([sql`1 = 1`, ...options.conditions])}
+    ORDER BY last_message_at DESC, address ASC
+    LIMIT ${options.limit}
+  `
+}
+
+function conditionsOf(sql: SqlClient, query: Omit<ContactQuery, 'cursor'>): Fragment[] {
+  const conditions: Fragment[] = []
+
+  switch (query.filter._tag) {
+    case 'all':
+      break
+
+    case 'replied':
+      conditions.push(sql`first_direction = 'to' AND received_count > 0`)
+      break
+
+    case 'status':
+      conditions.push(sql`status = ${query.filter.status}`)
+      break
+
+    case 'waiting':
+      conditions.push(sql`(
+        last_sent_at IS NOT NULL
+        AND (last_received_at IS NULL OR last_sent_at > last_received_at)
+        AND last_sent_at < ${query.filter.lastSentBefore}
+      )`)
+      break
+  }
+
+  if (query.search !== null) {
+    const pattern = `%${escapeLike(query.search)}%`
+
+    conditions.push(sql`(
+      address LIKE ${pattern} ESCAPE '\\'
+      OR coalesce(name, '') LIKE ${pattern} ESCAPE '\\'
+    )`)
+  }
+
+  return conditions
+}
+
+// One page of a contact list (and one more row, to know whether there is a
+// next page). Exported for the test of its query plan.
+export function listContactsStatement(sql: SqlClient, query: ContactQuery) {
+  const conditions = conditionsOf(sql, query)
+  const cursor = query.cursor === null ? Option.none() : readCursor(query.cursor)
+
+  if (Option.isSome(cursor)) {
+    const [lastMessageAt, address] = cursor.value
+
+    conditions.push(sql`(
+      last_message_at < ${lastMessageAt}
+      OR (last_message_at = ${lastMessageAt} AND address > ${address})
+    )`)
+  }
+
+  return selectContacts(sql, {
+    address: null,
+    conditions,
+    limit: pageSize + 1,
+    mailbox: query.mailbox
+  })
+}
+
 interface ContactQueriesShape {
   // Addresses whose first mail with this mailbox is a sent message, sent at
   // or after `since`.
@@ -139,6 +268,9 @@ interface ContactQueriesShape {
     change: { note?: string; status?: ContactStatus },
     person: EmailAddress
   ) => Effect.Effect<void, Failure>
+  // Removes the party rows of messages that were never saved, once their
+  // time is before `before`: at most `limit` of them. Gives how many.
+  removeOrphanParties: (before: string, limit: number) => Effect.Effect<number, Failure>
   // The first 50 threads with sent or received mail with the address, the
   // latest first.
   threadsOf: (
@@ -157,116 +289,12 @@ export class ContactQueries extends Context.Service<
       Effect.gen(function* () {
         const sql = yield* SqlClient
 
-        // The party rows that count, of one mailbox, ranked per address: the
-        // first mail first, and the latest mail with a name first.
-        const rankedParties = (mailbox: EmailAddress, address: EmailAddress | null) => sql`
-          SELECT
-            message_parties.address AS address,
-            message_parties.name AS name,
-            message_parties.direction AS direction,
-            coalesce(messages.sent_at, messages.created_at) AS at,
-            row_number() OVER (
-              PARTITION BY message_parties.address
-              ORDER BY coalesce(messages.sent_at, messages.created_at), messages.sequence
-            ) AS first_rank,
-            row_number() OVER (
-              PARTITION BY message_parties.address
-              ORDER BY coalesce(message_parties.name, '') = '',
-                coalesce(messages.sent_at, messages.created_at) DESC,
-                messages.sequence DESC
-            ) AS name_rank
-          FROM message_parties
-          JOIN messages ON messages.id = message_parties.message_id
-            AND messages.mailbox_address = message_parties.mailbox_address
-          WHERE message_parties.mailbox_address = ${mailbox}
-            AND ${address === null ? sql`1 = 1` : sql`message_parties.address = ${address}`}
-            AND (
-              (message_parties.direction = 'from' AND messages.state = 'received')
-              OR (message_parties.direction = 'to' AND messages.state = 'sent')
-            )
-        `
-
-        const selectContacts = (options: {
-          address: EmailAddress | null
-          conditions: readonly Fragment[]
-          limit: number
-          mailbox: EmailAddress
-        }) =>
-          sql<ContactRow>`
-            WITH ranked AS (${rankedParties(options.mailbox, options.address)}),
-            contacts AS (
-              SELECT
-                ranked.address AS address,
-                min(ranked.at) AS first_contact_at,
-                max(ranked.at) AS last_message_at,
-                max(CASE WHEN ranked.direction = 'to' THEN ranked.at END) AS last_sent_at,
-                max(CASE WHEN ranked.direction = 'from' THEN ranked.at END) AS last_received_at,
-                sum(ranked.direction = 'to') AS sent_count,
-                sum(ranked.direction = 'from') AS received_count,
-                max(CASE WHEN ranked.first_rank = 1 THEN ranked.direction END) AS first_direction,
-                max(
-                  CASE WHEN ranked.name_rank = 1 AND coalesce(ranked.name, '') <> ''
-                  THEN ranked.name END
-                ) AS name
-              FROM ranked
-              GROUP BY ranked.address
-            ),
-            summaries AS (
-              SELECT contacts.*,
-                coalesce(contact_notes.status, 'none') AS status,
-                coalesce(contact_notes.note, '') AS note
-              FROM contacts
-              LEFT JOIN contact_notes ON contact_notes.mailbox_address = ${options.mailbox}
-                AND contact_notes.address = contacts.address
-            )
-            SELECT * FROM summaries
-            WHERE ${sql.and([sql`1 = 1`, ...options.conditions])}
-            ORDER BY last_message_at DESC, address ASC
-            LIMIT ${options.limit}
-          `
-
-        const conditionsOf = (query: Omit<ContactQuery, 'cursor'>) => {
-          const conditions: Fragment[] = []
-
-          switch (query.filter._tag) {
-            case 'all':
-              break
-
-            case 'replied':
-              conditions.push(sql`first_direction = 'to' AND received_count > 0`)
-              break
-
-            case 'status':
-              conditions.push(sql`status = ${query.filter.status}`)
-              break
-
-            case 'waiting':
-              conditions.push(sql`(
-                last_sent_at IS NOT NULL
-                AND (last_received_at IS NULL OR last_sent_at > last_received_at)
-                AND last_sent_at < ${query.filter.lastSentBefore}
-              )`)
-              break
-          }
-
-          if (query.search !== null) {
-            const pattern = `%${escapeLike(query.search)}%`
-
-            conditions.push(sql`(
-              address LIKE ${pattern} ESCAPE '\\'
-              OR coalesce(name, '') LIKE ${pattern} ESCAPE '\\'
-            )`)
-          }
-
-          return conditions
-        }
-
         return ContactQueries.of({
           countNewAddressesSince: timed(
             'countNewAddressesSince',
             (mailbox: EmailAddress, since: string) =>
               sql<{ count: number }>`
-                WITH ranked AS (${rankedParties(mailbox, null)})
+                WITH ranked AS (${rankedParties(sql, mailbox, null)})
                 SELECT count(*) AS count FROM ranked
                 WHERE first_rank = 1 AND direction = 'to' AND at >= ${since}
               `.pipe(Effect.map((rows) => rows[0]?.count ?? 0))
@@ -275,9 +303,9 @@ export class ContactQueries extends Context.Service<
           exportContacts: timed(
             'exportContacts',
             (query: Omit<ContactQuery, 'cursor'>, limit: number) =>
-              selectContacts({
+              selectContacts(sql, {
                 address: null,
-                conditions: conditionsOf(query),
+                conditions: conditionsOf(sql, query),
                 limit,
                 mailbox: query.mailbox
               }).pipe(Effect.map((rows) => rows.map(toContact)))
@@ -286,32 +314,14 @@ export class ContactQueries extends Context.Service<
           findContact: timed(
             'findContact',
             (mailbox: EmailAddress, address: EmailAddress) =>
-              selectContacts({ address, conditions: [], limit: 1, mailbox }).pipe(
+              selectContacts(sql, { address, conditions: [], limit: 1, mailbox }).pipe(
                 Effect.map((rows) => Option.map(Option.fromNullishOr(rows[0]), toContact))
               )
           ),
 
           listContacts: timed('listContacts', (query: ContactQuery) =>
             Effect.gen(function* () {
-              const conditions = conditionsOf(query)
-              const cursor =
-                query.cursor === null ? Option.none() : readCursor(query.cursor)
-
-              if (Option.isSome(cursor)) {
-                const [lastMessageAt, address] = cursor.value
-
-                conditions.push(sql`(
-                  last_message_at < ${lastMessageAt}
-                  OR (last_message_at = ${lastMessageAt} AND address > ${address})
-                )`)
-              }
-
-              const rows = yield* selectContacts({
-                address: null,
-                conditions,
-                limit: pageSize + 1,
-                mailbox: query.mailbox
-              })
+              const rows = yield* listContactsStatement(sql, query)
               const page = rows.slice(0, pageSize)
               const last = page.at(-1)
 
@@ -354,6 +364,21 @@ export class ContactQueries extends Context.Service<
               })
           ),
 
+          removeOrphanParties: timed('removeOrphanParties', (before: string, limit: number) =>
+            sql<{ message_id: string }>`
+              DELETE FROM message_parties
+              WHERE rowid IN (
+                SELECT rowid FROM message_parties
+                WHERE sent_or_received_at < ${before}
+                  AND NOT EXISTS (
+                    SELECT 1 FROM messages WHERE messages.id = message_parties.message_id
+                  )
+                LIMIT ${limit}
+              )
+              RETURNING message_id
+            `.pipe(Effect.map((rows) => rows.length))
+          ),
+
           threadsOf: timed(
             'threadsOf',
             (mailbox: EmailAddress, address: EmailAddress) =>
@@ -370,11 +395,8 @@ export class ContactQueries extends Context.Service<
                     JOIN messages ON messages.id = message_parties.message_id
                       AND messages.mailbox_address = message_parties.mailbox_address
                     WHERE message_parties.mailbox_address = ${mailbox}
+                      AND message_parties.counts = 1
                       AND message_parties.address = ${address}
-                      AND (
-                        (message_parties.direction = 'from' AND messages.state = 'received')
-                        OR (message_parties.direction = 'to' AND messages.state = 'sent')
-                      )
                   )
                 ORDER BY last_message_at DESC, id ASC
                 LIMIT ${threadLimit}

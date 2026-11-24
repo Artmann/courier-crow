@@ -448,8 +448,13 @@ function storeMessages(count: number) {
         )
       `
       yield* sql`
-        INSERT INTO message_parties (message_id, mailbox_address, address, name, direction)
-        VALUES (${`many-${number}`}, 'billing@acme.dev', ${`person-${number}@outside.com`}, NULL, 'from')
+        INSERT INTO message_parties (
+          message_id, mailbox_address, address, name, direction, sent_or_received_at, counts
+        )
+        VALUES (
+          ${`many-${number}`}, 'billing@acme.dev', ${`person-${number}@outside.com`}, NULL, 'from',
+          '2026-01-01T00:00:00.000Z', 1
+        )
       `
       yield* sql`
         INSERT INTO contact_notes (mailbox_address, address, status, note, updated_by, updated_at)

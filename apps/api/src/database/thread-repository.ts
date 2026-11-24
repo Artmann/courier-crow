@@ -29,30 +29,36 @@ import type {
 //      requires a message row in the thread.
 //   4. Replace the message's attachment rows, then its party rows (the
 //      outside addresses the contacts of a mailbox are worked out from).
-//      Readers only count party rows whose message row exists. The outcome
-//      of a send (extra.claimedAt) does this after step 5 instead, once its
-//      guarded write worked: its message row exists already, and an attempt
-//      that lost its claim must write nothing.
+//      A party row counts (counts = 1) only when the message row exists and
+//      is sent or received; a new message's rows do not count yet. The
+//      outcome of a send (extra.claimedAt) does this after step 5 instead,
+//      once its guarded write worked: its message row exists already, and an
+//      attempt that lost its claim must write nothing.
 //   5. Write the message row (thread_updated = 0). This is the commit marker.
 //      If another message with the same mailbox and Message-ID got there
 //      first, nothing is written, the empty rows from steps 3 and 4 are
 //      removed, that message's thread update is finished (see 6) and the
 //      result is 'duplicate'.
 //   6. Update the thread's last_message_at and flags from the message row;
-//      for received mail, turn a 'contacted' status of the sender into
-//      'replied'; then set the message's thread_updated to 1. A message with
+//      set its party rows' counts and time from it; for received mail, turn
+//      a 'contacted' status of the sender into 'replied'; then set the
+//      message's thread_updated to 1. A message with
 //      thread_updated = 0 was committed but its thread was not updated yet
 //      (the save died in between); whoever finds it, a retry or a duplicate
 //      delivery, runs the update. A message with thread_updated = 1 is never
 //      applied again, so a reader's later changes to the flags and the
 //      status stay.
 //
-// Mail rows are deleted in five places only. Purge deletes an archived
+// Mail rows are deleted in six places only. Purge deletes an archived
 // mailbox and all its mail, from the terminal, after a typed confirmation.
-// The other four delete what was never committed as mail:
+// The other five delete what was never committed as mail:
 //
 //   - The empty thread, attachment and party rows of a save that lost the
 //     race in step 5.
+//   - Party rows whose message row does not exist a day after their time, at
+//     most 500 a day, by the daily scheduled run
+//     (maintenance/sweep-orphan-parties.ts): a save that died before step 5
+//     and was never tried again.
 //   - The uploads a draft lets go of (SendingQueries.replaceDraftAttachments).
 //   - Uploads that no draft took for 24 hours, at most 500 a day, by the
 //     daily scheduled run (maintenance/sweep-uploads.ts).
@@ -390,6 +396,24 @@ export class ThreadRepository extends Context.Service<
                   SELECT mailbox_address FROM messages WHERE id = ${messageId}
                 )
             `
+            // The party rows take the state and the time of the row as it is
+            // now: they count once the message is sent or received.
+            yield* sql`
+              UPDATE message_parties SET
+                counts = (
+                  SELECT (message_parties.direction = 'from' AND messages.state = 'received')
+                    OR (message_parties.direction = 'to' AND messages.state = 'sent')
+                  FROM messages WHERE messages.id = ${messageId}
+                ),
+                sent_or_received_at = (
+                  SELECT coalesce(messages.sent_at, messages.created_at)
+                  FROM messages WHERE messages.id = ${messageId}
+                )
+              WHERE message_id = ${messageId}
+                AND EXISTS (
+                  SELECT 1 FROM messages WHERE id = ${messageId} AND thread_updated = 0
+                )
+            `
             yield* sql`
               UPDATE contact_notes SET
                 status = 'replied', updated_by = NULL, updated_at = ${now}
@@ -718,14 +742,24 @@ export class ThreadRepository extends Context.Service<
                     to: to.value
                   })
 
+                  // A row counts only while the stored message row is sent
+                  // or received; finishThreadUpdate sets it again from the
+                  // row once the row is written.
                   yield* sql`DELETE FROM message_parties WHERE message_id = ${message.id}`
                   yield* sql`
                     INSERT OR IGNORE INTO message_parties (
-                      message_id, mailbox_address, address, name, direction
+                      message_id, mailbox_address, address, name, direction,
+                      sent_or_received_at, counts
                     )
                     SELECT ${message.id}, ${message.mailbox},
                       json_extract(value, '$.address'), json_extract(value, '$.name'),
-                      json_extract(value, '$.direction')
+                      json_extract(value, '$.direction'), ${sentAt ?? createdAt},
+                      EXISTS (
+                        SELECT 1 FROM messages
+                        WHERE messages.id = ${message.id}
+                          AND messages.state = CASE json_extract(value, '$.direction')
+                            WHEN 'from' THEN 'received' ELSE 'sent' END
+                      )
                     FROM json_each(${JSON.stringify(parties)})
                     WHERE json_extract(value, '$.address') NOT IN (SELECT address FROM mailboxes)
                   `

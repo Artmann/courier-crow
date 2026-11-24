@@ -349,10 +349,13 @@ END;
 -- The outside addresses of a message: the sender of a received message
 -- ('from'), the To and Cc recipients of an outgoing one ('to'). An address
 -- that is a mailbox of this deployment is not an outside address. saveMessage
--- writes these rows before the message row and replaces them when it saves
--- the message again, so a row only counts once its message exists, and only
--- while that message is sent or received. The contacts of a mailbox are
--- worked out from them.
+-- writes these rows and replaces them when it saves the message again. The
+-- contacts of a mailbox are worked out from these rows alone, so a list never
+-- reads message bodies: "sent_or_received_at" is the message's time, and
+-- "counts" is 1 only once the message row exists and is sent ('to') or
+-- received ('from'). saveMessage sets both from the message row after it
+-- wrote it (see thread-repository.ts). Rows of a message that was never saved
+-- are removed by the daily run after a day.
 CREATE TABLE message_parties (
   message_id TEXT NOT NULL,
   mailbox_address TEXT NOT NULL,
@@ -360,27 +363,37 @@ CREATE TABLE message_parties (
   -- The display name the message gave. Only received mail has one.
   name TEXT,
   direction TEXT NOT NULL CHECK (direction IN ('from', 'to')),
+  sent_or_received_at TEXT NOT NULL,
+  counts INTEGER NOT NULL DEFAULT 0 CHECK (counts IN (0, 1)),
   PRIMARY KEY (message_id, address)
 );
 -- statement-breakpoint
 
-CREATE INDEX message_parties_by_contact ON message_parties (mailbox_address, address);
+-- The contact list groups the counting rows of one mailbox by address, in
+-- time order.
+CREATE INDEX message_parties_by_contact
+ON message_parties (mailbox_address, counts, address, sent_or_received_at);
 -- statement-breakpoint
 
 -- The parties of mail stored before this table existed. On a new database
 -- there is no mail yet and this inserts nothing.
-INSERT OR IGNORE INTO message_parties (message_id, mailbox_address, address, name, direction)
-SELECT id, mailbox_address, from_address, from_name, 'from'
+INSERT OR IGNORE INTO message_parties (
+  message_id, mailbox_address, address, name, direction, sent_or_received_at, counts
+)
+SELECT id, mailbox_address, from_address, from_name, 'from',
+  coalesce(sent_at, created_at), 1
 FROM messages
 WHERE state = 'received'
   AND from_address NOT IN (SELECT address FROM mailboxes)
 UNION
-SELECT messages.id, messages.mailbox_address, recipient.value, NULL, 'to'
+SELECT messages.id, messages.mailbox_address, recipient.value, NULL, 'to',
+  coalesce(messages.sent_at, messages.created_at), messages.state = 'sent'
 FROM messages, json_each(messages.to_json) AS recipient
 WHERE messages.state <> 'received'
   AND recipient.value NOT IN (SELECT address FROM mailboxes)
 UNION
-SELECT messages.id, messages.mailbox_address, recipient.value, NULL, 'to'
+SELECT messages.id, messages.mailbox_address, recipient.value, NULL, 'to',
+  coalesce(messages.sent_at, messages.created_at), messages.state = 'sent'
 FROM messages, json_each(messages.cc_json) AS recipient
 WHERE messages.state <> 'received'
   AND recipient.value NOT IN (SELECT address FROM mailboxes);
