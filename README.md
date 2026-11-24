@@ -1,60 +1,27 @@
 # Mailbox
 
-Email for side projects, defined in TypeScript, running on your own Cloudflare account.
+## What it is
 
-You list your domains, mailboxes and the people who may read them in one file, `mail.config.ts`. `mailbox deploy` sets up Cloudflare Email Routing, sending, Cloudflare Access, a D1 database, an R2 bucket and a Worker that serves the mailbox web app and its API. Everyone on the list signs in through Cloudflare Access and reads, replies and writes mail in the browser, on a phone or a desktop.
+Mailbox is a shared inbox for your side projects that runs in your own Cloudflare account. You list your domains, mailboxes and the people who may read them in one file, `mail.config.ts`, and one command sets up receiving, sending, sign-in, storage and the web app. Everyone on the list reads, replies and writes mail in the browser, on a phone or a desktop.
 
-It is meant for a few people and their side projects, for about the price of the Workers Paid plan ($5 a month). It is not a mail server: there is no IMAP, POP or SMTP access for mail apps.
+It is not a mail server: there is no IMAP, POP or SMTP access for mail apps.
 
-## The config
+What it costs: receiving mail with Cloudflare Email Routing is free. Sending needs the Workers Paid plan ($5 a month). That plan includes a sending quota (3,000 messages a month when this was written; check Cloudflare's pricing page), and messages past it are billed by Cloudflare. Cloudflare Access, which handles sign-in, is free for up to 50 people. D1 and R2 storage fit in the included amounts for a few mailboxes.
 
-```ts
-// mail.config.ts
-export default {
-  app: { hostname: 'mail.acme.dev' },
-  domains: {
-    'acme.dev': {
-      mailboxes: {
-        billing: { people: ['chris'] },
-        hello: { people: ['chris', 'sam'] }
-      }
-    }
-  },
-  people: {
-    chris: { email: 'chris@example.com', name: 'Chris' },
-    sam: { email: 'sam@example.com', name: 'Sam' }
-  }
-}
-```
+## What you need before you start
 
-- `app.hostname` is where the web app lives. It must be on a domain in your Cloudflare account.
-- Each domain must be a zone in your Cloudflare account, using Cloudflare's nameservers.
-- A person signs in with their own email address. There must be at least one person.
-- A mailbox lists the people who can read it and send from it. Everyone in a mailbox sees the same mail and the same drafts.
+- A Cloudflare account, and every domain you want mail for added to it as a zone that uses Cloudflare's nameservers.
+- The Workers Paid plan on that account, if you want to send mail. Receiving works without it.
+- Zero Trust set up once in that account: open Zero Trust in the dashboard and choose a team name (the Free plan is enough). Sign-in to the app goes through it.
+- [Bun](https://bun.sh), the version named in `packageManager` in this repository's `package.json` (1.4.0) or later.
+- Git, to clone this repository.
+- A Cloudflare API token and your account id (below).
 
-If the config can resolve `@mailbox/core`, you can wrap it in `defineMail({ ... })` from that package to get type checking.
+### Create the API token
 
-## Build
-
-Mailbox is a Bun workspace. Install and build once, and again after you pull changes:
-
-```bash
-bun install
-bun run build
-```
-
-`bun run build` builds the web app, the Worker and the bundle that `deploy` uploads (`packages/cli/bundle`). Run the checks with `bun run check`, `bun run lint` and `bun run test`.
-
-## The Cloudflare token
-
-Set two variables before you run the CLI:
-
-```bash
-export CLOUDFLARE_ACCOUNT_ID=...
-export CLOUDFLARE_API_TOKEN=...
-```
-
-Create the token in the Cloudflare dashboard under My Profile > API Tokens, with these permissions:
+1. In the Cloudflare dashboard, open My Profile > API Tokens and choose Create Token.
+2. Choose Create Custom Token. Give it a name such as `mailbox`.
+3. Under Permissions, add one row for each of these (the first part is the type, then the permission, then the level):
 
 - `Account > D1 > Edit`
 - `Account > Workers R2 Storage > Edit`
@@ -67,52 +34,261 @@ Create the token in the Cloudflare dashboard under My Profile > API Tokens, with
 - `Zone > Email Routing Rules > Edit`
 - `Zone > Email Sending > Edit`
 
-The zone permissions are needed for every domain in the config and for the domain of `app.hostname`. Sending needs the Workers Paid plan; receiving works without it.
+4. Under Account Resources, include your account. Under Zone Resources, include every domain in your config and the domain of the app's hostname (or all zones of the account).
+5. Choose Continue to summary, then Create Token, and copy the token. Cloudflare shows it only once.
+6. Copy your account id too. The dashboard shows it on the overview page of any domain, under API.
 
-## Commands
+The CLI reads both from the environment, as `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 
-Run the CLI from the folder that holds `mail.config.ts`, or pass `--config <path>`:
+## Set up
+
+### 1. Build Mailbox
 
 ```bash
-bun <path to this repository>/packages/cli/src/bin.ts plan
-bun <path to this repository>/packages/cli/src/bin.ts deploy
-bun <path to this repository>/packages/cli/src/bin.ts purge hello@acme.dev
+git clone <this repository> mailbox
+cd mailbox
+bun install
+bun run build
 ```
 
-Bun reads `bunfig.toml` and `.env` from the folder you run it in, not from this repository. Keep that in mind if that folder has its own.
+`bun run build` builds the web app, the API Worker and the bundle that `deploy` uploads (`packages/cli/bundle`). Run it again after you pull changes.
 
-### `mailbox plan`
+### 2. Make the mailbox command available
 
-Shows what `deploy` would change: the app, DNS and Email Routing, sending, the Access policy, and the domains, mailboxes, people and access in the app. Nothing is changed.
+The packages are not published to npm. Register them with `bun link` from the repository:
 
-### `mailbox deploy`
+```bash
+cd packages/core && bun link
+cd ../cli && bun link
+```
 
-Shows the plan, asks `Apply these changes? (yes/no)`, and applies it. `--yes` skips the question; without a terminal it is required. Every step can be run again after a failure: steps that are done are found and skipped.
+### 3. Create a folder for your config
 
-- The first deploy creates the database, the bucket, the Access application with a policy that allows exactly your people, and a service token the CLI uses to reach the app. It deploys the Worker when it is missing or when the build changed.
-- A mailbox removed from the config is archived, never deleted. Its people can still read its mail; nothing can be sent from it, and new mail to it bounces. Put it back in the config to restore it.
-- A domain removed from the config stops receiving mail and its mailboxes are archived.
-- A person removed from the config loses access first, before anything else changes, and their open sessions are ended as far as the token allows.
-- If setting up sending fails, deploy prints a warning with a link to the one step in the Cloudflare dashboard and goes on. Receiving works meanwhile. Run deploy again afterwards.
+Keep your config in its own folder or repository, outside this one:
 
-`--take-over` is for a domain that already has mail set up elsewhere: MX records or Email Routing rules that Mailbox did not create. Without it, deploy stops and lists them. With it, the plan lists them by id and deploy deletes exactly those, then routes the domain's mail to Mailbox. Mail from the old provider is not imported. The same flag replaces a Worker named `mailbox` that is not a Mailbox app, and moves the app when you change `app.hostname`.
+```bash
+mkdir my-mail && cd my-mail
+git init
+echo '{ "private": true, "type": "module" }' > package.json
+bun link --save @mailbox/cli @mailbox/core
+```
 
-### `mailbox purge <address>`
+`bun link --save` adds both packages to that `package.json` and installs the `mailbox` command into `node_modules/.bin`, so `bunx mailbox` runs it.
 
-Deletes an archived mailbox and all its mail for good. It only works on an archived mailbox, only in a terminal, and only after you type the address again. Deploy never deletes mail.
+### 4. Write mail.config.ts
 
-## Where things are stored
+```ts
+// mail.config.ts
+import { defineMail } from '@mailbox/core'
 
-- `.mailbox/credentials.json`, next to `mail.config.ts`: the service token the CLI uses to reach the app. Deploy adds `.mailbox/` to the `.gitignore` next to the config. Keep it out of version control. If it is lost, deploy creates a new token.
-- `.mailbox/build/wrangler.json`: the Worker config that deploy fills in. It is rewritten on every deploy.
-- Mail: the raw messages and attachments in the R2 bucket `mailbox`, everything else in the D1 database `mailbox`, both in your account.
+export default defineMail({
+  // Where the web app lives. It must be on a domain in your Cloudflare
+  // account. Deploy gives the app this hostname and puts Cloudflare Access in
+  // front of it.
+  app: { hostname: 'mail.acme.dev' },
+
+  // The domains you receive and send mail for. Each one must be a zone in
+  // your Cloudflare account that uses Cloudflare's nameservers.
+  domains: {
+    'acme.dev': {
+      // One entry per address: billing is billing@acme.dev. Names use lower-
+      // case letters, digits, dots, dashes or underscores. Each mailbox lists
+      // the people who can read it and send from it. Everyone in a mailbox
+      // sees the same mail and the same drafts.
+      mailboxes: {
+        billing: { people: ['chris'] },
+        hello: { people: ['chris', 'sam'] }
+      }
+    }
+  },
+
+  // Everyone who can sign in. A person signs in with this email address.
+  // The name is the sender name on the mail they send. There must be at
+  // least one person.
+  people: {
+    chris: { email: 'chris@example.com', name: 'Chris' },
+    sam: { email: 'sam@example.com', name: 'Sam' }
+  }
+})
+```
+
+### 5. Set the token
+
+Bun reads a `.env` file in the folder you run a command from, so you can put the values there:
+
+```bash
+CLOUDFLARE_ACCOUNT_ID=...
+CLOUDFLARE_API_TOKEN=...
+```
+
+Add `.env` to your `.gitignore`. Exporting the two variables in your shell works too.
+
+## First deploy
+
+### See the plan
+
+```bash
+bunx mailbox plan
+```
+
+`plan` reads your config, your Cloudflare account and the running app, and prints what `deploy` would change. Nothing is changed. Lines start with:
+
+- `+` something is created or added,
+- `-` something is removed, stopped or archived,
+- `~` something that exists is changed, used or replaced.
+
+On a first run you see an App section (the database, the bucket, the Access application and the app itself), a section per domain (Email Routing, the catch-all rule that sends all mail to the app, sending), the people and mailboxes, and the people allowed through Access.
+
+The CLI looks for `mail.config.ts` in the current folder. Pass `--config <path>` to use another file.
+
+### Deploy
+
+```bash
+bunx mailbox deploy
+```
+
+Deploy shows the plan, asks `Apply these changes? (yes/no)` and applies it. `--yes` skips the question; without a terminal it is required. Every step can be run again after a failure: steps that are done are found and skipped.
+
+The first deploy creates, in your account:
+
+- a D1 database `mailbox` and an R2 bucket `mailbox`, which hold all mail;
+- a Cloudflare Access application on `app.hostname`, with a policy that allows exactly your people and a service token the CLI uses to reach the app;
+- a Worker `mailbox` on `app.hostname` that serves the web app and its API, receives mail, and once a day deletes uploads that no draft used;
+- for each domain: Email Routing with its MX and SPF records, a catch-all rule that sends all mail to the Worker, and the sending setup with its DKIM records;
+- your domains, mailboxes and people in the app.
+
+How long it takes:
+
+- A new hostname can take a few minutes before it answers. If deploy says the app is not answering yet, wait and run deploy again.
+- Sending can take 5 to 15 minutes after it is set up, while DNS changes spread. Deploy says so when it sets it up.
+
+Warnings do not stop the deploy:
+
+- `Sending is not set up for acme.dev yet. Receiving works. ...` Cloudflare did not accept the sending setup through the API. Open the link in the message, finish the step in the dashboard, and run deploy again.
+- `Sending mail needs the Workers Paid plan ($5 a month). ...` Upgrade the account and run deploy again. Receiving works meanwhile.
+- `Could not end <email>'s open sessions ...` A person you removed lost access to mail at once, but stays signed in until their session ends.
+
+### The .mailbox folder
+
+Deploy writes `.mailbox/credentials.json` next to `mail.config.ts`. It holds the Access service token that lets the CLI talk to the app. Deploy adds `.mailbox/` to the `.gitignore` in that folder. Never commit it: anyone with the token can change who has access. If it is lost, the next deploy creates a new token. `.mailbox/build/wrangler.json` is the Worker config deploy fills in; it is written again on every deploy.
+
+## Daily use
+
+Open `https://<app.hostname>` in a browser.
+
+### Signing in
+
+Cloudflare Access asks who you are before the app loads. Which sign-in methods it offers depends on the identity providers set up in Zero Trust (Integrations > Identity providers). A new Zero Trust organization only lets members of your Cloudflare account sign in. For other people, such as collaborators, add the One-time PIN method there once: Access then mails a code to the address you enter, if it is listed under `people`. Sessions last a month. When a session ends, the app reloads and Access asks again.
+
+If you sign in with an email that is not in the config, the app says `<email> is not listed under people in mail.config.ts. Ask the owner to add you.`
+
+### Mailboxes
+
+The left column (a menu at the top on a phone) lists your mailboxes by domain, with the number of unread conversations. An archived mailbox is marked Archived. The browser tab shows the unread count too.
+
+### Reading
+
+The middle column lists the conversations of the mailbox, newest first, with Inbox, Unread and Archived tabs and a search box. Open a conversation to read it. Each message shows its sender and time; Details shows From, To, Cc, the date and the SPF, DKIM and DMARC results. Attachments are listed under the message with their size and can be downloaded. HTML mail is shown in a sandbox; images from the internet stay blocked until you choose Show images. A conversation has Archive (or Move to inbox) and Mark unread.
+
+### Replying and writing
+
+Reply opens a form under the conversation, addressed to the sender (or to the message's Reply-To address when it has one). Compose writes a new message; choose the mailbox it is sent from in From. You can attach files with Attach files or by dropping them on the form, up to 18 MiB of files in total (Cloudflare counts attachments at their encoded size, which is about a third larger).
+
+### Drafts
+
+What you type is saved as a draft as you go. Drafts are shared: everyone in the mailbox sees them in the conversation, can open them with Edit draft, send them or discard them. The person who presses Send is the sender. Close keeps the draft; Discard deletes it, after asking when it has text or an attachment. If a save fails, the app keeps your text in the browser tab and offers Reopen draft and Discard.
+
+### What Sent means
+
+After Send, the app says `Sent. Cloudflare accepted it for delivery. If it bounces, the bounce is not shown here.` A sent message carries a Sent label. It means Cloudflare took the message; it does not mean it arrived. Bounces go to Cloudflare, not to the mailbox.
+
+### Failed and uncertain sends
+
+A send that Cloudflare refused is shown in the conversation with the reason and a Retry button. A send whose outcome is unknown (a timeout, a network error) says `We could not confirm that the message to <address> was sent. Check with the recipient before sending it again.` and offers Send again, which asks first, because the message may arrive twice.
+
+A message that stays at Sending… for more than 5 minutes shows `This message has been sending for a while. It may or may not have been sent.` with Stop waiting. That marks it as failed and uncertain, so you can check with the recipient and send it again.
+
+### Archived mailboxes
+
+A mailbox you remove from the config is archived: its mail stays and its people can still read it, but nothing can be written, sent or discarded in it, and new mail to it bounces.
+
+## Changing things
+
+Edit `mail.config.ts`, run `bunx mailbox plan` to check, then `bunx mailbox deploy`.
+
+- Add a mailbox: add it under its domain with its people.
+- Add a person: add them under `people` and to the mailboxes they should read. Deploy adds their email to the Access policy.
+- Remove a person: remove them from `people` and from every mailbox. They lose access to mail first, before anything else changes, and their open sessions are ended as far as the token allows.
+- Add a domain: add the zone to Cloudflare first, then add the domain and its mailboxes to the config. Deploy sets up receiving and sending for it.
+- Remove a mailbox: remove it from the config. It is archived, never deleted. Its mail stays readable for its people. Put it back in the config to restore it.
+- Remove a domain: it stops receiving mail (the catch-all rule is removed) and its mailboxes are archived with their mail.
+- A domain that already has mail set up elsewhere: if it has MX records or Email Routing rules that Mailbox did not create, plan and deploy stop and list them. Run `bunx mailbox deploy --take-over` to replace exactly the records and rules the plan shows; it stops if new ones appear while you confirm. Mail from the old provider is not imported.
+- Move to a new hostname: change `app.hostname` and run `bunx mailbox deploy --take-over`. Deploy sets up Access and the Worker on the new hostname. The Access application of the old hostname stays; delete it in Zero Trust if you no longer need it. `--take-over` also replaces a Worker named `mailbox` that is not a Mailbox app.
+
+## Deleting mail
+
+```bash
+bunx mailbox purge hello@acme.dev
+```
+
+Purge deletes an archived mailbox and all its mail for good: every message, attachment and draft, the stored files, and the mailbox itself. It cannot be undone. It works only on an archived mailbox (remove it from the config and deploy first), only in a terminal, and only after you type the address again. A large mailbox is deleted in parts and purge shows the progress. If purge stops halfway, run it again: it goes on where it stopped. While a purge is not finished, the mailbox cannot be restored. Deploy never deletes mail.
+
+## Troubleshooting
+
+| Message | What to do |
+|---|---|
+| `Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID before running mailbox. ...` | Set both, in the shell or in `.env` in the folder you run the command from. |
+| `Cloudflare rejected the API token. ...` | The token is wrong or was deleted. Create a new one (see above). |
+| `Cloudflare could not find the account (HTTP 404). Check CLOUDFLARE_ACCOUNT_ID.` | Copy the account id again from the dashboard. |
+| `The Cloudflare API token is missing a permission for acme.dev. ...` | Add the zone permissions to the token, and make sure its Zone Resources include that domain. |
+| `The Cloudflare API token cannot manage <what> in this account. Add the permission <permission> ...` | Edit the token and add the permission named in the message. |
+| `The Cloudflare API token cannot read the Access organization. ...` | Add the Access organization permission. If it is there, set up Zero Trust once in the dashboard. |
+| `acme.dev is not a zone in this Cloudflare account. ...` | Add the domain to Cloudflare and switch its nameservers to Cloudflare, or fix the name in the config. |
+| `acme.dev already has MX records pointing to ... Run deploy with --take-over to continue.` | Mail for the domain goes somewhere else today. Run deploy with `--take-over` if Mailbox should take it over. |
+| `The mailbox app was deployed but is not answering at mail.acme.dev yet. ...` | DNS for a new hostname can take a few minutes. Wait and run deploy again. |
+| `The mailbox app at mail.acme.dev rejected the deploy credentials. ...` | Delete `.mailbox/credentials.json` and run deploy again; it creates new ones. |
+| `The mailbox app is not reachable at mail.acme.dev. Run deploy first.` | Plan or purge ran before the first deploy, or from a folder without `.mailbox/`. |
+| `Sending is not set up for acme.dev yet. Receiving works. ...` | Finish the sending step at the link in the message, then run deploy again. |
+| `Sending mail needs the Workers Paid plan ($5 a month). ...` | Upgrade the account to Workers Paid, then run deploy again. |
+| `The mailbox app has not been built yet. Run bun run build in the mailbox repository, then run plan again.` | Run `bun run build` in this repository. |
+| A config message such as `people.chris needs an email and a name.` | Fix the entry it names. Each line names one entry. |
 
 ## Known gaps
 
 - Nothing has been run against a real Cloudflare account yet. The open questions are listed in `docs/superpowers/specs/2026-11-23-mailbox-design.md` under "Open questions for the Cloudflare spike".
-- No spam filter.
-- No notifications for new mail. The browser tab shows the unread count.
+- There is no spam filter.
+- There are no notifications for new mail. The browser tab shows the unread count.
 - Bounces are not shown. "Sent" means Cloudflare accepted the message for delivery.
-- A send that stops between Cloudflare accepting the message and the app saving the result stays at "Sending…" and cannot be retried.
-- SPF, DKIM and DMARC show "Not checked" until the receiving host name is known and set.
+- SPF, DKIM and DMARC show "Not checked" until `AUTHENTICATION_HOST` is set in the Worker config (`apps/api/wrangler.jsonc`), which needs a value only the spike can tell.
 - One Mailbox app per Cloudflare account, deployed by one person at a time.
+- The packages are not published to npm; use `bun link` as above.
+
+## Development
+
+The repository is a Bun workspace:
+
+- `packages/core`: the config (`defineMail`), addresses, message states and the change planner, shared by the others.
+- `apps/api`: the Cloudflare Worker: receiving, reading, sending, sign-in checks, the admin endpoints for the CLI, D1 and R2 storage.
+- `apps/web`: the React web app.
+- `packages/ui`: shared React components.
+- `packages/cli`: the `mailbox` command (`plan`, `deploy`, `purge`).
+- `docs/superpowers/specs/`: the design.
+
+Commands, from the repository root:
+
+```bash
+bun run check   # type check every package
+bun run lint    # oxlint, with type-aware rules
+bun run test    # every package's tests (bun test)
+bun run build   # the web app, the Worker and packages/cli/bundle
+```
+
+The mail sanitiser has a test that runs in a real Chromium. It is not part of `bun run test`:
+
+```bash
+cd apps/web
+bunx playwright install chromium   # once
+bun run test:browser
+```
+
+There is no local setup that runs the web app against a working API today. `bun run --cwd apps/web dev` serves the web app and sends `/api` to `localhost:8787`, but the API refuses every request that does not come through Cloudflare Access with its variables set, so it cannot run on its own. The web app's tests run against a mocked API instead.
