@@ -2,6 +2,8 @@ import { apiFetch, ApiError, reloadForSession } from './client'
 import type {
   DraftBody,
   OutgoingMessage,
+  Snippet,
+  SnippetBody,
   ThreadFlags
 } from './types'
 
@@ -16,6 +18,16 @@ export function allowAgain(name: string, address: string): Promise<void> {
   )
 }
 
+export function createSnippet(
+  address: string,
+  body: SnippetBody
+): Promise<Snippet> {
+  return apiFetch<Snippet>(
+    `/api/mailboxes/${encodeURIComponent(address)}/snippets`,
+    jsonRequest('POST', body)
+  )
+}
+
 export function createDraft(
   address: string,
   body: DraftBody
@@ -23,6 +35,15 @@ export function createDraft(
   return apiFetch<OutgoingMessage>(
     `/api/mailboxes/${encodeURIComponent(address)}/drafts`,
     jsonRequest('POST', body)
+  )
+}
+
+// Deletes a snippet for everyone with access to its mailbox. One that is gone
+// already counts as deleted.
+export function deleteSnippet(address: string, id: string): Promise<void> {
+  return apiFetch<void>(
+    `/api/mailboxes/${encodeURIComponent(address)}/snippets/${encodeURIComponent(id)}`,
+    { method: 'DELETE' }
   )
 }
 
@@ -74,6 +95,17 @@ export function updateDraft(
 ): Promise<OutgoingMessage> {
   return apiFetch<OutgoingMessage>(
     `/api/drafts/${encodeURIComponent(id)}`,
+    jsonRequest('PUT', body)
+  )
+}
+
+export function updateSnippet(
+  address: string,
+  id: string,
+  body: SnippetBody
+): Promise<Snippet> {
+  return apiFetch<Snippet>(
+    `/api/mailboxes/${encodeURIComponent(address)}/snippets/${encodeURIComponent(id)}`,
     jsonRequest('PUT', body)
   )
 }

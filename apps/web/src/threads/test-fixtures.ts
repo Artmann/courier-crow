@@ -4,6 +4,7 @@ import type {
   Me,
   Message,
   OutgoingMessage,
+  Snippet,
   Thread
 } from '../api/types'
 import { jsonResponse, mockFetch } from '../test-utils'
@@ -20,6 +21,9 @@ type ServeOptions = {
   respond?: (
     call: Call
   ) => Promise<Response | undefined> | Response | undefined
+  // The snippets of every mailbox, searched in name and text as the API
+  // does. None when left out.
+  snippets?: Snippet[]
   thread?: () => Thread
 }
 
@@ -129,6 +133,19 @@ export function serveApi(options: ServeOptions = {}): Call[] {
 
     if (call.path.endsWith('/threads')) {
       return jsonResponse({ nextCursor: null, threads: [] })
+    }
+
+    if (call.method === 'GET' && call.path.endsWith('/snippets')) {
+      const search = (url.searchParams.get('search') ?? '').toLowerCase()
+
+      return jsonResponse({
+        nextCursor: null,
+        snippets: (options.snippets ?? []).filter(
+          (snippet) =>
+            snippet.name.toLowerCase().includes(search) ||
+            snippet.text.toLowerCase().includes(search)
+        )
+      })
     }
 
     return jsonResponse({ message: `No answer for ${call.method} ${call.path}.` }, 500)

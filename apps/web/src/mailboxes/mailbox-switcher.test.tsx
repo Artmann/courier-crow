@@ -58,16 +58,36 @@ describe('MailboxSwitcher', () => {
     expect(links.map((link) => link.textContent)).toEqual([
       'billing',
       'hello3',
+      'Snippets',
       'oldArchived'
     ])
     expect(links.map((link) => link.getAttribute('aria-label'))).toEqual([
       'billing@acme.dev',
       'hello@acme.dev, 3 unread',
+      null,
       'old@acme.dev, archived'
     ])
     expect(
       screen.getByRole('link', { name: /hello@acme.dev/ }).getAttribute('aria-current')
     ).toEqual('page')
+  })
+
+  it('links the pages of the current mailbox under it and marks the one that is open', () => {
+    renderWithProviders(
+      <MailboxSwitcher
+        currentAddress="hello@acme.dev"
+        currentPage="snippets"
+        mailboxes={mailboxes}
+      />
+    )
+
+    const snippets = screen.getByRole('link', { name: 'Snippets' })
+
+    expect({
+      href: snippets.getAttribute('href'),
+      mailbox: screen.getByRole('link', { name: /hello@acme.dev/ }).getAttribute('aria-current'),
+      page: snippets.getAttribute('aria-current')
+    }).toEqual({ href: '/hello%40acme.dev/snippets', mailbox: null, page: 'page' })
   })
 
   it('lists the apps the person views under Sent by apps, and no such group without apps', async () => {

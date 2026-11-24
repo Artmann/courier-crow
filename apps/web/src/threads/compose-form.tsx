@@ -1,15 +1,26 @@
-import { Button, Input, Textarea } from '@mailbox/ui'
-import type { KeyboardEvent } from 'react'
+import {
+  fillPlaceholders,
+  findPlaceholders,
+  firstNameOf,
+  unfilledPlaceholderMessage
+} from '@mailbox/core/mail-rules'
+import { Button, Dialog, Input } from '@mailbox/ui'
+import { useQueryClient } from '@tanstack/react-query'
+import { FileText } from 'lucide-react'
+import type { ChangeEvent, KeyboardEvent } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 
 import { discardDraft, sendDraft, type UploadFile } from '../api/actions'
 import { ApiError } from '../api/client'
-import type { Attachment, OutgoingMessage } from '../api/types'
+import { contactQuery, meQuery } from '../api/queries'
+import type { Attachment, OutgoingMessage, Snippet } from '../api/types'
+import { SnippetPicker } from '../snippets/snippet-picker'
 import { AttachmentPicker } from './attachment-picker'
 import { commitRecipients } from './compose-helpers'
 import { DiscardDraftDialog } from './discard-draft-dialog'
 import type { SaverStatus } from './draft-saver'
+import { PlaceholderTextarea } from './placeholder-textarea'
 import { RecipientField } from './recipient-field'
 import { forgetUnsaved } from './unsaved-drafts'
 import { useAttachments } from './use-attachments'
@@ -64,6 +75,13 @@ type Pending = {
 
 type RecipientName = 'cc' | 'to'
 
+// Where a picked snippet goes: at the cursor, or in place of the "/" that
+// opened the list.
+type PickerState = {
+  cursor: number
+  slashAt: number | null
+}
+
 const defaultDelayInMilliseconds = 2000
 
 const selectClassName =
@@ -106,11 +124,16 @@ export function ComposeForm({
     Partial<Record<RecipientName, string | null>>
   >({})
   const [sendError, setSendError] = useState<string | null>(null)
+  const [picker, setPicker] = useState<PickerState | null>(null)
+  const [unfilledPlaceholder, setUnfilledPlaceholder] = useState<string | null>(null)
+  const queryClient = useQueryClient()
 
   // Set while a send is under way. A state update is too late to stop a second
   // click or key repeat in the same moment.
   const isSendingReference = useRef(false)
   const pendingReference = useRef(pending)
+  const textarea = useRef<HTMLTextAreaElement | null>(null)
+  const previousText = useRef(initialValues.text)
 
   pendingReference.current = pending
 
@@ -144,6 +167,9 @@ export function ComposeForm({
   // The From mailbox can be archived, or taken away, while the form is open.
   // The select keeps showing it, and nothing is sent from it.
   const currentFrom = useWatch({ control: form.control, name: 'from' })
+  const currentText = useWatch({ control: form.control, name: 'text' })
+  const textField = form.register('text')
+  const hasPlaceholders = findPlaceholders(currentText).length > 0
   const isFromArchived = !mailboxes.includes(currentFrom)
   const isFromLocked = isFromFixed || hasDraft || files.entries.length > 0
   const isSendDisabled =
@@ -199,7 +225,9 @@ export function ComposeForm({
     }
   }
 
-  async function submit() {
+  // A {{…}} left in the subject or the text is asked about first, unless the
+  // person already said to send it anyway.
+  async function submit(options: { isPlaceholderConfirmed?: boolean } = {}) {
     if (isSendingReference.current) {
       return
     }
@@ -214,10 +242,117 @@ export function ComposeForm({
         return
       }
 
-      await form.handleSubmit(send)()
+      await form.handleSubmit(async (values) => {
+        const placeholder = findPlaceholders(`${values.subject}\n${values.text}`)[0]
+
+        if (placeholder !== undefined && options.isPlaceholderConfirmed !== true) {
+          setUnfilledPlaceholder(placeholder.text)
+
+          return
+        }
+
+        await send()
+      })()
     } finally {
       isSendingReference.current = false
     }
+  }
+
+  function closePicker() {
+    const cursor = picker?.cursor ?? null
+
+    setPicker(null)
+
+    // Back to where the person was writing.
+    requestAnimationFrame(() => {
+      const element = textarea.current
+
+      if (element !== null) {
+        element.focus()
+
+        if (cursor !== null) {
+          element.setSelectionRange(cursor, cursor)
+        }
+      }
+    })
+  }
+
+  function openPicker(slashAt: number | null) {
+    const element = textarea.current
+    const text = form.getValues('text')
+    const cursor = element?.selectionEnd ?? text.length
+
+    setPicker({ cursor, slashAt })
+  }
+
+  // A "/" typed at the start of a line opens the snippets.
+  function handleTextChange(event: ChangeEvent<HTMLTextAreaElement>) {
+    const element = event.target
+    const text = element.value
+    const before = previousText.current
+    const caret = element.selectionEnd
+
+    previousText.current = text
+
+    const isSlashTyped =
+      element.selectionStart === caret &&
+      caret > 0 &&
+      text[caret - 1] === '/' &&
+      text.length === before.length + 1 &&
+      text.slice(0, caret - 1) + text.slice(caret) === before
+    const isLineStart = caret === 1 || text[caret - 2] === '\n'
+
+    if (isSlashTyped && isLineStart) {
+      setPicker({ cursor: caret, slashAt: caret - 1 })
+    }
+  }
+
+  // Puts the snippet where the cursor was, with the placeholders filled from
+  // the first recipient and the person writing. What is unknown stays as
+  // written.
+  async function insertSnippet(snippet: Snippet) {
+    if (picker === null) {
+      return
+    }
+
+    const recipient = commitRecipients(form.getValues('to'), pendingReference.current.to)
+      .recipients[0]
+    const [name, myName] = await Promise.all([
+      recipient === undefined
+        ? Promise.resolve(null)
+        : queryClient
+            .fetchQuery(contactQuery(form.getValues('from'), recipient))
+            .then((details) => details.contact.name)
+            .catch(() => null),
+      queryClient
+        .fetchQuery({ ...meQuery(), staleTime: Number.POSITIVE_INFINITY })
+        .then((me) => me.name)
+        .catch(() => null)
+    ])
+    const filled = fillPlaceholders(snippet.text, {
+      firstName: firstNameOf(name),
+      myName,
+      name
+    })
+    const text = form.getValues('text')
+    const replacesSlash = picker.slashAt !== null && text[picker.slashAt] === '/'
+    const start = replacesSlash && picker.slashAt !== null ? picker.slashAt : picker.cursor
+    const end = replacesSlash ? start + 1 : picker.cursor
+    const next = text.slice(0, start) + filled + text.slice(end)
+    const cursor = start + filled.length
+
+    previousText.current = next
+    form.setValue('text', next, { shouldDirty: true })
+    setPicker(null)
+
+    requestAnimationFrame(() => {
+      const element = textarea.current
+
+      if (element !== null) {
+        element.focus()
+        element.setSelectionRange(cursor, cursor)
+      }
+    })
   }
 
   async function close() {
@@ -410,11 +545,60 @@ export function ComposeForm({
         <Input id="compose-subject" {...form.register('subject')} />
       </div>
 
-      <Textarea
-        aria-label="Message"
-        className="min-h-48"
-        {...form.register('text')}
-      />
+      <div className="flex flex-col gap-2">
+        <PlaceholderTextarea
+          aria-describedby={hasPlaceholders ? 'compose-placeholder-hint' : undefined}
+          aria-label="Message"
+          className="min-h-48"
+          name={textField.name}
+          onBlur={textField.onBlur}
+          onChange={(event) => {
+            void textField.onChange(event)
+            handleTextChange(event)
+          }}
+          ref={(element) => {
+            textField.ref(element)
+            textarea.current = element
+          }}
+          text={currentText}
+        />
+
+        {hasPlaceholders ? (
+          <p
+            className="text-sm text-amber-800 dark:text-amber-300"
+            id="compose-placeholder-hint"
+          >
+            Fill in the highlighted parts before sending.
+          </p>
+        ) : null}
+
+        <div>
+          <Button
+            aria-expanded={picker !== null}
+            onClick={() => {
+              if (picker === null) {
+                openPicker(null)
+              } else {
+                closePicker()
+              }
+            }}
+            variant="outline"
+          >
+            <FileText aria-hidden="true" className="size-4" />
+            Snippets
+          </Button>
+        </div>
+
+        {picker === null ? null : (
+          <SnippetPicker
+            address={currentFrom}
+            onClose={closePicker}
+            onPick={(snippet) => {
+              void insertSnippet(snippet)
+            }}
+          />
+        )}
+      </div>
 
       <AttachmentPicker
         entries={files.entries}
@@ -474,6 +658,33 @@ export function ComposeForm({
         onDiscard={() => void discard()}
         open={isConfirmingDiscard}
       />
+
+      <Dialog
+        description={unfilledPlaceholderMessage(unfilledPlaceholder ?? '')}
+        onClose={() => {
+          setUnfilledPlaceholder(null)
+        }}
+        open={unfilledPlaceholder !== null}
+        title="Send with a placeholder?"
+      >
+        <Button
+          onClick={() => {
+            setUnfilledPlaceholder(null)
+          }}
+          variant="outline"
+        >
+          Keep editing
+        </Button>
+
+        <Button
+          onClick={() => {
+            setUnfilledPlaceholder(null)
+            void submit({ isPlaceholderConfirmed: true })
+          }}
+        >
+          Send anyway
+        </Button>
+      </Dialog>
     </form>
   )
 }

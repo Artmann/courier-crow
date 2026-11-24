@@ -251,6 +251,50 @@ export function snippetTooLongMessage(length: number): string {
   return `A snippet can be at most 10,000 characters. This one has ${length.toLocaleString('en-US')}.`
 }
 
+// Placeholders in a snippet, filled when the snippet is inserted into a mail.
+// Spaces inside the braces are allowed; the name is matched exactly.
+export type PlaceholderValues = {
+  firstName: string | null
+  myName: string | null
+  name: string | null
+}
+
+const placeholderPattern = /\{\{[^{}]*\}\}/g
+const knownPlaceholderPattern = /\{\{\s*(firstName|myName|name)\s*\}\}/g
+
+// Fills {{firstName}}, {{name}} and {{myName}}. A placeholder without a value,
+// and any other {{…}}, stays as written, so the writer sees what is missing.
+export function fillPlaceholders(text: string, values: PlaceholderValues): string {
+  return text.replaceAll(knownPlaceholderPattern, (whole, key: string) => {
+    const value = values[key as keyof PlaceholderValues]?.trim() ?? ''
+
+    return value === '' ? whole : value
+  })
+}
+
+// Every {{…}} left in a text, in order, with the index where it starts and
+// the index after its end.
+export function findPlaceholders(
+  text: string
+): { end: number; start: number; text: string }[] {
+  return [...text.matchAll(placeholderPattern)].map((match) => ({
+    end: match.index + match[0].length,
+    start: match.index,
+    text: match[0]
+  }))
+}
+
+// The first word of a name. Null when there is no name.
+export function firstNameOf(name: string | null): string | null {
+  const first = name?.trim().split(/\s+/)[0] ?? ''
+
+  return first === '' ? null : first
+}
+
+export function unfilledPlaceholderMessage(placeholder: string): string {
+  return `This message still contains ${placeholder}. Send it anyway?`
+}
+
 // Counts characters, not UTF-16 units, as the limits above do.
 export function characterCount(value: string): number {
   return [...value].length

@@ -30,6 +30,11 @@ export function mailboxPath(address: string): string {
   return `/${encodeURIComponent(address)}`
 }
 
+// "snippets" and "contacts" are never thread ids, which are uuids.
+export function snippetsPath(address: string): string {
+  return `${mailboxPath(address)}/snippets`
+}
+
 export function threadPath(address: string, threadId: string): string {
   return `${mailboxPath(address)}/${encodeURIComponent(threadId)}`
 }

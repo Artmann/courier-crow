@@ -9,9 +9,11 @@ import type {
   AppLogFilter,
   AppLogPage,
   AppMessage,
+  ContactDetails,
   EnrollmentDetails,
   EnrollmentPage,
   Me,
+  SnippetPage,
   SuppressionPage,
   Thread,
   ThreadFilter,
@@ -27,8 +29,7 @@ const pollingIntervalInMilliseconds = 60_000
 // cached data without starting another timer.
 export function useMe(options: { poll?: boolean } = {}) {
   return useQuery({
-    queryFn: ({ signal }) => apiFetch<Me>('/api/me', { signal }),
-    queryKey: ['me'],
+    ...meQuery(),
     refetchInterval: options.poll === true ? pollingIntervalInMilliseconds : false,
     refetchIntervalInBackground: false
   })
@@ -123,6 +124,54 @@ export function useEnrollment(name: string, id: string) {
     queryKey: ['app-enrollment', name, id],
     refetchInterval: pollingIntervalInMilliseconds,
     refetchIntervalInBackground: false
+  })
+}
+
+// The contact of an address in a mailbox. A 404 means the mailbox has no mail
+// with them; the caller decides what that means.
+export function contactQuery(address: string, contactAddress: string) {
+  return {
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      apiFetch<ContactDetails>(
+        `/api/mailboxes/${encodeURIComponent(address)}/contacts/${encodeURIComponent(contactAddress)}`,
+        { signal }
+      ),
+    queryKey: ['contact', address, contactAddress.toLowerCase()]
+  }
+}
+
+export function meQuery() {
+  return {
+    queryFn: ({ signal }: { signal: AbortSignal }) => apiFetch<Me>('/api/me', { signal }),
+    queryKey: ['me']
+  }
+}
+
+// 50 a page, by name. The search looks at names and texts.
+export function useSnippets(address: string, search = '') {
+  return useInfiniteQuery({
+    getNextPageParam: (page: SnippetPage) => page.nextCursor ?? undefined,
+    initialPageParam: null as string | null,
+    placeholderData: keepPreviousData,
+    queryFn: ({ pageParam, signal }) => {
+      const parameters = new URLSearchParams()
+
+      if (search !== '') {
+        parameters.set('search', search)
+      }
+
+      if (pageParam !== null) {
+        parameters.set('cursor', pageParam)
+      }
+
+      const query = parameters.size === 0 ? '' : `?${parameters}`
+
+      return apiFetch<SnippetPage>(
+        `/api/mailboxes/${encodeURIComponent(address)}/snippets${query}`,
+        { signal }
+      )
+    },
+    queryKey: ['snippets', address, search]
   })
 }
 

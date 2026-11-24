@@ -4,7 +4,10 @@ import {
   characterCount,
   emailPattern,
   encodedSizeInBytes,
+  fillPlaceholders,
+  findPlaceholders,
   findStepsProblem,
+  firstNameOf,
   formatDuration,
   formatSize,
   isContactStatus,
@@ -237,6 +240,55 @@ describe('contact statuses', () => {
       false,
       '"lead" is not a status. Use none, contacted, replied, interested, not interested or customer.'
     ])
+  })
+})
+
+describe('fillPlaceholders', () => {
+  test('fills the known placeholders that have a value and leaves the rest as written', () => {
+    expect([
+      fillPlaceholders('Hi {{firstName}}, I am {{myName}}. {{ name }} {{company}}', {
+        firstName: 'Ada',
+        myName: 'Chris',
+        name: 'Ada Lovelace'
+      }),
+      fillPlaceholders('Hi {{firstName}} ({{name}}), {{myName}}', {
+        firstName: null,
+        myName: 'Chris',
+        name: ''
+      }),
+      fillPlaceholders('Hi {{FirstName}} {{firstName', { firstName: 'Ada', myName: null, name: null })
+    ]).toEqual([
+      'Hi Ada, I am Chris. Ada Lovelace {{company}}',
+      'Hi {{firstName}} ({{name}}), Chris',
+      'Hi {{FirstName}} {{firstName'
+    ])
+  })
+})
+
+describe('findPlaceholders', () => {
+  test('finds every {{…}} with where it starts and ends', () => {
+    expect([
+      findPlaceholders('Hi {{firstName}}, see {{ company }}.\n{{}}'),
+      findPlaceholders('No placeholders, just { braces }.')
+    ]).toEqual([
+      [
+        { end: 16, start: 3, text: '{{firstName}}' },
+        { end: 35, start: 22, text: '{{ company }}' },
+        { end: 41, start: 37, text: '{{}}' }
+      ],
+      []
+    ])
+  })
+})
+
+describe('firstNameOf', () => {
+  test('is the first word of a name, or null without one', () => {
+    expect([
+      firstNameOf('Ada Lovelace'),
+      firstNameOf('  Grace  '),
+      firstNameOf(''),
+      firstNameOf(null)
+    ]).toEqual(['Ada', 'Grace', null, null])
   })
 })
 

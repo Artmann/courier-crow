@@ -2,17 +2,21 @@ import { cn } from '@mailbox/ui'
 import { Link } from 'react-router'
 
 import type { AppSummary, MailboxSummary } from '../api/types'
-import { appPath, mailboxPath } from '../paths'
+import { appPath, mailboxPath, snippetsPath } from '../paths'
 
 type MailboxGroup = {
   domain: string
   mailboxes: MailboxSummary[]
 }
 
+// A page of the current mailbox other than its threads.
+export type MailboxPage = 'contacts' | 'snippets'
+
 type MailboxSwitcherProps = {
   apps?: AppSummary[]
   currentAddress: string | undefined
   currentApp?: string | undefined
+  currentPage?: MailboxPage | undefined
   mailboxes: MailboxSummary[]
   onNavigate?: () => void
 }
@@ -43,6 +47,7 @@ export function MailboxSwitcher({
   apps = [],
   currentAddress,
   currentApp,
+  currentPage,
   mailboxes,
   onNavigate
 }: MailboxSwitcherProps) {
@@ -66,14 +71,31 @@ export function MailboxSwitcher({
             {group.domain}
           </p>
 
-          {group.mailboxes.map((mailbox) => (
-            <MailboxLink
-              isCurrent={mailbox.address === currentAddress}
-              key={mailbox.address}
-              mailbox={mailbox}
-              onNavigate={onNavigate}
-            />
-          ))}
+          {group.mailboxes.map((mailbox) =>
+            mailbox.address === currentAddress ? (
+              <div className="flex flex-col" key={mailbox.address}>
+                <MailboxLink
+                  isCurrent={currentPage === undefined}
+                  mailbox={mailbox}
+                  onNavigate={onNavigate}
+                />
+
+                <MailboxPageLink
+                  isCurrent={currentPage === 'snippets'}
+                  label="Snippets"
+                  onNavigate={onNavigate}
+                  to={snippetsPath(mailbox.address)}
+                />
+              </div>
+            ) : (
+              <MailboxLink
+                isCurrent={false}
+                key={mailbox.address}
+                mailbox={mailbox}
+                onNavigate={onNavigate}
+              />
+            )
+          )}
         </div>
       ))}
 
@@ -113,6 +135,33 @@ export function MailboxSwitcher({
 
 function domainOf(address: string): string {
   return address.slice(address.lastIndexOf('@') + 1)
+}
+
+// A page of the current mailbox, under its name.
+function MailboxPageLink({
+  isCurrent,
+  label,
+  onNavigate,
+  to
+}: {
+  isCurrent: boolean
+  label: string
+  onNavigate: (() => void) | undefined
+  to: string
+}) {
+  return (
+    <Link
+      aria-current={isCurrent ? 'page' : undefined}
+      className={cn(
+        'flex min-h-11 items-center pr-4 pl-8 text-sm text-muted-foreground outline-none hover:bg-muted focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset md:min-h-8',
+        isCurrent && 'bg-accent-soft font-medium text-accent'
+      )}
+      onClick={onNavigate}
+      to={to}
+    >
+      {label}
+    </Link>
+  )
 }
 
 function MailboxLink({

@@ -200,6 +200,66 @@ export type ThreadFlags = {
   isRead?: boolean
 }
 
+// Mirrors `Snippet` in apps/api/src/snippets/snippets-api.ts
+// (GET /api/mailboxes/:address/snippets and the writes beside it).
+// Placeholders such as {{firstName}} are plain text in it.
+export type Snippet = {
+  createdAt: string
+  createdBy: string
+  id: string
+  name: string
+  text: string
+  updatedAt: string
+  updatedBy: string
+}
+
+export type SnippetBody = {
+  name: string
+  text: string
+}
+
+export type SnippetPage = {
+  nextCursor: string | null
+  snippets: Snippet[]
+}
+
+// Mirrors `Contact` in apps/api/src/contacts/contacts-api.ts
+// (GET /api/mailboxes/:address/contacts and the endpoints beside it).
+export type ContactStatus =
+  | 'contacted'
+  | 'customer'
+  | 'interested'
+  | 'none'
+  | 'not interested'
+  | 'replied'
+
+export type Contact = {
+  address: string
+  firstContactAt: string
+  lastMessageAt: string
+  lastReceivedAt: string | null
+  lastSentAt: string | null
+  name: string | null
+  note: string
+  receivedCount: number
+  sentCount: number
+  status: ContactStatus
+  wroteFirst: 'contact' | 'mailbox'
+}
+
+export type ContactThread = {
+  id: string
+  isRead: boolean
+  lastMessageAt: string
+  subject: string
+}
+
+export type ContactDetails = {
+  contact: Contact
+  // The first 50, the latest first.
+  threads: ContactThread[]
+}
+
 // Mirrors `OutgoingMessage` and `DraftBody` in
 // apps/api/src/sending/sending-api.ts. "notice" holds the text to show the
 // person when a send failed, and is null otherwise, as on a thread's messages.

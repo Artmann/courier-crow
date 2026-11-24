@@ -14,15 +14,17 @@ import {
 import invariant from 'tiny-invariant'
 
 import { useMe } from './api/queries'
-import type { Me } from './api/types'
+import type { MailboxSummary, Me } from './api/types'
 import { AppMessageView } from './apps/app-message-view'
 import { AppPage } from './apps/app-page'
 import type { AppTab } from './apps/app-page'
 import { EnrollmentView } from './apps/enrollment-view'
 import { MailboxSwitcher } from './mailboxes/mailbox-switcher'
+import type { MailboxPage } from './mailboxes/mailbox-switcher'
 import { ThreadList } from './mailboxes/thread-list'
 import { useUnreadTitle } from './mailboxes/use-unread-title'
 import { appPath, composePath, mailboxPath } from './paths'
+import { SnippetsPage } from './snippets/snippets-page'
 import { ComposePage } from './threads/compose-page'
 import { ThreadView } from './threads/thread-view'
 
@@ -38,6 +40,11 @@ export function AppRoutes() {
           <Route element={<AppTabRoute tab="unsubscribed" />} path="unsubscribed" />
           <Route element={<AppMessageView />} path=":id" />
         </Route>
+
+        <Route
+          element={<MailboxPageRoute page={(mailbox) => <SnippetsPage mailbox={mailbox} />} />}
+          path=":address/snippets"
+        />
 
         <Route element={<MailboxRoute />} path=":address">
           <Route element={<ComposePage />} path="compose" />
@@ -96,9 +103,15 @@ function FirstMailbox() {
   return <Navigate replace to={mailboxPath(first.address)} />
 }
 
-function MailboxRoute() {
+// The address of the route checked against the person's mailboxes: the page
+// of a mailbox they have, a redirect to its stored spelling, or a message
+// that they have no access.
+function MailboxGate({
+  children
+}: {
+  children: (mailbox: MailboxSummary) => ReactNode
+}) {
   const { address } = useParams()
-  const detail = useOutlet()
   const location = useLocation()
   const me = useMe()
 
@@ -113,7 +126,8 @@ function MailboxRoute() {
   )
 
   if (mailbox !== undefined && mailbox.address !== address) {
-    // What follows the address: /compose, /<thread id> or nothing.
+    // What follows the address: /compose, /<thread id>, /snippets or
+    // nothing.
     const end = location.pathname.indexOf('/', 1)
     const rest = end === -1 ? '' : location.pathname.slice(end)
 
@@ -144,49 +158,78 @@ function MailboxRoute() {
     )
   }
 
+  return children(mailbox)
+}
+
+// A page of a mailbox over the whole width, such as its snippets.
+function MailboxPageRoute({
+  page
+}: {
+  page: (mailbox: MailboxSummary) => ReactNode
+}) {
   return (
-    <div className="flex min-h-0 flex-1">
-      <section
-        aria-label="Threads"
-        className={cn(
-          'min-h-0 w-full flex-col border-border bg-surface md:flex md:w-96 md:shrink-0 md:border-r',
-          detail === null ? 'flex' : 'hidden'
-        )}
-      >
-        <ThreadList address={address} key={address} />
+    <MailboxGate>
+      {(mailbox) => (
+        <main className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          {page(mailbox)}
+        </main>
+      )}
+    </MailboxGate>
+  )
+}
 
-        <div className="border-t border-border p-3">
-          <Link
-            className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-md bg-accent px-4 text-sm font-medium text-accent-foreground outline-none hover:bg-accent/90 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface md:min-h-9"
-            to={composePath(address)}
+function MailboxRoute() {
+  const detail = useOutlet()
+
+  return (
+    <MailboxGate>
+      {({ address }) => (
+        <div className="flex min-h-0 flex-1">
+          <section
+            aria-label="Threads"
+            className={cn(
+              'min-h-0 w-full flex-col border-border bg-surface md:flex md:w-96 md:shrink-0 md:border-r',
+              detail === null ? 'flex' : 'hidden'
+            )}
           >
-            <PenSquare aria-hidden="true" className="size-4" />
-            Compose
-          </Link>
-        </div>
-      </section>
+            <ThreadList address={address} key={address} />
 
-      <main
-        className={cn(
-          'min-h-0 flex-1 overflow-y-auto md:block',
-          detail === null ? 'hidden' : 'block'
-        )}
-      >
-        {detail ?? (
-          <p className="p-6 text-sm text-muted-foreground">
-            Choose a conversation to read it.
-          </p>
-        )}
-      </main>
-    </div>
+            <div className="border-t border-border p-3">
+              <Link
+                className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-md bg-accent px-4 text-sm font-medium text-accent-foreground outline-none hover:bg-accent/90 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface md:min-h-9"
+                to={composePath(address)}
+              >
+                <PenSquare aria-hidden="true" className="size-4" />
+                Compose
+              </Link>
+            </div>
+          </section>
+
+          <main
+            className={cn(
+              'min-h-0 flex-1 overflow-y-auto md:block',
+              detail === null ? 'hidden' : 'block'
+            )}
+          >
+            {detail ?? (
+              <p className="p-6 text-sm text-muted-foreground">
+                Choose a conversation to read it.
+              </p>
+            )}
+          </main>
+        </div>
+      )}
+    </MailboxGate>
   )
 }
 
 function Shell() {
   const me = useMe({ poll: true })
   const { address, name } = useParams()
+  const location = useLocation()
   const [isSwitcherOpen, setIsSwitcherOpen] = useState(false)
   const current = address ?? name
+  const currentPage = address === undefined ? undefined : mailboxPageOf(location.pathname)
 
   useUnreadTitle(totalUnread(me.data))
 
@@ -270,6 +313,7 @@ function Shell() {
           apps={me.data.apps ?? []}
           currentAddress={address}
           currentApp={name}
+          currentPage={currentPage}
           mailboxes={me.data.mailboxes}
           onNavigate={() => {
             setIsSwitcherOpen(false)
@@ -280,6 +324,14 @@ function Shell() {
       <Outlet />
     </div>
   )
+}
+
+// /<address>/snippets is the snippets page of that mailbox; its threads and
+// compose are no page of their own.
+function mailboxPageOf(pathname: string): MailboxPage | undefined {
+  const page = pathname.split('/')[2]
+
+  return page === 'contacts' || page === 'snippets' ? page : undefined
 }
 
 function ShellSkeleton() {
