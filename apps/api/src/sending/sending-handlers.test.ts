@@ -1878,15 +1878,21 @@ test('a second discard of the same draft is a 404', async () => {
   })
 })
 
-test('an attachment that is not read within 30 seconds fails the send for sure', async () => {
+test('attachments that are not all read within 60 seconds fail the send for sure', async () => {
   const { call, run, writeDraft } = await setup()
-  const upload = await call(chris, '/api/mailboxes/hello@acme.dev/attachments', {
-    body: new Uint8Array([1, 2, 3]),
-    method: 'POST'
-  })
-  const { id } = (await upload.json()) as { id: string }
+  const ids: string[] = []
+
+  for (let number = 0; number < 3; number += 1) {
+    const upload = await call(chris, '/api/mailboxes/hello@acme.dev/attachments', {
+      body: new Uint8Array([1, 2, 3]),
+      method: 'POST'
+    })
+
+    ids.push(((await upload.json()) as { id: string }).id)
+  }
+
   const written = await writeDraft(chris, 'hello@acme.dev', {
-    attachmentIds: [id]
+    attachmentIds: ids
   })
 
   const result = await run(
@@ -1901,14 +1907,19 @@ test('an attachment that is not read within 30 seconds fails the send for sure',
           prepare: (row) =>
             queueDraft(
               { ...contentOf(row), state: 'draft' },
-              { attachmentCount: 1, sizeInBytes: 10 }
+              { attachmentCount: 3, sizeInBytes: 10 }
             )
         }).pipe(
-          Effect.provideService(RawMailStore, { ...store, get: () => Effect.never })
+          // Each file takes 25 seconds: every one is quick enough on its
+          // own, all three together are not.
+          Effect.provideService(RawMailStore, {
+            ...store,
+            get: (key) => Effect.sleep('25 seconds').pipe(Effect.andThen(store.get(key)))
+          })
         )
       )
 
-      yield* TestClock.adjust('29 seconds')
+      yield* TestClock.adjust('59 seconds')
 
       const early = fiber.pollUnsafe()
 

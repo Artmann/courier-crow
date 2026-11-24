@@ -19,7 +19,10 @@ import {
 
 const messageGone =
   'This message no longer exists. Go back to the mailbox and refresh.'
-const readTimeout = '30 seconds'
+// All attachments of one message are read within this, together, so the time
+// from the claim to the provider stays well under the 5 minutes after which a
+// person may give up on the send.
+const readTimeout = '60 seconds'
 
 const attachmentUnreadable = 'an attachment file could not be read'
 
@@ -28,8 +31,8 @@ type Outcome =
   | { _tag: 'Sent'; providerMessageId: string }
   | { _tag: 'Uncertain'; reason: string }
 
-// Reads one stored attachment. A file that is missing or does not come in 30
-// seconds is a refusal: nothing was sent.
+// Reads one stored attachment. A file that is missing or cannot be read is a
+// refusal: nothing was sent.
 function loadBytes(key: string) {
   return Effect.gen(function* () {
     const store = yield* RawMailStore
@@ -52,13 +55,26 @@ function loadBytes(key: string) {
     }).pipe(
       Effect.catchTag('StorageError', () =>
         Effect.fail(new SendFailed({ reason: attachmentUnreadable }))
-      ),
-      Effect.timeoutOrElse({
-        duration: readTimeout,
-        orElse: () => Effect.fail(new SendFailed({ reason: attachmentUnreadable }))
-      })
+      )
     )
   })
+}
+
+// Reads every attachment of a message, one after another, all within 60
+// seconds. Running out of time is a refusal too.
+function loadAttachments(files: OutgoingRow['attachments']) {
+  return Effect.forEach(files, (file) =>
+    Effect.map(loadBytes(file.storageKey), (content) => ({
+      content,
+      contentType: file.contentType,
+      filename: file.filename
+    }))
+  ).pipe(
+    Effect.timeoutOrElse({
+      duration: readTimeout,
+      orElse: () => Effect.fail(new SendFailed({ reason: attachmentUnreadable }))
+    })
+  )
 }
 
 function reload(id: string) {
@@ -151,15 +167,7 @@ export function claimAndDeliver(input: {
         ? { _tag: 'Refused', reason: prepared.failure.message }
         : yield* restore(
             Effect.gen(function* () {
-              const attachments = yield* Effect.forEach(
-                row.attachments,
-                (file) =>
-                  Effect.map(loadBytes(file.storageKey), (content) => ({
-                    content,
-                    contentType: file.contentType,
-                    filename: file.filename
-                  }))
-              )
+              const attachments = yield* loadAttachments(row.attachments)
               const mail: OutgoingMail = {
                 attachments,
                 cc: row.cc,
