@@ -59,16 +59,19 @@ import type {
 //      changes to the flags and the status stay.
 //
 // Finishing a save: the party rows are written again from the stored message
-// row (from, to, cc), then step 6 runs. A duplicate delivery does this for
-// the message it duplicates, so the outcome of a send that died before its
-// party rows (a send to the mailbox itself, whose copy then arrives) never
-// counts the draft's rows. A sent, received or failed message that still has
-// thread_updated = 0 an hour after its time is finished the same way by the
-// daily scheduled run, at most 105 a day, what fits in its share of D1's
-// queries (maintenance/finish-interrupted-saves.ts). That repairs
-// a save that died after step 5, the outcome of a send included, which
-// nothing retries. A message whose repair fails is logged and tried again
-// the next day; it does not stop the ones after it.
+// row (from, to, cc), then step 6 runs. Those writes take the time and the
+// counts from the message row as it is when they run, and act only while its
+// thread_updated is 0, so a save of the message that finished meanwhile is
+// never overwritten with what was read before it. A duplicate delivery does
+// this for the message it duplicates, so the outcome of a send that died
+// before its party rows (a send to the mailbox itself, whose copy then
+// arrives) never counts the draft's rows. A sent, received or failed
+// message that still has thread_updated = 0 an hour after its time is
+// finished the same way by the daily scheduled run, at most 105 a day, what
+// fits in its share of D1's queries (maintenance/finish-interrupted-saves.ts).
+// That repairs a save that died after step 5, the outcome of a send
+// included, which nothing retries. A message whose repair fails is logged
+// and tried again the next day; it does not stop the ones after it.
 //
 // Mail rows are deleted in six places only. Purge deletes an archived
 // mailbox and all its mail, from the terminal, after a typed confirmation.
@@ -345,7 +348,6 @@ function partiesOf(source: PartySource): readonly Party[] {
 }
 
 interface InterruptedSaveRow {
-  at: string
   automatic_kind: AutomaticKind | null
   cc_json: string
   from_address: string
@@ -553,6 +555,55 @@ export class ThreadRepository extends Context.Service<
             `
           })
 
+        // The party rows of a committed message, written again from its
+        // stored row. The addresses come from a read of the row made just
+        // before; the time and whether a row counts are taken from the row
+        // inside each statement, and both statements act only while the
+        // message's thread_updated is 0. So a save of the message that
+        // finished in between (it set thread_updated to 1) is never
+        // overwritten with what was read before it.
+        const rewriteParties = (
+          messageId: string,
+          parties: readonly Party[]
+        ): Effect.Effect<void, SqlError> =>
+          Effect.gen(function* () {
+            const list = JSON.stringify(parties)
+
+            yield* sql`
+              INSERT INTO message_parties (
+                message_id, mailbox_address, address, name, direction,
+                sent_or_received_at, counts, is_automatic_reply
+              )
+              SELECT messages.id, messages.mailbox_address,
+                json_extract(value, '$.address'), json_extract(value, '$.name'),
+                json_extract(value, '$.direction'),
+                coalesce(messages.sent_at, messages.created_at),
+                messages.state = CASE json_extract(value, '$.direction')
+                  WHEN 'from' THEN 'received' ELSE 'sent' END,
+                json_extract(value, '$.isAutomaticReply')
+              FROM messages, json_each(${list})
+              WHERE messages.id = ${messageId}
+                AND messages.thread_updated = 0
+                AND ${isOutsideAddress(sql, sql.literal("json_extract(value, '$.address')"))}
+              ON CONFLICT (message_id, address) DO UPDATE SET
+                name = excluded.name,
+                direction = excluded.direction,
+                sent_or_received_at = excluded.sent_or_received_at,
+                counts = excluded.counts,
+                is_automatic_reply = excluded.is_automatic_reply
+            `
+            yield* sql`
+              DELETE FROM message_parties
+              WHERE message_id = ${messageId}
+                AND address NOT IN (
+                  SELECT json_extract(value, '$.address') FROM json_each(${list})
+                )
+                AND EXISTS (
+                  SELECT 1 FROM messages WHERE id = ${messageId} AND thread_updated = 0
+                )
+            `
+          })
+
         // Finishes a committed save that may have stopped after its message
         // row: writes the party rows again from the stored message row (from,
         // to, cc), then runs step 6. The daily repair and a duplicate
@@ -563,8 +614,7 @@ export class ThreadRepository extends Context.Service<
           Effect.gen(function* () {
             const rows = yield* sql<InterruptedSaveRow>`
               SELECT id, mailbox_address, state, from_address, from_name, to_json,
-                cc_json, is_fallback_sender, automatic_kind,
-                coalesce(sent_at, created_at) AS at
+                cc_json, is_fallback_sender, automatic_kind
               FROM messages
               WHERE id = ${messageId} AND thread_updated = 0
             `
@@ -584,7 +634,7 @@ export class ThreadRepository extends Context.Service<
               to: storedAddresses(row.to_json)
             })
 
-            yield* writeParties(row.id, row.mailbox_address, parties, row.at)
+            yield* rewriteParties(row.id, parties)
             yield* finishThreadUpdate(row.id)
           })
 

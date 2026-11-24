@@ -11,7 +11,12 @@ import { SqlClient } from 'effect/sql/SqlClient'
 import { TestClock } from 'effect/testing'
 
 import { DirectoryRepository } from './directory-repository'
-import { seedExampleDirectory, TestDatabase } from './test-database'
+import {
+  runBeforeStatement,
+  seedExampleDirectory,
+  TestDatabase
+} from './test-database'
+import type { StatementCounter } from './test-database'
 import { ThreadInOtherMailbox, ThreadRepository } from './thread-repository'
 import type {
   StoredMessage,
@@ -36,7 +41,7 @@ function run<Value, Failure>(
   program: Effect.Effect<
     Value,
     Failure,
-    DirectoryRepository | SqlClient | ThreadRepository
+    DirectoryRepository | SqlClient | StatementCounter | ThreadRepository
   >
 ): Promise<Value> {
   return Effect.runPromise(
@@ -1564,6 +1569,51 @@ test('a party write that fails leaves the old or the new set of party rows, neve
     failedDelete: 'SqlError',
     failedInsert: 'SqlError'
   })
+})
+
+test('the repair writes nothing over a save that finished between its read and its write', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+      const sql = yield* SqlClient
+
+      // A send that failed, whose outcome save died after its message row.
+      yield* repository.saveMessage(draft(), details({ createdBy: chris }))
+      yield* sql`UPDATE messages SET state = 'queued', queued_at = 'claim-a' WHERE id = 'draft-1'`
+      yield* sql.unsafe(`
+        CREATE TRIGGER broken_threads BEFORE UPDATE ON threads BEGIN
+          SELECT RAISE(ABORT, 'The database went away.');
+        END
+      `)
+      yield* Effect.flip(
+        repository.saveMessage(
+          { ...draft(), reason: 'Refused', state: 'failed' },
+          details({ claimedAt: 'claim-a', createdBy: chris })
+        )
+      )
+      yield* sql.unsafe('DROP TRIGGER broken_threads')
+
+      // After the repair read the message, a retry sent it and its save
+      // finished: the row is sent, its party rows count from its time.
+      yield* runBeforeStatement(2, [
+        `UPDATE messages SET state = 'sent', sent_at = '2026-01-03T00:00:00.000Z', thread_updated = 1 WHERE id = 'draft-1'`,
+        `UPDATE message_parties SET counts = 1, sent_or_received_at = '2026-01-03T00:00:00.000Z' WHERE message_id = 'draft-1'`
+      ])
+      yield* repository.finishInterruptedSave('draft-1' as MessageId)
+
+      return yield* sql<{ address: string; counts: number; sent_or_received_at: string }>`
+        SELECT address, counts, sent_or_received_at FROM message_parties
+      `
+    })
+  )
+
+  expect(result).toEqual([
+    {
+      address: 'support@stripe.com',
+      counts: 1,
+      sent_or_received_at: '2026-01-03T00:00:00.000Z'
+    }
+  ])
 })
 
 // A send to the mailbox itself whose outcome save died right after its

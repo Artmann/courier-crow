@@ -39,11 +39,23 @@ const migrate = Layer.effectDiscard(
 export class StatementCounter extends Context.Service<
   StatementCounter,
   {
-    readonly add: () => void
+    // Counts one statement. Gives the statements to run just before it.
+    readonly add: () => readonly string[]
     readonly count: Effect.Effect<number>
     readonly reset: Effect.Effect<void>
+    // Runs these statements just before the nth statement from now (1 is
+    // the next one), as if another request wrote in between. They are not
+    // counted.
+    readonly runBefore: (
+      statement: number,
+      statements: readonly string[]
+    ) => Effect.Effect<void>
   }
 >()('StatementCounter') {}
+
+export function runBeforeStatement(statement: number, statements: readonly string[]) {
+  return StatementCounter.use((counter) => counter.runBefore(statement, statements))
+}
 
 // For a count across calls that are not one effect, such as an HTTP request.
 export const resetStatementCount = StatementCounter.use((counter) => counter.reset)
@@ -69,23 +81,51 @@ export function countStatements<Value, Failure, Requirements>(
 }
 
 const counter = Layer.sync(StatementCounter, () => {
-  const state = { statements: 0 }
+  const state: {
+    pending: { at: number; statements: readonly string[] } | null
+    statements: number
+  } = { pending: null, statements: 0 }
 
   return StatementCounter.of({
     add: () => {
       state.statements += 1
+
+      if (state.pending === null || state.pending.at !== state.statements) {
+        return []
+      }
+
+      const { statements } = state.pending
+
+      state.pending = null
+
+      return statements
     },
     count: Effect.sync(() => state.statements),
     reset: Effect.sync(() => {
       state.statements = 0
-    })
+    }),
+    runBefore: (statement, statements) =>
+      Effect.sync(() => {
+        state.pending = { at: state.statements + statement, statements }
+      })
   })
 })
 
-// The same connection, with every statement counted.
-function countedConnection(connection: Connection, count: () => void): Connection {
+// The same connection, with every statement counted, and the statements of
+// runBefore run on it first when their turn comes.
+function countedConnection(
+  connection: Connection,
+  count: () => readonly string[]
+): Connection {
   const counted = <Value>(effect: Effect.Effect<Value, SqlError>) =>
-    Effect.andThen(Effect.sync(count), effect)
+    Effect.suspend(() =>
+      Effect.andThen(
+        Effect.forEach(count(), (statement) => connection.execute(statement, [], undefined), {
+          discard: true
+        }),
+        effect
+      )
+    )
 
   return {
     ...connection,
