@@ -328,6 +328,27 @@ Instead of `template`, pass `html` and `text`. Each message goes to one address.
 
 When Mailbox cannot be reached or does not answer within 90 seconds, `send` gives an uncertain failure with `id: null` instead of throwing. Problems with the message itself (a sender the app may not use, a missing key, a body that is too large) throw a `MailClientError` with Mailbox's message. Wrong credentials throw `Mailbox rejected this app's credentials. ...`. The client never retries on its own; `getMessage(id)` reads a message back.
 
+A `MailClientError` has the HTTP `status` of Mailbox's answer (0 when there was none), so the app can tell a message that is still being sent from one that is not valid:
+
+```ts
+import { MailClientError } from '@mailbox/client'
+
+try {
+  await mail.send(message)
+} catch (error) {
+  if (error instanceof MailClientError && error.status === 409) {
+    // Being sent, or it may already have been sent: try again later, or
+    // check first and pass allowDuplicate.
+  } else if (error instanceof MailClientError && error.status === 422) {
+    // The message is not valid: fix it, then send it with a new key.
+  } else {
+    throw error
+  }
+}
+```
+
+**Always pass `templateName`.** Without it the client uses the component's name, and a minified build can rename the component. The name is part of the message's content hash, so a renamed template makes a retry with the same key look like a different message, which is refused.
+
 ### The log
 
 People listed as `viewers` see the app under Sent by apps in the web app. The log lists what the app sent, newest first: time, recipient, subject, template and state (Sent, Failed, May have been sent, Sending…), with All and Failed filters and a search on recipient and subject. A message opens with its details, the notice of a failed send, and the HTML (sandboxed, images blocked until you choose Show images) and the plain text. The HTML and text are kept for 30 days; after that the message says `The content of this message is no longer stored.` The log rows are kept.

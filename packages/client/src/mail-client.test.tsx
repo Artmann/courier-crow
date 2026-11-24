@@ -129,11 +129,28 @@ test('a message the API refuses throws with the API message', async () => {
   const mail = createMailClient({ ...options, fetch })
 
   expect(await mail.send(message).catch((error: unknown) => error)).toEqual(
-    new MailClientError(refused)
+    new MailClientError(refused, 422)
   )
   expect(await mail.send(message).catch((error: unknown) => error)).toEqual(
-    new MailClientError('This message is being sent. Try again in a moment.')
+    new MailClientError('This message is being sent. Try again in a moment.', 409)
   )
+})
+
+test('a refusal carries the status, so an app can tell a 409 from a 422', async () => {
+  const { fetch } = fakeFetch([
+    json({ message: 'This message is being sent. Try again in a moment.' }, 409),
+    json({ message: 'shop can only send from acme.dev addresses.' }, 422),
+    json({ message: 'Sign in to continue.' }, 401)
+  ])
+  const mail = createMailClient({ ...options, fetch })
+  const status = async () => {
+    const error = await mail.send(message).catch((caught: unknown) => caught)
+
+    return error instanceof MailClientError ? error.status : null
+  }
+
+  expect([await status(), await status(), await status()]).toEqual([409, 422, 401])
+  expect(new MailClientError('No answer.').status).toEqual(0)
 })
 
 test('a timeout or a network failure is an uncertain result', async () => {
@@ -181,7 +198,8 @@ test('a body that breaks off while it is read is an uncertain result', async () 
 
 test('a 2xx that is not our answer throws', async () => {
   const notOurs = new MailClientError(
-    'Mailbox answered with status 200 but not in the expected form. Check MAILBOX_URL.'
+    'Mailbox answered with status 200 but not in the expected form. Check MAILBOX_URL.',
+    200
   )
   const { fetch } = fakeFetch([
     new Response('<html>Welcome</html>', {
@@ -228,18 +246,19 @@ test('a redirect or an Access refusal means the credentials are wrong', async ()
   const mail = createMailClient({ ...options, fetch })
 
   expect(await mail.send(message).catch((error: unknown) => error)).toEqual(
-    new MailClientError(credentialsMessage)
+    new MailClientError(credentialsMessage, 302)
   )
   expect(await mail.send(message).catch((error: unknown) => error)).toEqual(
-    new MailClientError(credentialsMessage)
+    new MailClientError(credentialsMessage, 403)
   )
   expect(await mail.send(message).catch((error: unknown) => error)).toEqual(
     new MailClientError(
-      'Only apps declared in mail.config.ts can send through this endpoint.'
+      'Only apps declared in mail.config.ts can send through this endpoint.',
+      403
     )
   )
   expect(await mail.send(message).catch((error: unknown) => error)).toEqual(
-    new MailClientError(credentialsMessage)
+    new MailClientError(credentialsMessage, 401)
   )
 })
 

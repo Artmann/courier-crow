@@ -2,8 +2,19 @@
 // mail.config.ts. Plain fetch and Web APIs only, so it runs in Node, Bun,
 // Workers and edge runtimes. It never retries on its own.
 
+// status is the HTTP status of Mailbox's answer, so an app can tell, for
+// example, a message that is being sent (409) from one that is not valid
+// (422). It is 0 when there was no answer to refuse: a missing setting, or a
+// template that could not be rendered.
 export class MailClientError extends Error {
   override name = 'MailClientError'
+  readonly status: number
+
+  constructor(message: string, status = 0) {
+    super(message)
+
+    this.status = status
+  }
 }
 
 export interface MailClientOptions {
@@ -151,7 +162,8 @@ function appAddress(value: string): string {
 
 function notOurAnswer(status: number): MailClientError {
   return new MailClientError(
-    `Mailbox answered with status ${status} but not in the expected form. Check MAILBOX_URL.`
+    `Mailbox answered with status ${status} but not in the expected form. Check MAILBOX_URL.`,
+    status
   )
 }
 
@@ -277,7 +289,7 @@ export function createMailClient(options: MailClientOptions): MailClient {
       response.type === 'opaqueredirect' ||
       (response.status >= 300 && response.status < 400)
     ) {
-      throw new MailClientError(credentialsMessage)
+      throw new MailClientError(credentialsMessage, response.status)
     }
 
     if (response.ok) {
@@ -314,16 +326,17 @@ export function createMailClient(options: MailClientOptions): MailClient {
     // Any 401 is a sign-in that failed, and a 403 without our JSON is
     // Access refusing the token. A 403 of ours says why in its message.
     if (response.status === 401 || (response.status === 403 && message === null)) {
-      throw new MailClientError(credentialsMessage)
+      throw new MailClientError(credentialsMessage, response.status)
     }
 
     if (message === null) {
       throw new MailClientError(
-        `Mailbox answered with status ${response.status}. Check MAILBOX_URL.`
+        `Mailbox answered with status ${response.status}. Check MAILBOX_URL.`,
+        response.status
       )
     }
 
-    throw new MailClientError(message)
+    throw new MailClientError(message, response.status)
   }
 
   return {
