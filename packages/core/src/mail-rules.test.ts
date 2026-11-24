@@ -11,6 +11,7 @@ import {
   formatDuration,
   formatSize,
   isContactStatus,
+  maxEnrollmentRequestBytes,
   notAStatusMessage,
   parseDuration,
   snippetTooLongMessage,
@@ -33,6 +34,29 @@ describe('seriesLimits', () => {
       nameLength: 100,
       stepCount: 10
     })
+  })
+})
+
+describe('maxEnrollmentRequestBytes', () => {
+  test('takes the largest enrolment even when JSON escapes every character', () => {
+    // A quote becomes \" in JSON: twice the bytes.
+    const step = {
+      after: '90 days',
+      html: '"'.repeat(sendLimits.htmlBytes),
+      subject: 's'.repeat(sendLimits.subjectLength),
+      text: '"'.repeat(sendLimits.textBytes)
+    }
+    const body = JSON.stringify({
+      key: 'k'.repeat(seriesLimits.keyLength),
+      series: 'n'.repeat(seriesLimits.nameLength),
+      steps: Array.from({ length: seriesLimits.stepCount }, () => step),
+      to: 'someone@example.com'
+    })
+
+    expect({
+      fits: new TextEncoder().encode(body).byteLength <= maxEnrollmentRequestBytes,
+      limit: maxEnrollmentRequestBytes
+    }).toEqual({ fits: true, limit: 2 * 10 * (500_000 + 500_000) + 64 * 1024 })
   })
 })
 
