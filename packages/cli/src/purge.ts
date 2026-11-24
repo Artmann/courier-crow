@@ -16,11 +16,20 @@ export function purgeWarning(address: EmailAddress): string {
   return `This deletes all mail in ${address} for good. It cannot be undone.`
 }
 
+// The API deletes up to 10,000 messages per call. This many calls is far more
+// than any mailbox needs; past it something is wrong on the other side.
+const maxRounds = 1000
+
 // Deletes an archived mailbox and all its mail. The caller has asked the
-// person to type the address, and passes what was typed.
+// person to type the address, and passes what was typed. The API deletes the
+// mail in parts, so it is called until it says the purge is finished;
+// onProgress hears the count after each part that was not the last.
 export function purge(
   address: EmailAddress,
-  options: { confirmedAddress: string }
+  options: {
+    confirmedAddress: string
+    onProgress?: (deletedMessages: number) => Effect.Effect<void>
+  }
 ): Effect.Effect<
   { deletedMessages: number },
   MailboxApiError | PurgeRefused,
@@ -34,8 +43,23 @@ export function purge(
     }
 
     const api = yield* MailboxApi
+    let deletedMessages = 0
 
-    return yield* api.purgeMailbox(address)
+    for (let round = 0; round < maxRounds; round += 1) {
+      const result = yield* api.purgeMailbox(address)
+
+      deletedMessages += result.deletedMessages
+
+      if (result.isFinished) {
+        return { deletedMessages }
+      }
+
+      yield* options.onProgress?.(deletedMessages) ?? Effect.void
+    }
+
+    return yield* new MailboxApiError({
+      message: `The purge of ${address} did not finish after ${maxRounds} rounds. Run purge again to go on.`
+    })
   })
 }
 
@@ -58,6 +82,12 @@ export function purgeWithConfirmation(
 
     const typed = yield* terminal.ask(`Type ${address} to confirm:`)
 
-    return yield* purge(address, { confirmedAddress: typed.trim() })
+    return yield* purge(address, {
+      confirmedAddress: typed.trim(),
+      onProgress: (deletedMessages) =>
+        terminal.print(
+          `Deleted ${deletedMessages} messages so far. Still deleting…`
+        )
+    })
   })
 }

@@ -150,7 +150,7 @@ test('purges rows and objects of one mailbox only', async () => {
   )
 
   expect<unknown>(result).toEqual({
-    purged: { deletedMessages: 1 },
+    purged: { deletedMessages: 1, isFinished: true },
     remaining: {
       mailboxes: [{ address: 'hello@acme.dev' }],
       messages: [{ id: 'message-2' }],
@@ -283,6 +283,106 @@ test('a purge that failed halfway can be run again', async () => {
         'attachments/xbilling@acme.dev/1/0'
       ]
     },
-    second: { deletedMessages: 0 }
+    second: { deletedMessages: 0, isFinished: true }
+  })
+})
+
+// Stores this many received messages in billing, each with an attachment
+// row, with plain inserts: the save path is not what these tests look at.
+function storeMessages(count: number) {
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient
+
+    yield* sql`
+      INSERT INTO threads (id, mailbox_address, subject, last_message_at)
+      VALUES ('thread-many', 'billing@acme.dev', 'Many', '2026-01-01T00:00:00.000Z')
+    `
+
+    for (let number = 0; number < count; number += 1) {
+      yield* sql`
+        INSERT INTO messages (
+          id, thread_id, mailbox_address, state, from_address, to_json, cc_json,
+          subject, text, created_at
+        ) VALUES (
+          ${`many-${number}`}, 'thread-many', 'billing@acme.dev', 'received',
+          'support@stripe.com', '[]', '[]', 'Many', 'Text',
+          '2026-01-01T00:00:00.000Z'
+        )
+      `
+      yield* sql`
+        INSERT INTO attachments (
+          id, message_id, mailbox_address, filename, content_type,
+          size_in_bytes, storage_key
+        ) VALUES (
+          ${`many-attachment-${number}`}, ${`many-${number}`}, 'billing@acme.dev',
+          'a.txt', 'text/plain', 1, ${`attachments/billing@acme.dev/many/${number}`}
+        )
+      `
+    }
+  })
+}
+
+const counts = Effect.gen(function* () {
+  const sql = yield* SqlClient
+  const rows = yield* sql<{
+    attachments: number
+    mailboxes: number
+    messages: number
+    threads: number
+  }>`
+    SELECT
+      (SELECT count(*) FROM attachments WHERE mailbox_address = 'billing@acme.dev') AS attachments,
+      (SELECT count(*) FROM mailboxes WHERE address = 'billing@acme.dev') AS mailboxes,
+      (SELECT count(*) FROM messages WHERE mailbox_address = 'billing@acme.dev') AS messages,
+      (SELECT count(*) FROM threads WHERE mailbox_address = 'billing@acme.dev') AS threads
+  `
+
+  return rows[0]
+})
+
+test('a mailbox with 1200 messages is purged fully, 500 rows per statement', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      yield* storeMessages(1200)
+      yield* (yield* DirectoryRepository).applyChanges([
+        { _tag: 'ArchiveMailbox', address: billing }
+      ])
+
+      const purged = yield* purgeMailboxAndMail(billing)
+
+      return { after: yield* counts, purged }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    after: { attachments: 0, mailboxes: 0, messages: 0, threads: 0 },
+    purged: { deletedMessages: 1200, isFinished: true }
+  })
+})
+
+test('a purge that stops after its share of the work finishes when it is run again', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      yield* storeMessages(1200)
+      yield* (yield* DirectoryRepository).applyChanges([
+        { _tag: 'ArchiveMailbox', address: billing }
+      ])
+
+      // Two statements of 500 attachment rows each.
+      const first = yield* purgeMailboxAndMail(billing, { maxStatements: 2 })
+      const between = yield* counts
+      const state = yield* (yield* DirectoryRepository).findMailbox(billing)
+      const second = yield* purgeMailboxAndMail(billing)
+
+      return { between, first, second, state, after: yield* counts }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    after: { attachments: 0, mailboxes: 0, messages: 0, threads: 0 },
+    between: { attachments: 200, mailboxes: 1, messages: 1200, threads: 1 },
+    first: { deletedMessages: 0, isFinished: false },
+    second: { deletedMessages: 1200, isFinished: true },
+    state: Option.some('purging')
   })
 })

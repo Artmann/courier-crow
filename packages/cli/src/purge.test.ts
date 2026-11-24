@@ -99,6 +99,26 @@ test('warns, asks for the address and purges', async () => {
   expect(purged).toEqual([hello])
 })
 
+test('calls the API again until the purge is finished and shows the progress', async () => {
+  const { layer, lines, purged } = confirmed(
+    { answers: ['hello@acme.dev'] },
+    { purgeRounds: [10_000, 10_000, 1200] }
+  )
+
+  expect(
+    await Effect.runPromise(
+      purgeWithConfirmation(hello).pipe(Effect.provide(layer))
+    )
+  ).toEqual({ deletedMessages: 21_200 })
+  expect(lines).toEqual([
+    'This deletes all mail in hello@acme.dev for good. It cannot be undone.',
+    '? Type hello@acme.dev to confirm:',
+    'Deleted 10000 messages so far. Still deleting…',
+    'Deleted 20000 messages so far. Still deleting…'
+  ])
+  expect(purged).toEqual([hello, hello, hello])
+})
+
 test('deletes nothing when the typed address does not match', async () => {
   const { layer, purged } = confirmed({ answers: ['yes'] })
 

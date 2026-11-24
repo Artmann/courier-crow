@@ -162,7 +162,9 @@ export class ReadingQueries extends Context.Service<
             }>`
               SELECT
                 mailboxes.address AS address,
-                mailboxes.state AS state,
+                -- A mailbox that is being purged reads as archived.
+                CASE mailboxes.state WHEN 'active' THEN 'active' ELSE 'archived' END
+                  AS state,
                 (
                   SELECT count(*) FROM threads
                   WHERE threads.mailbox_address = mailboxes.address

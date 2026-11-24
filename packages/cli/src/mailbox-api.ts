@@ -22,9 +22,14 @@ interface MailboxApiShape {
   ) => Effect.Effect<void, MailboxApiError>
   // none when the app is not deployed yet.
   currentState: () => Effect.Effect<Option.Option<CurrentState>, MailboxApiError>
+  // Deletes part of the mail per call. isFinished is false while there is
+  // more: call it again.
   purgeMailbox: (
     address: EmailAddress
-  ) => Effect.Effect<{ deletedMessages: number }, MailboxApiError>
+  ) => Effect.Effect<
+    { deletedMessages: number; isFinished: boolean },
+    MailboxApiError
+  >
   // none when the app is not deployed yet.
   version: () => Effect.Effect<Option.Option<string>, MailboxApiError>
 }
@@ -43,9 +48,12 @@ export interface MailboxApiFakeOptions {
   // Fails only the nth applyChanges call, counted from 1 over the life of the
   // fake.
   applyFailureOnCall?: { call: number; error: MailboxApiError }
-  // How many messages a purge reports.
+  // How many messages a purge reports, in one call.
   deletedMessages?: number
   purgeFailure?: MailboxApiError
+  // How many messages each purge call reports; the last call finishes the
+  // purge. Wins over deletedMessages.
+  purgeRounds?: readonly number[]
   // When it answers false, currentState says none: the app does not accept
   // the credentials yet.
   visible?: () => boolean
@@ -180,6 +188,7 @@ export function MailboxApiFake(
 ): Layer.Layer<MailboxApi> {
   let state = options.state ?? Option.none<CurrentState>()
   let applyCalls = 0
+  const purgeRounds = [...(options.purgeRounds ?? [options.deletedMessages ?? 0])]
 
   const log = (entry: string) => {
     calls.log?.push(entry)
@@ -234,7 +243,9 @@ export function MailboxApiFake(
           return Effect.sync(() => {
             calls.purged.push(address)
 
-            return { deletedMessages: options.deletedMessages ?? 0 }
+            const deletedMessages = purgeRounds.shift() ?? 0
+
+            return { deletedMessages, isFinished: purgeRounds.length === 0 }
           })
         }),
       version: () =>
@@ -258,7 +269,10 @@ const timeout = '30 seconds'
 
 const errorBody = Schema.Struct({ message: Schema.String })
 const versionBody = Schema.Struct({ version: Schema.String })
-const purgeBody = Schema.Struct({ deletedMessages: Schema.Number })
+const purgeBody = Schema.Struct({
+  deletedMessages: Schema.Number,
+  isFinished: Schema.Boolean
+})
 
 export interface AccessCredentials {
   clientId: string

@@ -301,13 +301,15 @@ test('fails a write when the app is not reachable', async () => {
 })
 
 test('purges a mailbox', async () => {
-  const { layer, requests } = api(() => json(200, { deletedMessages: 4 }))
+  const { layer, requests } = api(() =>
+    json(200, { deletedMessages: 4, isFinished: false })
+  )
 
   expect(
     await succeeds(layer, (service) =>
       service.purgeMailbox('hello@acme.dev' as never)
     )
-  ).toEqual({ deletedMessages: 4 })
+  ).toEqual({ deletedMessages: 4, isFinished: false })
   expect(
     requests.map((request) => `${request.method} ${request.url}`)
   ).toEqual(['DELETE https://mail.acme.dev/api/admin/mailboxes/hello%40acme.dev'])

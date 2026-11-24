@@ -139,7 +139,7 @@ D1 has no transactions. Every write path is ordered so a failure at any step lea
 
 Mail rows are deleted in four places only, and `deploy` is not one of them:
 
-1. `mailbox purge <address>`: an archived mailbox and all its mail, from the terminal, after typing the address.
+1. `mailbox purge <address>`: an archived mailbox and all its mail, from the terminal, after typing the address. Purge first marks the mailbox `purging` (one conditional update from `archived`), then deletes its stored files, then its rows in chunks of at most 500 per statement, the mailbox row last. A purging mailbox receives nothing (mail to it bounces like mail to an archived one) and is never restored: `POST /api/admin/changes` refuses with `<address> is being purged and cannot be restored. Run purge again to finish, then add the mailbox as new.` Each API call does part of the work and says whether it finished; the CLI calls again until it has, and running purge again after an interruption goes on where it stopped.
 2. The empty thread and attachment rows of a save that lost a race to a duplicate.
 3. The uploads a draft lets go of.
 4. A discarded draft, only while it is a draft: the message row first (one conditional delete, the commit point, so a send that claims the draft afterwards finds nothing), then its attachment rows and their files, then its thread if nothing is left in it.

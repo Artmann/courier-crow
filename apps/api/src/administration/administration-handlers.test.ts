@@ -373,7 +373,7 @@ test('an archived mailbox is purged with its mail', async () => {
 
   expect(
     await json(deploy, 'DELETE', '/api/admin/mailboxes/hello@acme.dev')
-  ).toEqual({ body: { deletedMessages: 2 }, status: 200 })
+  ).toEqual({ body: { deletedMessages: 2, isFinished: true }, status: 200 })
 
   const after = await run(
     Effect.gen(function* () {
@@ -397,5 +397,69 @@ test('an archived mailbox is purged with its mail', async () => {
   expect(after).toEqual({
     messages: ['billing@acme.dev'],
     stored: [false, false]
+  })
+})
+
+test('a mailbox that is being purged cannot be restored, and a purge run again finishes it', async () => {
+  const { json, run } = await setup(true)
+  const hello = decodeEmail('hello@acme.dev')
+
+  // A purge that stopped after it marked the mailbox.
+  await run(
+    Effect.gen(function* () {
+      const directory = yield* DirectoryRepository
+
+      yield* seedMail('plain', 'hello@acme.dev')
+      yield* directory.applyChanges([{ _tag: 'ArchiveMailbox', address: hello }])
+      yield* directory.startPurge(hello)
+    })
+  )
+
+  const restore = await json(deploy, 'POST', '/api/admin/changes', {
+    changes: [
+      { _tag: 'AddPerson', email: 'new@example.com', name: 'New' },
+      { _tag: 'RestoreMailbox', address: 'hello@acme.dev' }
+    ]
+  })
+  const state = await json(deploy, 'GET', '/api/admin/state')
+
+  expect({
+    restore,
+    state: (state.body as typeof exampleState).mailboxes.map(
+      (mailbox) => mailbox.state
+    )
+  }).toEqual({
+    restore: {
+      body: {
+        message:
+          'hello@acme.dev is being purged and cannot be restored. Run purge again to finish, then add the mailbox as new.'
+      },
+      status: 409
+    },
+    state: ['active', 'purging']
+  })
+  expect(
+    await json(deploy, 'DELETE', '/api/admin/mailboxes/hello@acme.dev')
+  ).toEqual({ body: { deletedMessages: 1, isFinished: true }, status: 200 })
+})
+
+test('mail to a mailbox that is being purged bounces', async () => {
+  const { run } = await setup(true)
+  const hello = decodeEmail('hello@acme.dev')
+
+  const outcome = await run(
+    Effect.gen(function* () {
+      const directory = yield* DirectoryRepository
+
+      yield* directory.applyChanges([{ _tag: 'ArchiveMailbox', address: hello }])
+      yield* directory.startPurge(hello)
+
+      return yield* seedMail('plain', 'hello@acme.dev')
+    })
+  )
+
+  expect<unknown>(outcome).toEqual({
+    _tag: 'Rejected',
+    reason: 'No such mailbox: hello@acme.dev'
   })
 })

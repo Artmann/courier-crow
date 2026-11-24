@@ -156,6 +156,29 @@ test('restores an archived mailbox with a changed people list', () => {
   ])
 })
 
+test('plans a restore for a mailbox that is being purged and is in the config again, and nothing when it is not', () => {
+  const current = currentFrom(desired, {
+    mailboxes: currentFrom(desired).mailboxes.map((mailbox) => ({
+      ...mailbox,
+      state:
+        mailbox.address === 'hello@acme.dev'
+          ? ('purging' as const)
+          : ('active' as const)
+    }))
+  })
+  const withoutHello: DesiredState = {
+    ...desired,
+    mailboxes: desired.mailboxes.filter(
+      (mailbox) => mailbox.address !== 'hello@acme.dev'
+    )
+  }
+
+  expect<unknown>(planChanges(desired, current)).toEqual([
+    { _tag: 'RestoreMailbox', address: 'hello@acme.dev' }
+  ])
+  expect<unknown>(planChanges(withoutHello, current)).toEqual([])
+})
+
 test('restores an archived mailbox that is desired again', () => {
   const current = currentFrom(desired, {
     mailboxes: desired.mailboxes.map((mailbox) => ({

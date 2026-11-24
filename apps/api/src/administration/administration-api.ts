@@ -34,10 +34,15 @@ export class AdministrationApi extends HttpApiGroup.make('administration').add(
     success: HttpApiSchema.NoContent
   }),
 
+  // Deletes part of the mail per call. isFinished is false while there is
+  // more to delete: the CLI calls again until it is true.
   HttpApiEndpoint.delete('purgeMailbox', '/api/admin/mailboxes/:address', {
     error: errors,
     params: { address: Schema.String },
-    success: Schema.Struct({ deletedMessages: Schema.Number })
+    success: Schema.Struct({
+      deletedMessages: Schema.Number,
+      isFinished: Schema.Boolean
+    })
   }),
 
   HttpApiEndpoint.get('version', '/api/admin/version', {

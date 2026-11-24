@@ -1,5 +1,5 @@
 import type { EmailAddress } from '@mailbox/core'
-import { Effect, Option } from 'effect'
+import { Effect } from 'effect'
 import type { SqlError } from 'effect/sql/SqlError'
 
 import type { DatabaseTimeout } from '../database/database-timeout'
@@ -11,15 +11,22 @@ import {
 import { RawMailStore } from '../storage/raw-mail-store'
 import type { StorageError } from '../storage/raw-mail-store'
 
-// Deletes the stored mail first and the rows last. If the storage delete
-// fails, every row is still there and the purge can be run again. If the row
-// delete fails after the storage delete, running it again finishes the job.
+// How many delete statements one call runs before it answers. At 500 rows a
+// statement that is 10,000 messages; a larger mailbox takes more calls, and
+// the CLI makes them until the purge is finished.
+const defaultMaxStatements = 20
+
+// In order: the mailbox is marked purging (from then on it is never restored
+// and receives nothing), the stored mail is deleted, then the rows in chunks,
+// the mailbox row last. Whatever step fails, the mailbox is still there,
+// purging, and running the purge again goes on where it stopped.
 // Keys are prefixed with the mailbox and a "/", so "hello@acme.dev" never
 // matches "hello@acme.dev.evil.com" or "xhello@acme.dev".
 export function purgeMailboxAndMail(
-  address: EmailAddress
+  address: EmailAddress,
+  options: { maxStatements?: number } = {}
 ): Effect.Effect<
-  { deletedMessages: number },
+  { deletedMessages: number; isFinished: boolean },
   | DatabaseTimeout
   | MailboxNotArchived
   | MailboxNotFound
@@ -30,20 +37,26 @@ export function purgeMailboxAndMail(
   return Effect.gen(function* () {
     const directory = yield* DirectoryRepository
     const store = yield* RawMailStore
+    const maxStatements = options.maxStatements ?? defaultMaxStatements
 
-    const state = yield* directory.findMailbox(address)
-
-    if (Option.isNone(state)) {
-      return yield* Effect.fail(new MailboxNotFound({ address }))
-    }
-
-    if (state.value !== 'archived') {
-      return yield* Effect.fail(new MailboxNotArchived({ address }))
-    }
-
+    yield* directory.startPurge(address)
     yield* store.deleteByPrefix(`raw/${address}/`)
     yield* store.deleteByPrefix(`attachments/${address}/`)
 
-    return yield* directory.purgeMailbox(address)
+    let deletedMessages = 0
+
+    for (let statement = 0; statement < maxStatements; statement += 1) {
+      const chunk = yield* directory.purgeChunk(address)
+
+      deletedMessages += chunk.deletedMessages
+
+      if (chunk.isEmpty) {
+        yield* directory.finishPurge(address)
+
+        return { deletedMessages, isFinished: true }
+      }
+    }
+
+    return { deletedMessages, isFinished: false }
   })
 }

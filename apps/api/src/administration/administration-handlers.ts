@@ -73,7 +73,15 @@ export const AdministrationHandlers = HttpApiBuilder.group(
               return yield* Effect.fail(new Unprocessable({ message: notValid }))
             }
 
-            yield* directory.applyChanges(changes.value)
+            yield* directory.applyChanges(changes.value).pipe(
+              Effect.catchTag('MailboxBeingPurged', (error) =>
+                Effect.fail(
+                  new Conflict({
+                    message: `${error.address} is being purged and cannot be restored. Run purge again to finish, then add the mailbox as new.`
+                  })
+                )
+              )
+            )
           })
         ),
 

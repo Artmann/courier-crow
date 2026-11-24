@@ -6,6 +6,7 @@ import type { Change } from '@mailbox/core'
 
 import {
   DirectoryRepository,
+  MailboxBeingPurged,
   MailboxNotArchived,
   MailboxNotFound
 } from './directory-repository'
@@ -157,7 +158,7 @@ test('purging an active mailbox fails with MailboxNotArchived', async () => {
     Effect.gen(function* () {
       yield* seedExampleDirectory
 
-      return yield* Effect.flip((yield* DirectoryRepository).purgeMailbox(hello))
+      return yield* Effect.flip((yield* DirectoryRepository).startPurge(hello))
     })
   )
 
@@ -170,9 +171,7 @@ test('purging a mailbox that does not exist fails with MailboxNotFound', async (
       yield* seedExampleDirectory
 
       return yield* Effect.flip(
-        (yield* DirectoryRepository).purgeMailbox(
-          decodeEmail('nobody@acme.dev')
-        )
+        (yield* DirectoryRepository).startPurge(decodeEmail('nobody@acme.dev'))
       )
     })
   )
@@ -180,6 +179,32 @@ test('purging a mailbox that does not exist fails with MailboxNotFound', async (
   expect<unknown>(error).toEqual(
     new MailboxNotFound({ address: decodeEmail('nobody@acme.dev') })
   )
+})
+
+test('a mailbox that is being purged is not restored', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const repository = yield* DirectoryRepository
+
+      yield* seedExampleDirectory
+      yield* repository.applyChanges([
+        { _tag: 'ArchiveMailbox', address: billing }
+      ])
+      yield* repository.startPurge(billing)
+
+      return {
+        error: yield* Effect.flip(
+          repository.applyChanges([{ _tag: 'RestoreMailbox', address: billing }])
+        ),
+        state: yield* repository.findMailbox(billing)
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    error: new MailboxBeingPurged({ address: billing }),
+    state: Option.some('purging')
+  })
 })
 
 test('findMailbox tells the state of a mailbox', async () => {
@@ -217,13 +242,22 @@ test('purging an archived mailbox removes its rows', async () => {
       yield* repository.applyChanges([
         { _tag: 'ArchiveMailbox', address: billing }
       ])
-      const purged = yield* repository.purgeMailbox(billing)
+      yield* repository.startPurge(billing)
+      const purging = yield* repository.currentState()
+      const chunk = yield* repository.purgeChunk(billing)
+      const finished = yield* repository.finishPurge(billing)
       const state = yield* repository.currentState()
       const access = yield* sql<{ mailbox_address: string }>`
         SELECT mailbox_address FROM mailbox_access
       `
 
-      return { access, purged, state }
+      return {
+        access,
+        chunk,
+        finished,
+        purging: purging.mailboxes.map((mailbox) => mailbox.state),
+        state
+      }
     })
   )
 
@@ -232,7 +266,9 @@ test('purging an archived mailbox removes its rows', async () => {
       { mailbox_address: 'hello@acme.dev' },
       { mailbox_address: 'hello@acme.dev' }
     ],
-    purged: { deletedMessages: 0 },
+    chunk: { deletedMessages: 0, isEmpty: true },
+    finished: true,
+    purging: ['purging', 'active'],
     state: {
       ...exampleState,
       mailboxes: [exampleState.mailboxes[1]]

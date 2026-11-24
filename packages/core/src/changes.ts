@@ -10,7 +10,8 @@ export const CurrentState = Schema.Struct({
       address: EmailAddress,
       domain: DomainName,
       people: Schema.Array(EmailAddress),
-      state: Schema.Literals(['active', 'archived'])
+      // purging: `mailbox purge` started deleting it and has not finished.
+      state: Schema.Literals(['active', 'archived', 'purging'])
     })
   ),
   people: Schema.Array(Schema.Struct({ email: EmailAddress, name: Schema.String }))
@@ -107,10 +108,14 @@ export function planChanges(
       domain: mailbox.domain
     }))
 
+  // A mailbox that is being purged is planned as a restore too, so deploy
+  // shows the API's answer: it cannot be restored until the purge finishes.
   const restoreMailboxes = desired.mailboxes
-    .filter(
-      (mailbox) => currentMailboxes.get(mailbox.address)?.state === 'archived'
-    )
+    .filter((mailbox) => {
+      const state = currentMailboxes.get(mailbox.address)?.state
+
+      return state === 'archived' || state === 'purging'
+    })
     .map((mailbox) => ({
       _tag: 'RestoreMailbox' as const,
       address: mailbox.address

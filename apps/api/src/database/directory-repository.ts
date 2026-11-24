@@ -9,8 +9,18 @@ import type { DatabaseTimeout } from './database-timeout'
 
 // D1 has no transactions. Every write here is an upsert or a delete that
 // tolerates missing rows, so a failed run is repaired by running it again.
-// purgeMailbox deletes the mailbox row last for the same reason.
+//
+// A purge marks the mailbox purging first (archived to purging, one
+// conditional update), then deletes its rows in chunks of at most 500 per
+// statement, and the mailbox row last. A purging mailbox is never restored
+// and receives nothing, so nothing new can appear while the rows go, and
+// running the purge again finishes it.
 // Every public method fails with DatabaseTimeout after 10 seconds.
+
+export class MailboxBeingPurged extends Schema.TaggedError<MailboxBeingPurged>()(
+  'MailboxBeingPurged',
+  { address: EmailAddress }
+) {}
 
 export class MailboxNotArchived extends Schema.TaggedError<MailboxNotArchived>()(
   'MailboxNotArchived',
@@ -29,9 +39,11 @@ interface DirectoryRepositoryShape {
   // Safe to run twice: every change is an upsert or a delete that tolerates
   // missing rows. D1 has no interactive transactions, so a failed run is
   // repaired by running the same changes again.
+  // Fails with MailboxBeingPurged, before anything is applied, when the list
+  // restores a mailbox that is being purged.
   applyChanges: (
     changes: readonly Change[]
-  ) => Effect.Effect<void, DatabaseTimeout | SqlError>
+  ) => Effect.Effect<void, DatabaseTimeout | MailboxBeingPurged | SqlError>
   currentState: () => Effect.Effect<CurrentState, DatabaseTimeout | SqlError>
   findActiveMailbox: (
     address: EmailAddress
@@ -42,18 +54,36 @@ interface DirectoryRepositoryShape {
   findMailbox: (
     address: EmailAddress
   ) => Effect.Effect<
-    Option.Option<'active' | 'archived'>,
+    Option.Option<'active' | 'archived' | 'purging'>,
     DatabaseTimeout | SqlError
   >
-  // Deletes the rows of an archived mailbox, the mailbox row last. Use
-  // purgeMailboxAndMail to delete the stored mail as well.
-  purgeMailbox: (
+  // Deletes the access rows and the mailbox row of a purging mailbox whose
+  // mail rows are gone. False when there was no such mailbox.
+  finishPurge: (
+    address: EmailAddress
+  ) => Effect.Effect<boolean, DatabaseTimeout | SqlError>
+  // One statement: up to 500 attachment rows of the mailbox, or when none
+  // is left up to 500 messages, or then up to 500 threads. isEmpty when there
+  // was nothing left to delete.
+  purgeChunk: (
     address: EmailAddress
   ) => Effect.Effect<
-    { deletedMessages: number },
+    { deletedMessages: number; isEmpty: boolean },
+    DatabaseTimeout | SqlError
+  >
+  // Marks an archived mailbox purging. A mailbox that is purging already
+  // passes, so a purge that stopped can be run again.
+  startPurge: (
+    address: EmailAddress
+  ) => Effect.Effect<
+    void,
     DatabaseTimeout | MailboxNotArchived | MailboxNotFound | SqlError
   >
 }
+
+// The most rows one purge statement deletes, so each stays well within the
+// database timeout.
+const purgeChunkSize = 500
 
 export class DirectoryRepository extends Context.Service<
   DirectoryRepository,
@@ -114,9 +144,12 @@ export class DirectoryRepository extends Context.Service<
                 UPDATE people SET name = ${change.name} WHERE email = ${change.email}
               `.pipe(Effect.asVoid)
 
+            // Only an archived mailbox: a purging one stays purging, even when
+            // its purge started after applyChanges checked it.
             case 'RestoreMailbox':
               return sql`
-                UPDATE mailboxes SET state = 'active' WHERE address = ${change.address}
+                UPDATE mailboxes SET state = 'active'
+                WHERE address = ${change.address} AND state = 'archived'
               `.pipe(Effect.asVoid)
 
             case 'RevokeAccess':
@@ -129,7 +162,30 @@ export class DirectoryRepository extends Context.Service<
 
         return DirectoryRepository.of({
           applyChanges: timed('applyChanges', (changes: readonly Change[]) =>
-            Effect.forEach(changes, applyChange, { discard: true })
+            Effect.gen(function* () {
+              const restored = changes.flatMap((change) =>
+                change._tag === 'RestoreMailbox' ? [change.address] : []
+              )
+
+              if (restored.length > 0) {
+                const purging = yield* sql<{ address: string }>`
+                  SELECT address FROM mailboxes
+                  WHERE state = 'purging' AND ${sql.in('address', restored)}
+                  ORDER BY address
+                `
+                const first = purging[0]
+
+                if (first !== undefined) {
+                  return yield* Effect.fail(
+                    new MailboxBeingPurged({
+                      address: decodeEmailAddress(first.address)
+                    })
+                  )
+                }
+              }
+
+              yield* Effect.forEach(changes, applyChange, { discard: true })
+            })
           ),
 
           currentState: timed('currentState', () =>
@@ -184,40 +240,83 @@ export class DirectoryRepository extends Context.Service<
           ),
 
           findMailbox: timed('findMailbox', (address: EmailAddress) =>
-            sql<{ state: 'active' | 'archived' }>`
+            sql<{ state: 'active' | 'archived' | 'purging' }>`
               SELECT state FROM mailboxes WHERE address = ${address}
             `.pipe(Effect.map((rows) => Option.fromNullishOr(rows[0]?.state)))
           ),
 
-          purgeMailbox: timed('purgeMailbox', (address: EmailAddress) =>
+          // The mailbox row goes last, so a run that stops still finds it,
+          // purging, and the next run finishes the job.
+          finishPurge: timed('finishPurge', (address: EmailAddress) =>
             Effect.gen(function* () {
-              const mailboxes = yield* sql<{ state: string }>`
+              yield* sql`DELETE FROM mailbox_access WHERE mailbox_address = ${address}`
+
+              const deleted = yield* sql<{ address: string }>`
+                DELETE FROM mailboxes WHERE address = ${address} AND state = 'purging'
+                RETURNING address
+              `
+
+              return deleted.length > 0
+            })
+          ),
+
+          purgeChunk: timed('purgeChunk', (address: EmailAddress) =>
+            Effect.gen(function* () {
+              const attachments = yield* sql<{ id: string }>`
+                DELETE FROM attachments WHERE id IN (
+                  SELECT id FROM attachments WHERE mailbox_address = ${address}
+                  LIMIT ${purgeChunkSize}
+                )
+                RETURNING id
+              `
+
+              if (attachments.length > 0) {
+                return { deletedMessages: 0, isEmpty: false }
+              }
+
+              const messages = yield* sql<{ id: string }>`
+                DELETE FROM messages WHERE sequence IN (
+                  SELECT sequence FROM messages WHERE mailbox_address = ${address}
+                  LIMIT ${purgeChunkSize}
+                )
+                RETURNING id
+              `
+
+              if (messages.length > 0) {
+                return { deletedMessages: messages.length, isEmpty: false }
+              }
+
+              const threads = yield* sql<{ id: string }>`
+                DELETE FROM threads WHERE id IN (
+                  SELECT id FROM threads WHERE mailbox_address = ${address}
+                  LIMIT ${purgeChunkSize}
+                )
+                RETURNING id
+              `
+
+              return { deletedMessages: 0, isEmpty: threads.length === 0 }
+            })
+          ),
+
+          startPurge: timed('startPurge', (address: EmailAddress) =>
+            Effect.gen(function* () {
+              yield* sql`
+                UPDATE mailboxes SET state = 'purging'
+                WHERE address = ${address} AND state = 'archived'
+              `
+
+              const rows = yield* sql<{ state: string }>`
                 SELECT state FROM mailboxes WHERE address = ${address}
               `
-              const mailbox = mailboxes[0]
+              const mailbox = rows[0]
 
               if (mailbox === undefined) {
                 return yield* Effect.fail(new MailboxNotFound({ address }))
               }
 
-              if (mailbox.state !== 'archived') {
+              if (mailbox.state !== 'purging') {
                 return yield* Effect.fail(new MailboxNotArchived({ address }))
               }
-
-              const counts = yield* sql<{ total: number }>`
-                SELECT count(*) AS total FROM messages
-                WHERE mailbox_address = ${address}
-              `
-
-              // The mailbox row goes last, so a retry after a failure still
-              // finds it, archived, and finishes the job.
-              yield* sql`DELETE FROM attachments WHERE mailbox_address = ${address}`
-              yield* sql`DELETE FROM messages WHERE mailbox_address = ${address}`
-              yield* sql`DELETE FROM threads WHERE mailbox_address = ${address}`
-              yield* sql`DELETE FROM mailbox_access WHERE mailbox_address = ${address}`
-              yield* sql`DELETE FROM mailboxes WHERE address = ${address}`
-
-              return { deletedMessages: counts[0]?.total ?? 0 }
             })
           )
         })
