@@ -20,6 +20,7 @@ import { sweepAbandonedUploads } from './maintenance/sweep-uploads'
 import { handleEmail } from './receiving/handle-email'
 import type { IncomingEmail, MailServices } from './receiving/handle-email'
 import { MailSenderCloudflare } from './sending/mail-sender'
+import { sendDueSteps } from './series/send-due-steps'
 import { SeriesSender } from './series/series-sender'
 import { RawMailStoreR2 } from './storage/raw-mail-store'
 import { makeWebHandler } from './web-handler'
@@ -29,6 +30,9 @@ import type { ApiServices } from './web-handler'
 export interface Environment {
   ACCESS_AUDIENCE: string
   ACCESS_TEAM_DOMAIN: string
+  // app.hostname, for the unsubscribe links in series mail. The deploy
+  // command fills it in. Empty or absent: series are not sent.
+  APP_HOSTNAME?: string
   // The build id from the bundle's version.json. Empty or absent: "dev".
   APP_VERSION?: string
   // The static files of the web app. Cloudflare's Fetcher.
@@ -49,13 +53,29 @@ export type MaintenanceServices =
   | Effect.Services<ReturnType<typeof expireTransactionalBodies>>
   | Effect.Services<ReturnType<typeof sweepAbandonedUploads>>
 
+// What the run every 5 minutes needs.
+export type SeriesRunServices = Effect.Services<ReturnType<typeof sendDueSteps>>
+
 // What the Worker is made of. Tests pass their own.
 export interface WorkerLayers {
   mail: (environment: Environment) => Layer.Layer<MailServices, unknown>
   maintenance: (
     environment: Environment
   ) => Layer.Layer<MaintenanceServices, unknown>
+  series: (environment: Environment) => Layer.Layer<SeriesRunServices, unknown>
   web: (environment: Environment) => Layer.Layer<ApiServices, unknown>
+}
+
+// The Cron Triggers in wrangler.jsonc.
+export const dailyCron = '0 3 * * *'
+export const seriesCron = '*/5 * * * *'
+
+// Resend's default limit is a few requests a second.
+const pauseBetweenSeriesSends = '600 millis'
+
+interface ScheduledJob {
+  name: string
+  run: () => Promise<void>
 }
 
 // The part of Cloudflare's ScheduledController that is used here.
@@ -102,6 +122,13 @@ export const productionLayers: WorkerLayers = {
       TransactionalQueries.layer
     ).pipe(Layer.provide(databaseLayer(environment))),
 
+  series: (environment) =>
+    Layer.mergeAll(
+      RawMailStoreR2(environment.MAIL_STORE),
+      SeriesQueries.layer,
+      SeriesSender.fromKey(environment.RESEND_API_KEY)
+    ).pipe(Layer.provide(databaseLayer(environment))),
+
   web: (environment) =>
     Layer.mergeAll(
       DirectoryRepository.layer,
@@ -134,6 +161,34 @@ function somethingWentWrong(): Response {
 // goes to the assets and never reaches a handler.
 function isApiPath(pathname: string): boolean {
   return pathname === '/api' || pathname.startsWith('/api/')
+}
+
+// The jobs of one scheduled run do not depend on each other: one that fails
+// is logged and the next still runs. The run fails at the end if any job did.
+// The runtime is disposed when they are done.
+async function runJobs(
+  event: ScheduledEvent,
+  runtime: { dispose: () => Promise<void> },
+  jobs: readonly ScheduledJob[]
+): Promise<void> {
+  const failures: unknown[] = []
+
+  try {
+    for (const job of jobs) {
+      try {
+        await job.run()
+      } catch (error) {
+        console.error(`The scheduled run (${event.cron}) failed to ${job.name}`, error)
+        failures.push(error)
+      }
+    }
+  } finally {
+    await runtime.dispose().catch(() => undefined)
+  }
+
+  if (failures.length > 0) {
+    throw new AggregateError(failures, `The scheduled run (${event.cron}) failed.`)
+  }
 }
 
 // Builds the Worker. The web handler and the mail runtime are built once per
@@ -200,18 +255,48 @@ export function createWorker(layers: WorkerLayers) {
       })
     },
 
-    // The daily Cron Trigger in wrangler.jsonc. The runtime lives for this
-    // run only: it runs once a day. A failure is logged and thrown, so the
-    // run shows as failed in Cloudflare.
+    // The Cron Triggers in wrangler.jsonc: every 5 minutes the due series
+    // mail goes out; once a day the maintenance jobs run. The runtime lives
+    // for one run only. A failure is logged and thrown, so the run shows as
+    // failed in Cloudflare.
     async scheduled(
       event: ScheduledEvent,
       environment: Environment
     ): Promise<void> {
+      if (event.cron === seriesCron) {
+        const hostname = (environment.APP_HOSTNAME ?? '').trim()
+
+        if (hostname === '') {
+          console.error(
+            'The variable APP_HOSTNAME is missing or empty in wrangler.jsonc. Series are not sent until it is set.'
+          )
+
+          throw new Error('APP_HOSTNAME is missing.')
+        }
+
+        const runtime = ManagedRuntime.make(layers.series(environment))
+
+        await runJobs(event, runtime, [
+          {
+            name: 'send the due series mail',
+            run: async () => {
+              const counts = await runtime.runPromise(
+                sendDueSteps({ hostname, pauseBetweenSends: pauseBetweenSeriesSends })
+              )
+
+              console.log(
+                `Series: ${counts.sent} sent, ${counts.failed} failed, ${counts.skipped} skipped.`
+              )
+            }
+          }
+        ])
+
+        return
+      }
+
       const runtime = ManagedRuntime.make(layers.maintenance(environment))
 
-      // The jobs do not depend on each other: one that fails is logged and
-      // the next still runs. The run fails at the end if any job did.
-      const jobs = [
+      await runJobs(event, runtime, [
         {
           name: 'sweep abandoned uploads',
           run: async () => {
@@ -230,28 +315,7 @@ export function createWorker(layers: WorkerLayers) {
             )
           }
         }
-      ]
-      const failures: unknown[] = []
-
-      try {
-        for (const job of jobs) {
-          try {
-            await job.run()
-          } catch (error) {
-            console.error(`The scheduled run (${event.cron}) failed to ${job.name}`, error)
-            failures.push(error)
-          }
-        }
-      } finally {
-        await runtime.dispose().catch(() => undefined)
-      }
-
-      if (failures.length > 0) {
-        throw new AggregateError(
-          failures,
-          `The scheduled run (${event.cron}) failed.`
-        )
-      }
+      ])
     },
 
     async fetch(request: Request, environment: Environment): Promise<Response> {

@@ -201,6 +201,7 @@ test('fills the Worker config in .mailbox/build', async () => {
     vars: {
       ACCESS_AUDIENCE: 'audience-mail.acme.dev',
       ACCESS_TEAM_DOMAIN: 'acme.cloudflareaccess.com',
+      APP_HOSTNAME: hostname,
       APP_VERSION: appVersion,
       AUTHENTICATION_HOST: '',
       DEPLOY_CLIENT_ID: 'client-token-2'
@@ -247,6 +248,7 @@ test('reuses what exists: database, bucket, application and credentials', async 
   expect(filled.vars).toEqual({
     ACCESS_AUDIENCE: 'old-audience',
     ACCESS_TEAM_DOMAIN: 'acme.cloudflareaccess.com',
+    APP_HOSTNAME: 'mail.acme.dev',
     APP_VERSION: appVersion,
     AUTHENTICATION_HOST: '',
     DEPLOY_CLIENT_ID: 'stored-id'

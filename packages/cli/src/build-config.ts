@@ -155,6 +155,7 @@ export function fillConfig(
       ...asRecord(config['vars']),
       ACCESS_AUDIENCE: values.accessAudience,
       ACCESS_TEAM_DOMAIN: values.accessTeamDomain,
+      APP_HOSTNAME: values.hostname,
       APP_VERSION: values.appVersion,
       DEPLOY_CLIENT_ID: values.deployClientId
     }

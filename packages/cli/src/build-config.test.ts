@@ -71,6 +71,7 @@ test('fills the placeholders and points the paths into the bundle', () => {
     vars: {
       ACCESS_AUDIENCE: 'aud',
       ACCESS_TEAM_DOMAIN: 'team.cloudflareaccess.com',
+      APP_HOSTNAME: 'mail.acme.dev',
       APP_VERSION: '0.0.0-0123456789ab',
       // The template's value is kept, so it can be set without a code change.
       AUTHENTICATION_HOST: 'x',

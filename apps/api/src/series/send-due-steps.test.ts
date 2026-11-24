@@ -1,0 +1,355 @@
+import { expect, test } from 'bun:test'
+import { Effect, Layer } from 'effect'
+import { TestClock } from 'effect/testing'
+
+import { SeriesQueries } from '../database/series-queries'
+import { onboarding, setupSeries, shop } from '../testing/series-world'
+import { sendDueSteps } from './send-due-steps'
+
+const minute = 60_000
+const day = 24 * 60 * minute
+
+type World = Awaited<ReturnType<typeof setupSeries>>
+
+// Runs the scheduler at a time after the enrolment.
+function runAt(
+  world: World,
+  time: number,
+  options: { afterClaim?: Effect.Effect<void> } = {}
+) {
+  return world.run(
+    Effect.gen(function* () {
+      yield* TestClock.setTime(time)
+
+      return yield* sendDueSteps({ hostname: 'mail.acme.dev', pauseBetweenSends: 0 })
+    }).pipe(
+      Effect.provide(TestClock.layer()),
+      Effect.provide(
+        Layer.effect(
+          SeriesQueries,
+          Effect.gen(function* () {
+            const queries = yield* SeriesQueries
+            const afterClaim = options.afterClaim
+
+            return afterClaim === undefined
+              ? queries
+              : SeriesQueries.of({
+                  ...queries,
+                  claimStep: (id, queuedAt) =>
+                    queries.claimStep(id, queuedAt).pipe(Effect.tap(() => afterClaim))
+                })
+          })
+        )
+      )
+    )
+  )
+}
+
+async function enrolled(world: World, body: Record<string, unknown> = onboarding) {
+  const answer = await world.enroll(body)
+  const createdAt = Date.parse(String(answer.body.createdAt))
+
+  return { createdAt, id: String(answer.body.id) }
+}
+
+async function tokenOf(world: World) {
+  const rows = await world.sql(
+    (client) => client<{ token: string }>`SELECT token FROM unsubscribe_tokens`
+  )
+
+  return rows.map((row) => row.token)
+}
+
+test('sends a step when it is due and not before, with the footer and the unsubscribe headers', async () => {
+  const world = await setupSeries()
+  const { createdAt } = await enrolled(world)
+
+  expect(await runAt(world, createdAt - minute)).toEqual({ failed: 0, sent: 0, skipped: 0 })
+  expect(await runAt(world, createdAt + minute)).toEqual({ failed: 0, sent: 1, skipped: 0 })
+  expect(await runAt(world, createdAt + 2 * day)).toEqual({ failed: 0, sent: 0, skipped: 0 })
+
+  const [token] = await tokenOf(world)
+  const url = `https://mail.acme.dev/u/${token}`
+
+  expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/)
+  expect<unknown>(await world.sent()).toEqual([
+    {
+      attachments: [],
+      cc: [],
+      from: { address: 'hello@acme.dev', name: '' },
+      headers: {
+        'List-Unsubscribe': `<${url}>, <mailto:unsubscribe+${token}@acme.dev>`,
+        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click'
+      },
+      html: `<p>Welcome</p><div style="margin-top:32px;font-size:12px;color:#666"><p>Acme, 1 Main St, Dublin</p><p><a href="${url}">Unsubscribe</a></p></div>`,
+      inReplyTo: null,
+      references: [],
+      subject: 'Welcome',
+      text: `Welcome\n\n--\nAcme, 1 Main St, Dublin\nUnsubscribe: ${url}`,
+      to: ['kim@example.com']
+    }
+  ])
+  expect((await world.steps()).map((step) => step.state)).toEqual([
+    'sent',
+    'scheduled',
+    'scheduled'
+  ])
+})
+
+test('puts the footer before </body>, escapes the postal address, and sends a text-only step without HTML', async () => {
+  const world = await setupSeries()
+
+  await world.sql(
+    (client) => client`
+      UPDATE apps SET series_postal_address = 'Acme & Co, <1 Main St>' WHERE name = 'shop'
+    `
+  )
+
+  const { createdAt } = await enrolled(world, {
+    ...onboarding,
+    steps: [
+      { after: '0 minutes', html: '<html><body><p>Hi</p></BODY></html>', subject: 'Hi', text: 'Hi' },
+      { after: '0 minutes', html: '', subject: 'Plain', text: 'Plain' }
+    ]
+  })
+
+  await runAt(world, createdAt + minute)
+
+  const [token] = await tokenOf(world)
+  const url = `https://mail.acme.dev/u/${token}`
+  const mails = await world.sent()
+
+  expect(mails.map((mail) => [mail.html, mail.text])).toEqual([
+    [
+      `<html><body><p>Hi</p><div style="margin-top:32px;font-size:12px;color:#666"><p>Acme &amp; Co, &lt;1 Main St&gt;</p><p><a href="${url}">Unsubscribe</a></p></div></BODY></html>`,
+      `Hi\n\n--\nAcme & Co, <1 Main St>\nUnsubscribe: ${url}`
+    ],
+    [undefined, `Plain\n\n--\nAcme & Co, <1 Main St>\nUnsubscribe: ${url}`]
+  ])
+})
+
+test('the last step finishes the enrolment', async () => {
+  const world = await setupSeries()
+  const { createdAt } = await enrolled(world)
+
+  await runAt(world, createdAt + minute)
+  await runAt(world, createdAt + 3 * day + minute)
+
+  expect((await world.enrollments()).map((row) => row.state)).toEqual(['active'])
+
+  await runAt(world, createdAt + 7 * day + minute)
+
+  expect((await world.enrollments()).map((row) => [row.state, row.has_ended])).toEqual([
+    ['finished', 1]
+  ])
+  expect((await world.steps()).map((step) => step.state)).toEqual(['sent', 'sent', 'sent'])
+  expect((await world.sent()).map((mail) => mail.subject)).toEqual([
+    'Welcome',
+    'Three tips',
+    'How is it going?'
+  ])
+})
+
+test('two overlapping runs send each step once', async () => {
+  const world = await setupSeries()
+  const { createdAt } = await enrolled(world, {
+    ...onboarding,
+    steps: [
+      { after: '0 minutes', html: '<p>1</p>', subject: 'One', text: '1' },
+      { after: '1 minute', html: '<p>2</p>', subject: 'Two', text: '2' },
+      { after: '2 minutes', html: '<p>3</p>', subject: 'Three', text: '3' }
+    ]
+  })
+  let overlaps = 0
+
+  // While the first run sends its first mail, a second run starts.
+  await world.duringSend(
+    Effect.suspend(() => {
+      overlaps += 1
+
+      return overlaps === 1
+        ? Effect.promise(() => runAt(world, createdAt + 10 * minute)).pipe(Effect.asVoid)
+        : Effect.void
+    })
+  )
+  await runAt(world, createdAt + 10 * minute)
+  await world.duringSend(null)
+
+  expect((await world.sent()).map((mail) => mail.subject).sort()).toEqual(['One', 'Three', 'Two'])
+  expect((await world.steps()).map((step) => step.state)).toEqual(['sent', 'sent', 'sent'])
+  expect((await world.enrollments()).map((row) => row.state)).toEqual(['finished'])
+})
+
+test('a cancel between the claim and the send stops the step', async () => {
+  const world = await setupSeries()
+  const { createdAt } = await enrolled(world)
+
+  const result = await runAt(world, createdAt + minute, {
+    afterClaim: Effect.promise(() =>
+      world.json(shop, 'DELETE', '/api/series/enrollments/onboarding-kim')
+    ).pipe(Effect.asVoid)
+  })
+
+  expect(result).toEqual({ failed: 0, sent: 0, skipped: 1 })
+  expect(await world.sent()).toEqual([])
+  expect((await world.steps()).map((step) => step.state)).toEqual([
+    'skipped',
+    'skipped',
+    'skipped'
+  ])
+  expect((await world.enrollments()).map((row) => row.state)).toEqual(['cancelled'])
+})
+
+test('an unsubscribe between the claim and the send stops the step and the enrolment', async () => {
+  const world = await setupSeries()
+  const { createdAt } = await enrolled(world)
+
+  const result = await runAt(world, createdAt + minute, {
+    afterClaim: Effect.promise(() =>
+      world.sql(
+        (client) => client`
+          INSERT INTO suppressions (app_name, address, reason, created_at)
+          VALUES ('shop', 'kim@example.com', 'unsubscribed', '2026-11-24T00:00:00.000Z')
+        `
+      )
+    ).pipe(Effect.asVoid)
+  })
+
+  expect(result).toEqual({ failed: 0, sent: 0, skipped: 1 })
+  expect(await world.sent()).toEqual([])
+  expect((await world.steps()).map((step) => step.state)).toEqual([
+    'skipped',
+    'skipped',
+    'skipped'
+  ])
+  expect((await world.enrollments()).map((row) => [row.state, row.has_ended])).toEqual([
+    ['unsubscribed', 1]
+  ])
+})
+
+test('a definite failure marks the step failed and the series goes on', async () => {
+  const world = await setupSeries()
+  const { createdAt } = await enrolled(world)
+
+  await world.failWith('The acme.dev domain is not verified.')
+  expect(await runAt(world, createdAt + minute)).toEqual({ failed: 1, sent: 0, skipped: 0 })
+  await world.failWith(null)
+  await runAt(world, createdAt + minute)
+  await runAt(world, createdAt + 3 * day + minute)
+
+  expect(await world.steps()).toEqual([
+    expect.objectContaining({
+      failure_reason: 'The acme.dev domain is not verified.',
+      outcome_uncertain: 0,
+      position: 1,
+      state: 'failed'
+    }),
+    expect.objectContaining({ failure_reason: null, position: 2, state: 'sent' }),
+    expect.objectContaining({ position: 3, state: 'scheduled' })
+  ])
+  expect((await world.sent()).map((mail) => mail.subject)).toEqual(['Three tips'])
+})
+
+test('an uncertain outcome is failed and uncertain and is not sent again', async () => {
+  const world = await setupSeries()
+  const { createdAt } = await enrolled(world)
+
+  await world.failWith('Resend did not answer within 30 seconds', 'uncertain')
+  await runAt(world, createdAt + minute)
+  await world.failWith(null)
+  await runAt(world, createdAt + 2 * minute)
+  await runAt(world, createdAt + day)
+
+  expect((await world.steps())[0]).toEqual(
+    expect.objectContaining({
+      failure_reason: 'Resend did not answer within 30 seconds',
+      outcome_uncertain: 1,
+      state: 'failed'
+    })
+  )
+  expect((await world.sent()).map((mail) => mail.subject)).toEqual(['Welcome'])
+})
+
+test('a step queued for more than 5 minutes is failed and uncertain and never sent again', async () => {
+  const world = await setupSeries()
+  const { createdAt, id } = await enrolled(world)
+  const queuedAt = new Date(createdAt + minute).toISOString()
+
+  await world.sql(
+    (client) => client`
+      UPDATE enrollment_steps SET state = 'queued', queued_at = ${queuedAt}
+      WHERE enrollment_id = ${id} AND position = 1
+    `
+  )
+
+  await runAt(world, createdAt + 4 * minute)
+
+  expect((await world.steps())[0]).toEqual(expect.objectContaining({ state: 'queued' }))
+
+  expect(await runAt(world, createdAt + 7 * minute)).toEqual({ failed: 1, sent: 0, skipped: 0 })
+  expect((await world.steps())[0]).toEqual(
+    expect.objectContaining({
+      failure_reason: 'the send did not finish',
+      outcome_uncertain: 1,
+      state: 'failed'
+    })
+  )
+  expect(await world.sent()).toEqual([])
+})
+
+test('a step of an app that lost its series settings fails without being sent', async () => {
+  const world = await setupSeries()
+  const { createdAt } = await enrolled(world)
+
+  await world.sql(
+    (client) => client`
+      UPDATE apps SET series_from = NULL, series_postal_address = NULL WHERE name = 'shop'
+    `
+  )
+  await runAt(world, createdAt + minute)
+
+  expect((await world.steps())[0]).toEqual(
+    expect.objectContaining({
+      failure_reason: 'shop is no longer set up for series',
+      outcome_uncertain: 0,
+      state: 'failed'
+    })
+  )
+  expect(await world.sent()).toEqual([])
+})
+
+test('one run sends at most 100 steps; the next run sends the rest', async () => {
+  const world = await setupSeries()
+  let createdAt = 0
+
+  for (let index = 0; index < 101; index++) {
+    const made = await enrolled(world, {
+      key: `welcome-${index}`,
+      series: 'welcome',
+      steps: [{ after: '0 minutes', html: '', subject: 'Welcome', text: 'Welcome' }],
+      to: `person${index}@example.com`
+    })
+
+    createdAt = Math.max(createdAt, made.createdAt)
+  }
+
+  expect(await runAt(world, createdAt + minute)).toEqual({ failed: 0, sent: 100, skipped: 0 })
+  expect(await runAt(world, createdAt + minute)).toEqual({ failed: 0, sent: 1, skipped: 0 })
+  expect((await tokenOf(world)).length).toEqual(101)
+})
+
+test('one token per app and address, used by every series mail to it', async () => {
+  const world = await setupSeries()
+  const first = await enrolled(world)
+
+  await enrolled(world, { ...onboarding, key: 'other', series: 'other' })
+  await runAt(world, first.createdAt + minute + 1000)
+
+  const [token] = await tokenOf(world)
+
+  expect((await tokenOf(world)).length).toEqual(1)
+  expect((await world.sent()).map((mail) => mail.headers?.['List-Unsubscribe'])).toEqual([
+    `<https://mail.acme.dev/u/${token}>, <mailto:unsubscribe+${token}@acme.dev>`,
+    `<https://mail.acme.dev/u/${token}>, <mailto:unsubscribe+${token}@acme.dev>`
+  ])
+})

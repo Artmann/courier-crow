@@ -1,5 +1,6 @@
 import { expect, spyOn, test } from 'bun:test'
 import { Effect, Layer, Option } from 'effect'
+import { SqlClient } from 'effect/sql/SqlClient'
 
 import { DirectoryRepository } from './database/directory-repository'
 import { ReadingQueries } from './database/reading-queries'
@@ -11,7 +12,7 @@ import { TransactionalQueries } from './database/transactional-queries'
 import { NotSignedIn } from './http-errors'
 import { Identity } from './identity/identity'
 import { MailSenderRecording } from './sending/mail-sender'
-import { SeriesSenderMissing } from './series/series-sender'
+import { SeriesSenderFrom, SeriesSenderMissing } from './series/series-sender'
 import {
   RawMailStore,
   RawMailStoreMemory,
@@ -62,9 +63,46 @@ const maintenanceLayer = Layer.mergeAll(
   TransactionalQueries.layer
 ).pipe(Layer.provideMerge(TestDatabase))
 
+// The series services with one enrolment whose first step is due.
+const seriesLayer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const sql = yield* SqlClient
+    const store = yield* RawMailStore
+
+    yield* sql`
+      INSERT INTO apps (name, domain, client_id, series_from, series_postal_address)
+      VALUES ('shop', 'acme.dev', 'shop-client', 'hello@acme.dev', 'Acme, Dublin')
+    `
+    yield* sql`
+      INSERT INTO enrollment_steps (id, enrollment_id, position, due_at, subject, state)
+      VALUES ('step-1', 'enrollment-1', 1, '2026-01-01T00:00:00.000Z', 'Welcome', 'scheduled')
+    `
+    yield* sql`
+      INSERT INTO enrollments (
+        id, app_name, key, series_name, to_address, domain, content_hash, state, created_at
+      ) VALUES (
+        'enrollment-1', 'shop', 'onboarding-kim', 'onboarding', 'kim@example.com',
+        'acme.dev', 'hash', 'active', '2026-01-01T00:00:00.000Z'
+      )
+    `
+    yield* store.put('series/acme.dev/enrollment-1/1.html', new TextEncoder().encode(''))
+    yield* store.put('series/acme.dev/enrollment-1/1.txt', new TextEncoder().encode('Hi'))
+  })
+).pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      RawMailStoreMemory,
+      SeriesQueries.layer,
+      SeriesSenderFrom.pipe(Layer.provideMerge(MailSenderRecording))
+    )
+  ),
+  Layer.provideMerge(TestDatabase)
+)
+
 const testLayers: WorkerLayers = {
   mail: () => mailLayer,
   maintenance: () => maintenanceLayer,
+  series: () => seriesLayer,
   web: () => webLayer
 }
 
@@ -72,6 +110,7 @@ function environmentWith(overrides: Partial<Environment>): Environment {
   return {
     ACCESS_AUDIENCE: 'audience',
     ACCESS_TEAM_DOMAIN: 'team.cloudflareaccess.com',
+    APP_HOSTNAME: 'mail.acme.dev',
     ASSETS: { fetch: () => Promise.resolve(new Response('from assets')) },
     AUTHENTICATION_HOST: '',
     // Never reached: the tests use their own layers.
@@ -416,6 +455,81 @@ test('the scheduled run expires app bodies even when the sweep fails, and then f
       errors: ['The scheduled run (0 3 * * *) failed to sweep abandoned uploads'],
       logged: [['Deleted the stored bodies of 0 messages sent by apps.']],
       outcome: 'failed'
+    })
+  } finally {
+    log.mockRestore()
+    logError.mockRestore()
+  }
+})
+
+test('the run every 5 minutes sends the due series steps and logs what came of them', async () => {
+  const worker = createWorker(testLayers)
+  const log = spyOn(console, 'log').mockImplementation(() => undefined)
+
+  try {
+    await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: 0 }, environmentWith({}))
+
+    expect(log.mock.calls).toEqual([['Series: 1 sent, 0 failed, 0 skipped.']])
+  } finally {
+    log.mockRestore()
+  }
+})
+
+test('the run every 5 minutes fails without APP_HOSTNAME and sends nothing', async () => {
+  const worker = createWorker(testLayers)
+  const logError = spyOn(console, 'error').mockImplementation(() => undefined)
+
+  try {
+    const outcome = await worker
+      .scheduled({ cron: '*/5 * * * *', scheduledTime: 0 }, environmentWith({ APP_HOSTNAME: ' ' }))
+      .then(
+        () => 'finished',
+        () => 'failed'
+      )
+
+    expect({ errors: logError.mock.calls.map((call) => call[0]), outcome }).toEqual({
+      errors: [
+        'The variable APP_HOSTNAME is missing or empty in wrangler.jsonc. Series are not sent until it is set.'
+      ],
+      outcome: 'failed'
+    })
+  } finally {
+    logError.mockRestore()
+  }
+})
+
+test('the daily run does not need the series services, and the 5-minute run does not need the maintenance ones', async () => {
+  const worker = createWorker({
+    ...testLayers,
+    maintenance: () => isDown(maintenanceLayer),
+    series: () => isDown(seriesLayer)
+  })
+  const log = spyOn(console, 'log').mockImplementation(() => undefined)
+  const logError = spyOn(console, 'error').mockImplementation(() => undefined)
+
+  try {
+    const outcomes = [
+      await worker
+        .scheduled({ cron: '0 3 * * *', scheduledTime: 0 }, environmentWith({}))
+        .then(
+          () => 'finished',
+          () => 'failed'
+        ),
+      await worker
+        .scheduled({ cron: '*/5 * * * *', scheduledTime: 0 }, environmentWith({}))
+        .then(
+          () => 'finished',
+          () => 'failed'
+        )
+    ]
+
+    expect({ errors: logError.mock.calls.map((call) => call[0]), outcomes }).toEqual({
+      errors: [
+        'The scheduled run (0 3 * * *) failed to sweep abandoned uploads',
+        'The scheduled run (0 3 * * *) failed to expire the bodies of mail sent by apps',
+        'The scheduled run (*/5 * * * *) failed to send the due series mail'
+      ],
+      outcomes: ['failed', 'failed']
     })
   } finally {
     log.mockRestore()

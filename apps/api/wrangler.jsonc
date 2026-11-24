@@ -36,17 +36,22 @@
   "send_email": [{ "name": "SEND_EMAIL" }],
 
   // Once a day at 03:00 UTC the Worker's scheduled handler deletes uploads
-  // that no draft took for 24 hours, at most 500 per run.
-  "triggers": { "crons": ["0 3 * * *"] },
+  // that no draft took for 24 hours, at most 500 per run, and expires stored
+  // bodies. Every 5 minutes it sends the series steps that are due, at most
+  // 100 per run. The handler tells the two apart by the cron string.
+  "triggers": { "crons": ["0 3 * * *", "*/5 * * * *"] },
 
   // The deploy command fills these in. The Worker refuses every request while
   // ACCESS_AUDIENCE, ACCESS_TEAM_DOMAIN or DEPLOY_CLIENT_ID is empty.
   // APP_VERSION is the build id from the bundle's version.json; empty means
   // "dev". AUTHENTICATION_HOST may stay empty: no Authentication-Results
   // header is stored then. Deploy passes the value written here through.
+  // APP_HOSTNAME is app.hostname, for the unsubscribe links of series mail;
+  // series are not sent while it is empty.
   "vars": {
     "ACCESS_AUDIENCE": "",
     "ACCESS_TEAM_DOMAIN": "",
+    "APP_HOSTNAME": "",
     "APP_VERSION": "",
     "AUTHENTICATION_HOST": "",
     "DEPLOY_CLIENT_ID": ""

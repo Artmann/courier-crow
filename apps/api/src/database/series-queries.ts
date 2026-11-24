@@ -102,6 +102,50 @@ interface SeriesQueriesShape {
   // One statement: the enrolment row, unless the app used the key already.
   // True when this caller made it.
   claimEnrollment: (enrollment: NewEnrollment) => Effect.Effect<boolean, Failure>
+  // One conditional UPDATE: scheduled to queued. True for the one caller that
+  // made the move; only that caller sends the step.
+  claimStep: (id: string, queuedAt: string) => Effect.Effect<boolean, Failure>
+  // At most `limit` scheduled steps of active enrolments that are due at
+  // `now`, the earliest first.
+  dueSteps: (now: string, limit: number) => Effect.Effect<readonly StepRow[], Failure>
+  // The token of the app and address, made with `token` when there is none.
+  ensureToken: (
+    appName: string,
+    address: EmailAddress,
+    token: string,
+    createdAt: string
+  ) => Effect.Effect<string, Failure>
+  // An active enrolment without scheduled or queued steps becomes finished.
+  finishIfDone: (enrollmentId: string, endedAt: string) => Effect.Effect<void, Failure>
+  // Steps queued at or before queuedBefore become failed and uncertain: their
+  // send never finished. Gives the enrolments they belong to.
+  giveUpStuckSteps: (
+    queuedBefore: string,
+    reason: string
+  ) => Effect.Effect<readonly string[], Failure>
+  // The outcome writes act only on the claim they belong to (queued at
+  // `queuedAt`).
+  markStepFailed: (
+    id: string,
+    reason: string,
+    isOutcomeUncertain: boolean,
+    queuedAt: string
+  ) => Effect.Effect<void, Failure>
+  markStepSent: (
+    id: string,
+    providerMessageId: string,
+    sentAt: string,
+    queuedAt: string
+  ) => Effect.Effect<void, Failure>
+  skipStep: (id: string, queuedAt: string) => Effect.Effect<void, Failure>
+  // Suppresses the address for the app's series (a suppression that is there
+  // keeps its date), then its active enrolments of the app become
+  // unsubscribed, then their scheduled steps skipped. Safe to run again.
+  unsubscribe: (
+    appName: string,
+    address: EmailAddress,
+    at: string
+  ) => Effect.Effect<void, Failure>
   // Removes the step rows of an enrolment that has no row: the steps a
   // request wrote before it lost the race for the key.
   deleteOrphanSteps: (enrollmentId: string) => Effect.Effect<void, Failure>
@@ -225,6 +269,114 @@ export class SeriesQueries extends Context.Service<SeriesQueries, SeriesQueriesS
             ON CONFLICT (app_name, key) DO NOTHING
             RETURNING id
           `.pipe(Effect.map((rows) => rows.length > 0))
+        ),
+
+        claimStep: timed('claimStep', (id: string, queuedAt: string) =>
+          sql<{ id: string }>`
+            UPDATE enrollment_steps SET state = 'queued', queued_at = ${queuedAt}
+            WHERE id = ${id} AND state = 'scheduled'
+            RETURNING id
+          `.pipe(Effect.map((rows) => rows.length > 0))
+        ),
+
+        dueSteps: timed('dueSteps', (now: string, limit: number) =>
+          sql<StepRecord>`
+            SELECT enrollment_steps.* FROM enrollment_steps
+            JOIN enrollments ON enrollments.id = enrollment_steps.enrollment_id
+            WHERE enrollment_steps.state = 'scheduled'
+              AND enrollment_steps.due_at <= ${now}
+              AND enrollments.state = 'active'
+            ORDER BY enrollment_steps.due_at, enrollment_steps.position, enrollment_steps.id
+            LIMIT ${limit}
+          `.pipe(Effect.map((rows) => rows.map(toStepRow)))
+        ),
+
+        ensureToken: timed(
+          'ensureToken',
+          (appName: string, address: EmailAddress, token: string, createdAt: string) =>
+            Effect.gen(function* () {
+              yield* sql`
+                INSERT INTO unsubscribe_tokens (token, app_name, address, created_at)
+                VALUES (${token}, ${appName}, ${address}, ${createdAt})
+                ON CONFLICT DO NOTHING
+              `
+              const rows = yield* sql<{ token: string }>`
+                SELECT token FROM unsubscribe_tokens
+                WHERE app_name = ${appName} AND address = ${address}
+              `
+
+              return rows[0]?.token ?? token
+            })
+        ),
+
+        finishIfDone: timed('finishIfDone', (enrollmentId: string, endedAt: string) =>
+          sql`
+            UPDATE enrollments SET state = 'finished', ended_at = ${endedAt}
+            WHERE id = ${enrollmentId} AND state = 'active'
+              AND NOT EXISTS (
+                SELECT 1 FROM enrollment_steps
+                WHERE enrollment_id = ${enrollmentId} AND state IN ('queued', 'scheduled')
+              )
+          `.pipe(Effect.asVoid)
+        ),
+
+        giveUpStuckSteps: timed('giveUpStuckSteps', (queuedBefore: string, reason: string) =>
+          sql<{ enrollment_id: string }>`
+            UPDATE enrollment_steps
+            SET state = 'failed', outcome_uncertain = 1, failure_reason = ${reason}
+            WHERE state = 'queued' AND queued_at <= ${queuedBefore}
+            RETURNING enrollment_id
+          `.pipe(Effect.map((rows) => [...new Set(rows.map((row) => row.enrollment_id))]))
+        ),
+
+        markStepFailed: timed(
+          'markStepFailed',
+          (id: string, reason: string, isOutcomeUncertain: boolean, queuedAt: string) =>
+            sql`
+              UPDATE enrollment_steps
+              SET state = 'failed', failure_reason = ${reason},
+                outcome_uncertain = ${isOutcomeUncertain ? 1 : 0}
+              WHERE id = ${id} AND state = 'queued' AND queued_at = ${queuedAt}
+            `.pipe(Effect.asVoid)
+        ),
+
+        markStepSent: timed(
+          'markStepSent',
+          (id: string, providerMessageId: string, sentAt: string, queuedAt: string) =>
+            sql`
+              UPDATE enrollment_steps
+              SET state = 'sent', provider_message_id = ${providerMessageId},
+                sent_at = ${sentAt}
+              WHERE id = ${id} AND state = 'queued' AND queued_at = ${queuedAt}
+            `.pipe(Effect.asVoid)
+        ),
+
+        skipStep: timed('skipStep', (id: string, queuedAt: string) =>
+          sql`
+            UPDATE enrollment_steps SET state = 'skipped'
+            WHERE id = ${id} AND state = 'queued' AND queued_at = ${queuedAt}
+          `.pipe(Effect.asVoid)
+        ),
+
+        unsubscribe: timed('unsubscribe', (appName: string, address: EmailAddress, at: string) =>
+          Effect.gen(function* () {
+            yield* sql`
+              INSERT INTO suppressions (app_name, address, reason, created_at)
+              VALUES (${appName}, ${address}, 'unsubscribed', ${at})
+              ON CONFLICT DO NOTHING
+            `
+            yield* sql`
+              UPDATE enrollments SET state = 'unsubscribed', ended_at = ${at}
+              WHERE app_name = ${appName} AND to_address = ${address} AND state = 'active'
+            `
+            yield* sql`
+              UPDATE enrollment_steps SET state = 'skipped'
+              WHERE state = 'scheduled' AND enrollment_id IN (
+                SELECT id FROM enrollments
+                WHERE app_name = ${appName} AND to_address = ${address} AND state != 'active'
+              )
+            `
+          })
         ),
 
         deleteOrphanSteps: timed('deleteOrphanSteps', (enrollmentId: string) =>
