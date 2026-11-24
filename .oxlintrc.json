@@ -22,11 +22,18 @@
     //   return void, but they return promises that must be awaited.
     // - no-misused-spread: [...text] splits a string into code points on
     //   purpose, so a cut never splits a character.
-    // - unbound-method and no-base-to-string: tests keep the original of a
-    //   global they replace, and turn a fetch input into a string.
     "typescript/await-thenable": "off",
-    "typescript/no-base-to-string": "off",
-    "typescript/no-misused-spread": "off",
-    "typescript/unbound-method": "off"
-  }
+    "typescript/no-misused-spread": "off"
+  },
+  "overrides": [
+    {
+      // Tests and their helpers keep the original of a global they replace,
+      // and turn a fetch input into a string.
+      "files": ["**/*.test.ts", "**/*.test.tsx", "**/test-utils.tsx"],
+      "rules": {
+        "typescript/no-base-to-string": "off",
+        "typescript/unbound-method": "off"
+      }
+    }
+  ]
 }
