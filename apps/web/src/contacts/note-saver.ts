@@ -13,8 +13,10 @@ type NoteSaverOptions = {
 // saver does for drafts: a change is saved a short while after the last one,
 // or at once with save(); saves never overlap, and a note changed during a
 // save is saved right after it, only the latest one. A failed save keeps the
-// text where it is and says why; the next save tries again.
+// text where it is and says why; the next save tries again. A conflicted
+// saver (someone else changed the note) saves nothing more at all.
 export class NoteSaver {
+  private conflicted = false
   private disposed = false
   private latest: string
   private running: Promise<void> | null = null
@@ -31,6 +33,12 @@ export class NoteSaver {
 
   get hasUnsavedChanges(): boolean {
     return this.latest !== this.saved || this.running !== null
+  }
+
+  // Someone else changed the note since it was read: nothing more is sent
+  // until the page is reloaded.
+  get isConflicted(): boolean {
+    return this.conflicted
   }
 
   // The note as last typed.
@@ -64,6 +72,11 @@ export class NoteSaver {
 
     this.latest = note
     this.clearTimer()
+
+    if (this.conflicted) {
+      return
+    }
+
     this.timer = setTimeout(() => {
       this.timer = null
       void this.save(this.latest)
@@ -76,7 +89,7 @@ export class NoteSaver {
   }
 
   // Stops the saver and makes the one last save of what is pending. Rejects
-  // when that save fails.
+  // when that save fails. A conflicted saver makes none.
   async disposeAndFlush(): Promise<void> {
     this.dispose()
 
@@ -84,13 +97,28 @@ export class NoteSaver {
       await this.running.catch(() => undefined)
     }
 
+    if (this.conflicted) {
+      return
+    }
+
     await this.drain()
+  }
+
+  // Someone else changed the note: from now on nothing is saved. The text
+  // stays as typed and the last status stays, until the page is reloaded.
+  markConflicted() {
+    this.conflicted = true
+    this.clearTimer()
   }
 
   // Saves the note now. A failure is reported, not thrown.
   async save(note: string): Promise<void> {
     this.latest = note
     this.clearTimer()
+
+    if (this.conflicted) {
+      return
+    }
 
     if (this.running !== null) {
       return this.running.catch(() => undefined)
@@ -129,7 +157,7 @@ export class NoteSaver {
       return
     }
 
-    while (this.latest !== this.saved) {
+    while (this.latest !== this.saved && !this.conflicted) {
       const note = this.latest
 
       this.report('saving')
@@ -145,6 +173,10 @@ export class NoteSaver {
 
         throw error
       }
+    }
+
+    if (this.conflicted) {
+      return
     }
 
     this.report('saved')

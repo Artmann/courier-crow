@@ -310,6 +310,53 @@ describe('Contact page', () => {
     })
   })
 
+  it('after someone else changed the note, sends nothing more until the page is reloaded and keeps the text and the message', async () => {
+    const changed =
+      'Someone else changed this while you were editing. Reload to see their version, then make your change again.'
+    const calls = serve(() => jsonResponse({ message: changed }, 409))
+    const user = userEvent.setup()
+
+    const { unmount } = renderPage()
+
+    const note = (await screen.findByLabelText('Note')) as HTMLTextAreaElement
+
+    await user.type(note, ' One.')
+    await user.tab()
+    await waitFor(() => {
+      expect(screen.getByRole('status', { name: 'Note status' }).textContent).toEqual(
+        `Not saved. ${changed}`
+      )
+    })
+
+    // Typing on, leaving the field, and leaving the page send nothing.
+    await user.type(note, ' Two.')
+    await user.tab()
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50)
+    })
+
+    const afterTyping = {
+      status: screen.getByRole('status', { name: 'Note status' }).textContent,
+      value: note.value
+    }
+
+    unmount()
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50)
+    })
+
+    expect({
+      afterTyping,
+      sent: calls.filter((call) => call.method === 'PUT').map((call) => call.body)
+    }).toEqual({
+      afterTyping: {
+        status: `Not saved. ${changed}`,
+        value: 'Met at the fair. One. Two.'
+      },
+      sent: [{ note: 'Met at the fair. One.', noteUpdatedAt: '2026-11-20T10:00:00.000Z' }]
+    })
+  })
+
   it('takes a note someone else saved when the page reads the contact again, unless there is typing to save', async () => {
     let served = details
 

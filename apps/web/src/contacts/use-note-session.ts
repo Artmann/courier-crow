@@ -77,9 +77,12 @@ export function useNoteSession({
             seen.current = updated.noteUpdatedAt
             onSaved(updated)
           } catch (error) {
-            // Someone else changed the note: the text stays in the field,
-            // but it is not kept for later, so a reload shows their version.
+            // Someone else changed the note: the text stays in the field for
+            // copying and the message stays, but nothing more is sent and
+            // the text is not kept for later, so a reload shows their
+            // version.
             if (error instanceof ApiError && error.status === 409) {
+              saver.markConflicted()
               forgetUnsaved(recoveryKey)
             }
 
@@ -110,13 +113,14 @@ export function useNoteSession({
     // An expired session reloads the page, and the page does not ask to stay:
     // the text is kept first, and comes back with the reload.
     const stopListening = onBeforeSessionReload(() => {
-      if (saver.hasUnsavedChanges) {
+      if (saver.hasUnsavedChanges && !saver.isConflicted) {
         keep('Your session expired while you were writing.')
       }
     })
 
+    // After a conflict the page says to reload, so a reload is not held up.
     function handleBeforeUnload(event: BeforeUnloadEvent) {
-      if (isSessionReloading()) {
+      if (isSessionReloading() || saver.isConflicted) {
         return
       }
 
