@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { Cause, Effect, Exit, Layer, Logger } from 'effect'
+import { Cause, Effect, Exit, Fiber, Layer, Logger } from 'effect'
 import { HttpServerRequest } from 'effect/http'
 import { TestClock } from 'effect/testing'
 
@@ -440,6 +440,47 @@ test('unknown key ids make one refetch per minute, not one per request', async (
     third: person
   })
   expect(loads).toEqual(3)
+})
+
+test('a request with a known key is not held up by a slow refetch', async () => {
+  let loads = 0
+  const known = await sign(validClaims)
+  const unknown = await sign(validClaims, rotatedSigning)
+  const run = session(() => {
+    loads += 1
+
+    // The refetch takes 5 seconds of the test clock.
+    return loads === 1
+      ? Effect.succeed([signing.publicKey])
+      : Effect.sleep('5 seconds').pipe(Effect.as([signing.publicKey]))
+  })
+
+  const results = await run((who) =>
+    Effect.gen(function* () {
+      const first = yield* who(known)
+      const slow = yield* Effect.forkChild(who(unknown))
+
+      yield* Effect.yieldNow
+
+      // Real time, not the test clock: a request that waits for the lock
+      // never finishes while the test clock stands still.
+      const fast = yield* Effect.raceFirst(
+        who(known),
+        Effect.promise(() => Bun.sleep(1000)).pipe(Effect.as('held up'))
+      )
+
+      yield* TestClock.adjust('5 seconds')
+
+      return { fast, first, slow: yield* Fiber.join(slow) }
+    })
+  )
+
+  expect<unknown>(results).toEqual({
+    fast: person,
+    first: person,
+    slow: notSignedIn
+  })
+  expect(loads).toEqual(2)
 })
 
 test('a failed refetch keeps the keys that worked', async () => {

@@ -195,19 +195,28 @@ export const IdentityAccessWithKeys = (
         return keys as SigningKeys
       })
 
+      // The cached keys while they are fresh.
+      const freshKeys = Effect.gen(function* () {
+        const current = yield* Ref.get(state)
+        const time = yield* now
+
+        return current.keys !== null &&
+          time - current.fetchedAt < keyLifetimeInMilliseconds
+          ? Option.some(current.keys)
+          : Option.none<SigningKeys>()
+      })
+
       // Without keys nobody can be checked. That is our problem, not the
       // caller's, so it ends as a defect, which the API answers with a 500
-      // and logs once.
-      const loadKeys = lock.withPermits(1)(
+      // and logs once. Inside the lock the cache is read again: the request
+      // that held the lock before may have loaded the keys.
+      const lockedLoadKeys = lock.withPermits(1)(
         Effect.gen(function* () {
-          const current = yield* Ref.get(state)
+          const cached = yield* freshKeys
           const time = yield* now
 
-          if (
-            current.keys !== null &&
-            time - current.fetchedAt < keyLifetimeInMilliseconds
-          ) {
-            return current.keys
+          if (Option.isSome(cached)) {
+            return cached.value
           }
 
           const keys = yield* fetchKeys.pipe(Effect.orDie)
@@ -221,6 +230,19 @@ export const IdentityAccessWithKeys = (
           return keys
         })
       )
+
+      // Only a load or a refetch takes the lock. A request whose keys are in
+      // the cache reads them without it, so a slow refetch for an unknown key
+      // id holds up nobody else.
+      const loadKeys = Effect.gen(function* () {
+        const cached = yield* freshKeys
+
+        if (Option.isSome(cached)) {
+          return cached.value
+        }
+
+        return yield* lockedLoadKeys
+      })
 
       // The team may have rotated its keys, so a token naming an unknown key
       // id makes one new fetch. At most one such fetch per minute: anything
