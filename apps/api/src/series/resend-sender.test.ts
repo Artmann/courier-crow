@@ -192,18 +192,20 @@ describe('MailSenderResend', () => {
     )
   })
 
-  test('gives the request a 30 second timeout', async () => {
+  test('gives the request a 30 second timeout and does not follow redirects', async () => {
     let signal: AbortSignal | null | undefined
+    let redirect: RequestInit['redirect']
 
     const fetcher: Fetcher = (_url, init) => {
-      signal = init?.signal
+      signal = init.signal
+      redirect = init.redirect
 
       return Promise.resolve(Response.json({ id: 'x' }))
     }
 
     await send(fetcher)
 
-    expect(signal instanceof AbortSignal).toEqual(true)
+    expect([signal instanceof AbortSignal, redirect]).toEqual([true, 'manual'])
   })
 
   test('a request that times out is uncertain', async () => {

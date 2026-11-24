@@ -135,6 +135,9 @@ export const MailSenderResend = (options: {
                 'content-type': 'application/json'
               },
               method: 'POST',
+              // The key goes only to Resend's own address, never on to where
+              // a redirect points.
+              redirect: 'manual',
               signal: AbortSignal.timeout(timeoutMilliseconds)
             })
 
