@@ -1,8 +1,11 @@
+import { mebibyte } from '@mailbox/core'
 import type { Effect } from 'effect'
 
 import { receiveMail } from './receive-mail'
 
-export const maxMailBytes = 25 * 1024 * 1024
+// Email Routing's limit for a received message. It happens to equal the
+// sending limit, but it is Cloudflare's receiving limit, not ours.
+export const maxMailBytes = 25 * mebibyte
 
 const readTimeoutMilliseconds = 30_000
 const tooLarge = 'Message is larger than 25 MiB'

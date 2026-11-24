@@ -1,13 +1,12 @@
+import { formatSize, replySubject } from '@mailbox/core/mail-rules'
 import { describe, expect, it } from 'bun:test'
 
 import type { Message } from '../api/types'
 import {
   attachmentLimitMessage,
   commitRecipients,
-  formatSize,
   invalidAddressMessage,
   parseRecipients,
-  replySubject,
   replyTarget
 } from './compose-helpers'
 

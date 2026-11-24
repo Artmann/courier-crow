@@ -1,6 +1,7 @@
 import { Result, Schema, type Brand } from 'effect'
 
 import type { EmailAddress } from './addresses'
+import { encodedSizeInBytes, sendLimits, tooLargeMessage } from './mail-rules'
 
 export type MessageId = string & Brand.Brand<'MessageId'>
 export type ThreadId = string & Brand.Brand<'ThreadId'>
@@ -47,10 +48,6 @@ export interface SendLimits {
   sizeInBytes: number
 }
 
-const maxAttachments = 32
-const maxRecipients = 50
-const mebibyte = 1024 * 1024
-const maxSizeInBytes = 25 * mebibyte
 
 export function markFailed(
   message: QueuedMessage | SentMessage,
@@ -93,24 +90,20 @@ export function queueDraft(
     return refuse('Add at least one recipient before sending.')
   }
 
-  if (recipientCount > maxRecipients) {
+  if (recipientCount > sendLimits.recipientCount) {
     return refuse(
-      `This message has ${recipientCount} recipients. The limit is ${maxRecipients}. Remove some recipients or send it in two parts.`
+      `This message has ${recipientCount} recipients. The limit is ${sendLimits.recipientCount}. Remove some recipients or send it in two parts.`
     )
   }
 
-  if (limits.attachmentCount > maxAttachments) {
+  if (limits.attachmentCount > sendLimits.attachmentCount) {
     return refuse(
-      `This message has ${limits.attachmentCount} attachments. The limit is ${maxAttachments}. Remove some attachments or send it in two parts.`
+      `This message has ${limits.attachmentCount} attachments. The limit is ${sendLimits.attachmentCount}. Remove some attachments or send it in two parts.`
     )
   }
 
-  if (limits.sizeInBytes > maxSizeInBytes) {
-    const sizeInMebibytes = Math.ceil(limits.sizeInBytes / mebibyte)
-
-    return refuse(
-      `This message is ${sizeInMebibytes} MiB. The limit is ${maxSizeInBytes / mebibyte} MiB. Remove an attachment or share a link instead.`
-    )
+  if (limits.sizeInBytes > sendLimits.sizeInBytes) {
+    return refuse(tooLargeMessage(limits.sizeInBytes))
   }
 
   return Result.succeed({ ...draft, state: 'queued' })
@@ -137,7 +130,7 @@ export function sentSizeInBytes(
   attachmentSizes: readonly number[]
 ): number {
   return attachmentSizes.reduce(
-    (total, size) => total + Math.ceil((size * 4) / 3),
+    (total, size) => total + encodedSizeInBytes(size),
     textBytes
   )
 }

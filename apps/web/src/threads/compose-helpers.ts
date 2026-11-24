@@ -1,9 +1,11 @@
+import {
+  emailPattern,
+  mebibyte,
+  sendLimits,
+  tooLargeMessage
+} from '@mailbox/core/mail-rules'
+
 import type { Message } from '../api/types'
-
-const mebibyte = 1024 * 1024
-const attachmentLimitInBytes = 25 * mebibyte
-
-const addressPattern = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/
 
 type ParsedRecipients = {
   invalid: string[]
@@ -18,17 +20,15 @@ type ReplyTarget = {
 // The most file bytes a message can carry, in whole MiB. Files are sent
 // base64-encoded, so 3 bytes of file count as 4 against the limit.
 export const largestFilesInMebibytes = Math.floor(
-  (attachmentLimitInBytes * 3) / 4 / mebibyte
+  (sendLimits.sizeInBytes * 3) / 4 / mebibyte
 )
 
 // The message for a file or a set of files that is past the limit, or null.
-// The total is the size as sent: see sentAttachmentSize.
+// The total is the size as sent: see encodedSizeInBytes.
 export function attachmentLimitMessage(totalInBytes: number): string | null {
-  if (totalInBytes <= attachmentLimitInBytes) {
-    return null
-  }
-
-  return `This message is ${Math.ceil(totalInBytes / mebibyte)} MiB. The limit is 25 MiB. Remove an attachment or share a link instead.`
+  return totalInBytes <= sendLimits.sizeInBytes
+    ? null
+    : tooLargeMessage(totalInBytes)
 }
 
 type CommittedRecipients = {
@@ -55,18 +55,6 @@ export function commitRecipients(
   }
 }
 
-export function formatSize(bytes: number): string {
-  if (bytes < 1024) {
-    return `${bytes} B`
-  }
-
-  if (bytes < mebibyte) {
-    return `${trimmed(bytes / 1024)} KiB`
-  }
-
-  return `${trimmed(bytes / mebibyte)} MiB`
-}
-
 export function invalidAddressMessage(value: string): string {
   return `"${value}" is not a valid email address. Check it and try again.`
 }
@@ -86,7 +74,7 @@ export function parseRecipients(text: string): ParsedRecipients {
     const inBrackets = /<([^<>]*)>\s*$/.exec(value)
     const address = (inBrackets?.[1] ?? value).trim()
 
-    if (addressPattern.test(address)) {
+    if (emailPattern.test(address)) {
       result.valid.push(address)
     } else {
       result.invalid.push(value)
@@ -94,12 +82,6 @@ export function parseRecipients(text: string): ParsedRecipients {
   }
 
   return result
-}
-
-export function replySubject(subject: string): string {
-  const clean = subject.replace(/^(\s*re:\s*)+/i, '').trim()
-
-  return clean === '' ? 'Re: (no subject)' : `Re: ${clean}`
 }
 
 // The message a reply answers: the newest one that was received, or else the
@@ -125,14 +107,4 @@ export function replyTarget(messages: Message[]): ReplyTarget | null {
   return newest === undefined
     ? null
     : { messageId: newest.id, to: [...newest.to] }
-}
-
-// An attachment goes out base64-encoded, which turns every 3 bytes into 4.
-// The send limit applies to that size, as in the API (sentSizeInBytes).
-export function sentAttachmentSize(sizeInBytes: number): number {
-  return Math.ceil((sizeInBytes * 4) / 3)
-}
-
-function trimmed(value: number): string {
-  return String(Math.round(value * 10) / 10)
 }

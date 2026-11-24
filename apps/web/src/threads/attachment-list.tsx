@@ -1,7 +1,7 @@
+import { formatSize } from '@mailbox/core/mail-rules'
 import { Paperclip } from 'lucide-react'
 
 import type { Attachment } from '../api/types'
-import { formatSize } from './compose-helpers'
 
 type AttachmentListProps = {
   attachments: Attachment[]

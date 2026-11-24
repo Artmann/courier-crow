@@ -1,3 +1,4 @@
+import { replySubject } from '@mailbox/core/mail-rules'
 import { Button, Skeleton } from '@mailbox/ui'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ChevronLeft } from 'lucide-react'
@@ -16,7 +17,7 @@ import type {
 import { mailboxPath } from '../paths'
 import { ArchivedUnsavedText } from './archived-unsaved-text'
 import { ComposeForm } from './compose-form'
-import { replySubject, replyTarget } from './compose-helpers'
+import { replyTarget } from './compose-helpers'
 import { MessageCard } from './message-card'
 import {
   forgetUnsaved,

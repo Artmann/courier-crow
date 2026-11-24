@@ -1,3 +1,4 @@
+import { stripControlCharacters } from '@mailbox/core'
 import type { MessageContent } from '@mailbox/core'
 
 import type { OutgoingRow } from '../database/sending-queries'
@@ -19,17 +20,7 @@ export function withBrackets(id: string): string {
 // CR and LF included, become spaces, so nothing typed or received can start a
 // new header line. Runs of spaces collapse into one.
 export function cleanLine(value: string): string {
-  return value.replaceAll(/\p{Cc}/gu, ' ').replaceAll(/ {2,}/g, ' ').trim()
-}
-
-export function replySubject(subject: string): string {
-  const clean = cleanLine(subject)
-
-  if (clean === '') {
-    return 'Re: (no subject)'
-  }
-
-  return /^re:/i.test(clean) ? clean : `Re: ${clean}`
+  return stripControlCharacters(value, ' ').replaceAll(/ {2,}/g, ' ').trim()
 }
 
 export function textBytes(text: string): number {

@@ -1,4 +1,8 @@
-import { EmailAddress } from '@mailbox/core'
+import {
+  EmailAddress,
+  sendLimits,
+  stripControlCharacters
+} from '@mailbox/core'
 import type { Message, MessageId, ThreadId } from '@mailbox/core'
 import { Clock, Context, Effect, Layer, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
@@ -72,7 +76,7 @@ export interface ThreadQuery {
   search: string | null
 }
 
-const maxBodyBytes = 500_000
+const maxBodyBytes = sendLimits.textBytes
 const maxRfcIds = 50
 const pageSize = 50
 
@@ -211,7 +215,7 @@ function limitBytes(value: string): { isTruncated: boolean; value: string } {
 const maxHeaderLength = 998
 const maxRecipients = 200
 const maxReferences = 50
-const maxSubjectLength = 1000
+const maxSubjectLength = sendLimits.subjectLength
 
 function limitCharacters(
   value: string,
@@ -270,8 +274,7 @@ function readCursor(cursor: string): Option.Option<readonly [string, string]> {
 // dropped and every word is quoted, so operators and punctuation in the text
 // have no special meaning.
 function toSearchQuery(search: string): string | null {
-  const words = search
-    .replaceAll(/\p{Cc}/gu, ' ')
+  const words = stripControlCharacters(search, ' ')
     .split(/\s+/)
     .filter((word) => word !== '')
     .map((word) => `"${word.replaceAll('"', '""')}"`)

@@ -30,6 +30,7 @@
       "name": "@mailbox/web",
       "version": "0.0.0",
       "dependencies": {
+        "@mailbox/core": "workspace:*",
         "@mailbox/ui": "workspace:*",
         "@tanstack/react-query": "^5.108.4",
         "dompurify": "^3.5.0",

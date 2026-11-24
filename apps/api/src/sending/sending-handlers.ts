@@ -1,9 +1,14 @@
 import {
   displaySubject,
   EmailAddress,
+  encodedSizeInBytes,
   queueDraft,
+  replySubject,
   retryFailed,
-  sentSizeInBytes
+  sendLimits,
+  sentSizeInBytes,
+  stripControlCharacters,
+  tooLargeMessage
 } from '@mailbox/core'
 import type { Draft, MessageId, ThreadId } from '@mailbox/core'
 import { Effect, Option, Result, Schema, Stream } from 'effect'
@@ -33,19 +38,11 @@ import {
   cleanLine,
   contentOf,
   possibleDuplicateMessage,
-  replySubject,
   textBytes,
   toResponse
 } from './outgoing-message'
 
-const mebibyte = 1024 * 1024
-const maxAttachmentBytes = 25 * mebibyte
-const maxAttachments = 32
 const maxFilenameLength = 255
-const maxRecipients = 50
-const maxSubjectLength = 1000
-// The most the store keeps of a message text. A longer one would be cut.
-const maxTextBytes = 500_000
 
 const attachmentMissing =
   'One of the attachments could not be found. Upload it again.'
@@ -196,31 +193,33 @@ export const SendingHandlers = HttpApiBuilder.group(
         const count = to.length + cc.length
         const attachmentCount = unique(body.attachmentIds).length
 
-        if (count > maxRecipients) {
+        if (count > sendLimits.recipientCount) {
           return yield* Effect.fail(
             new Unprocessable({
-              message: `This message has ${count} recipients. The limit is ${maxRecipients}. Remove some recipients or send it in two parts.`
+              message: `This message has ${count} recipients. The limit is ${sendLimits.recipientCount}. Remove some recipients or send it in two parts.`
             })
           )
         }
 
-        if (attachmentCount > maxAttachments) {
+        if (attachmentCount > sendLimits.attachmentCount) {
           return yield* Effect.fail(
             new Unprocessable({
-              message: `This message has ${attachmentCount} attachments. The limit is ${maxAttachments}. Remove some attachments or send it in two parts.`
+              message: `This message has ${attachmentCount} attachments. The limit is ${sendLimits.attachmentCount}. Remove some attachments or send it in two parts.`
             })
           )
         }
 
-        if (body.subject.length > maxSubjectLength) {
+        if (body.subject.length > sendLimits.subjectLength) {
           return yield* Effect.fail(
             new Unprocessable({
-              message: `The subject is too long. Keep it to ${maxSubjectLength} characters or fewer.`
+              message: `The subject is too long. Keep it to ${sendLimits.subjectLength} characters or fewer.`
             })
           )
         }
 
-        if (textBytes(body.text) > maxTextBytes) {
+        // The store keeps no more of a text than this. A longer one would be
+        // cut.
+        if (textBytes(body.text) > sendLimits.textBytes) {
           return yield* Effect.fail(
             new Unprocessable({
               message:
@@ -575,11 +574,11 @@ export const SendingHandlers = HttpApiBuilder.group(
 
             // A file counts at its size as sent, base64-encoded.
             const isTooLarge = (size: number) =>
-              sentSizeInBytes(0, [size]) > maxAttachmentBytes
+              encodedSizeInBytes(size) > sendLimits.sizeInBytes
             const tooLarge = (size: number) =>
               Effect.fail(
                 new PayloadTooLarge({
-                  message: `This message is ${Math.ceil(sentSizeInBytes(0, [size]) / mebibyte)} MiB. The limit is 25 MiB. Remove an attachment or share a link instead.`
+                  message: tooLargeMessage(encodedSizeInBytes(size))
                 })
               )
 
@@ -626,7 +625,7 @@ export const SendingHandlers = HttpApiBuilder.group(
             }
 
             const filename = [
-              ...(query.filename ?? '').replaceAll(/\p{Cc}/gu, '').trim()
+              ...stripControlCharacters(query.filename ?? '').trim()
             ]
               .slice(0, maxFilenameLength)
               .join('')

@@ -1,8 +1,9 @@
 import { Option, Schema, SchemaGetter } from 'effect'
 
+import { emailPattern } from './mail-rules'
+
 const domainPattern =
   /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/
-const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export const DomainName = Schema.String.pipe(
   Schema.check(

@@ -1,8 +1,9 @@
+import { formatSize } from '@mailbox/core/mail-rules'
 import { cn } from '@mailbox/ui'
 import { Paperclip, X } from 'lucide-react'
 import { useState } from 'react'
 
-import { formatSize, largestFilesInMebibytes } from './compose-helpers'
+import { largestFilesInMebibytes } from './compose-helpers'
 import type { UploadEntry } from './use-attachments'
 
 type AttachmentPickerProps = {

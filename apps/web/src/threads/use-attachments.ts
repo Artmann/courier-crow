@@ -1,8 +1,9 @@
+import { encodedSizeInBytes } from '@mailbox/core/mail-rules'
 import { useEffect, useRef, useState } from 'react'
 
 import { uploadAttachment, type UploadFile } from '../api/actions'
 import type { Attachment } from '../api/types'
-import { attachmentLimitMessage, sentAttachmentSize } from './compose-helpers'
+import { attachmentLimitMessage } from './compose-helpers'
 
 // A file that is uploading, uploaded or failed. "attachment" is set once the
 // upload is done.
@@ -74,9 +75,9 @@ export function useAttachments({
     // Failed uploads are not part of the message. Sizes count as sent.
     const attached = entriesReference.current
       .filter((entry) => entry.error === null)
-      .reduce((sum, entry) => sum + sentAttachmentSize(entry.sizeInBytes), 0)
+      .reduce((sum, entry) => sum + encodedSizeInBytes(entry.sizeInBytes), 0)
     const added = files.reduce(
-      (sum, file) => sum + sentAttachmentSize(file.size),
+      (sum, file) => sum + encodedSizeInBytes(file.size),
       0
     )
     const message = attachmentLimitMessage(attached + added)
