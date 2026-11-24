@@ -343,6 +343,29 @@ test('a cancel between the claim and the send stops the step', async () => {
   expect((await world.enrollments()).map((row) => row.state)).toEqual(['cancelled'])
 })
 
+test('a step that would go back to scheduled is skipped when its enrolment ended meanwhile', async () => {
+  for (const kind of ['blocked', 'rate limit'] as const) {
+    const world = await setupSeries()
+    const { createdAt } = await enrolled(world)
+
+    // The app cancels while the provider is answering.
+    await world.duringSend(
+      Effect.promise(() =>
+        world.json(shop, 'DELETE', '/api/series/enrollments/onboarding-kim')
+      ).pipe(Effect.asVoid)
+    )
+    await (kind === 'blocked'
+      ? world.failWith('API key is invalid', 'blocked')
+      : world.failWith(rateLimitReason))
+    await runAt(world, createdAt + minute)
+
+    expect({ kind, steps: (await world.steps()).map((step) => step.state) }).toEqual({
+      kind,
+      steps: ['skipped', 'skipped', 'skipped']
+    })
+  }
+})
+
 test('an unsubscribe between the claim and the send stops the step and the enrolment', async () => {
   const world = await setupSeries()
   const { createdAt } = await enrolled(world)

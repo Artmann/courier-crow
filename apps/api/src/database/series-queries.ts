@@ -148,14 +148,19 @@ interface SeriesQueriesShape {
     queuedAt: string
   ) => Effect.Effect<void, Failure>
   // Puts a claimed step back to scheduled at dueAt, only while it is still
-  // this claim's. With countAttempt, one attempt more, and only while it has
-  // had fewer than maxStepAttempts. True when it moved.
+  // this claim's and its enrolment is active. With countAttempt, one attempt
+  // more, and only while it has had fewer than maxStepAttempts. True when it
+  // moved.
   rescheduleStep: (step: {
     countAttempt: boolean
     dueAt: string
     id: string
     queuedAt: string
   }) => Effect.Effect<boolean, Failure>
+  // Skips a claimed step, while it is still this claim's, when its enrolment
+  // is no longer active (a cancel or an unsubscribe came in during the
+  // send). True when it did.
+  skipStepOfEndedEnrollment: (id: string, queuedAt: string) => Effect.Effect<boolean, Failure>
   // Deletes at most `limit` step rows written at or before createdBefore
   // whose enrolment has no row: a request died before its commit point.
   // Gives how many.
@@ -361,6 +366,12 @@ export class SeriesQueries extends Context.Service<SeriesQueries, SeriesQueriesS
       const firstEnrollment = (rows: readonly EnrollmentRecord[]) =>
         Option.map(Option.fromNullishOr(rows[0]), toEnrollmentRow)
 
+      // The enrolment of the step in enrollment_steps is still active.
+      const activeEnrollment = sql`EXISTS (
+        SELECT 1 FROM enrollments
+        WHERE enrollments.id = enrollment_steps.enrollment_id AND enrollments.state = 'active'
+      )`
+
       return SeriesQueries.of({
         cancel: timed('cancel', (appName: string, key: string, endedAt: string) =>
           Effect.gen(function* () {
@@ -495,15 +506,28 @@ export class SeriesQueries extends Context.Service<SeriesQueries, SeriesQueriesS
                     attempts = attempts + 1
                   WHERE id = ${step.id} AND state = 'queued' AND queued_at = ${step.queuedAt}
                     AND attempts < ${maxStepAttempts}
+                    AND ${activeEnrollment}
                   RETURNING id
                 `
               : sql<{ id: string }>`
                   UPDATE enrollment_steps
                   SET state = 'scheduled', due_at = ${step.dueAt}, queued_at = NULL
                   WHERE id = ${step.id} AND state = 'queued' AND queued_at = ${step.queuedAt}
+                    AND ${activeEnrollment}
                   RETURNING id
                 `
             ).pipe(Effect.map((rows) => rows.length > 0))
+        ),
+
+        skipStepOfEndedEnrollment: timed(
+          'skipStepOfEndedEnrollment',
+          (id: string, queuedAt: string) =>
+            sql<{ id: string }>`
+              UPDATE enrollment_steps SET state = 'skipped'
+              WHERE id = ${id} AND state = 'queued' AND queued_at = ${queuedAt}
+                AND NOT ${activeEnrollment}
+              RETURNING id
+            `.pipe(Effect.map((rows) => rows.length > 0))
         ),
 
         deleteOrphanStepsBefore: timed(

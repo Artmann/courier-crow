@@ -286,15 +286,23 @@ export function sendDueSteps(options: {
     const record = (step: StepRow, queuedAt: string, outcome: Outcome) =>
       Effect.gen(function* () {
         switch (outcome._tag) {
-          case 'Blocked':
-            yield* queries.rescheduleStep({
+          // A step goes back only while its enrolment is active; one that
+          // was cancelled or unsubscribed during the send is skipped.
+          case 'Blocked': {
+            const isRescheduled = yield* queries.rescheduleStep({
               countAttempt: false,
               dueAt: step.dueAt,
               id: step.id,
               queuedAt
             })
+
+            if (!isRescheduled && (yield* queries.skipStepOfEndedEnrollment(step.id, queuedAt))) {
+              counts.skipped += 1
+            }
+
             yield* queries.setSeriesPause({ reason: outcome.reason, since: yield* isoNow() })
             break
+          }
           case 'Failed':
             counts.failed += 1
             yield* queries.markStepFailed(step.id, outcome.reason, false, queuedAt)
@@ -309,6 +317,8 @@ export function sendDueSteps(options: {
 
             if (isRescheduled) {
               counts.postponed += 1
+            } else if (yield* queries.skipStepOfEndedEnrollment(step.id, queuedAt)) {
+              counts.skipped += 1
             } else {
               counts.failed += 1
               yield* queries.markStepFailed(step.id, outcome.reason, false, queuedAt)
