@@ -165,17 +165,29 @@ export function buildPlan(
       )
     )
 
-    // An application created before the session cookie was set to
-    // SameSite=Lax, or changed by hand, gets the setting back.
+    // An application whose session cookie is SameSite=None or has no value
+    // gets Lax. Strict is stricter and stays. When the answer has no such
+    // field, nothing is planned: an update could not be seen to work, and
+    // every plan would show it again.
     const settings = yield* cloudflare
       .accessApplicationSettings(config.app.hostname)
       .pipe(withAccessMessage)
 
-    if (Option.isSome(settings) && settings.value.sameSiteCookie !== 'lax') {
-      changes.push({
-        _tag: 'UpdateAccessApplication',
-        applicationId: settings.value.id
-      })
+    if (Option.isSome(settings)) {
+      const cookie = settings.value.sameSiteCookie
+
+      if (
+        Option.isSome(cookie) &&
+        (cookie.value === null ||
+          cookie.value === '' ||
+          cookie.value.toLowerCase() === 'none')
+      ) {
+        changes.push({
+          _tag: 'UpdateAccessApplication',
+          applicationId: settings.value.id,
+          sameSiteCookie: cookie.value
+        })
+      }
     }
 
     const deploysApp =

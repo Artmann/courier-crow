@@ -629,8 +629,8 @@ test('prints the no-changes line and does not ask when the plan is empty', async
   expect(lines).toEqual(['No changes. Everything matches mail.config.ts.'])
 })
 
-test('sets the session cookie of an existing Access application to SameSite=Lax', async () => {
-  const { calls, layer, run } = setup({
+test('sets the session cookie of an existing Access application to SameSite=Lax and keeps its other settings', async () => {
+  const { calls, inspect, layer, run } = setup({
     api: {
       state: Option.some({
         apps: [],
@@ -645,6 +645,10 @@ test('sets the session cookie of an existing Access application to SameSite=Lax'
     },
     cloudflare: {
       accessApplicationCookies: { [hostname]: 'none' },
+      accessApplicationFields: {
+        [hostname]: { allowed_idps: ['idp-1'], session_duration: '24h' }
+      },
+      appsPolicyTokenIds: ['token-shop'],
       accessApplications: {
         [hostname]: { audience: 'audience', id: 'application-0' }
       },
@@ -666,8 +670,18 @@ test('sets the session cookie of an existing Access application to SameSite=Lax'
   expect(result.applied).toEqual(true)
   expect(calls.filter((call) => /accessapplication/i.test(call))).toEqual([
     'accessApplicationSettings mail.acme.dev',
-    'updateAccessApplication application-0 mail.acme.dev',
+    'updateAccessApplication application-0',
     'accessApplicationSettings mail.acme.dev'
   ])
   expect(again.cloudflare).toEqual([])
+  expect(inspect.applicationRecord?.(hostname)).toEqual({
+    allowed_idps: ['idp-1'],
+    id: 'application-0',
+    same_site_cookie_attribute: 'lax',
+    session_duration: '24h'
+  })
+  // The apps' policy is not part of the application update.
+  expect(
+    inspect.policies?.find((policy) => policy.name === 'Mailbox apps')?.serviceTokenIds
+  ).toEqual(['token-shop'])
 })

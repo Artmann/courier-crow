@@ -38,8 +38,9 @@ export interface AccessApplication {
 // The settings of an Access application that deploy keeps as it created them.
 export interface AccessApplicationSettings {
   id: string
-  // Null when Cloudflare has no value set.
-  sameSiteCookie: string | null
+  // None when Cloudflare's answer has no such field. Some(null) when the
+  // field is there without a value.
+  sameSiteCookie: Option.Option<string | null>
 }
 
 export interface AccessPolicy {
@@ -156,10 +157,10 @@ export interface CloudflareShape {
     CloudflareError
   >
   setCatchAll: (zone: Zone) => Effect.Effect<void, CloudflareError>
-  // Puts the settings deploy creates the application with back in place.
+  // Reads the application and sends it back with only the session cookie
+  // set to SameSite=Lax, so settings changed by hand stay.
   updateAccessApplication: (
-    application: string,
-    hostname: string
+    application: string
   ) => Effect.Effect<void, CloudflareError>
   updateAccessPolicy: (
     application: string,
@@ -181,8 +182,11 @@ export interface CloudflareFakeOptions {
   // Fails only the Access calls that read.
   accessFailure?: CloudflareError
   // The SameSite setting of an existing Access application, by hostname.
-  // Lax when not given.
-  accessApplicationCookies?: Readonly<Record<string, string | null>>
+  // Lax when not given. undefined: the field is missing from the answer.
+  accessApplicationCookies?: Readonly<Record<string, string | null | undefined>>
+  // Other fields of an existing Access application, by hostname, as if they
+  // were set by hand.
+  accessApplicationFields?: Readonly<Record<string, Record<string, unknown>>>
   // An Access application that exists already, by hostname.
   accessApplications?: Readonly<Record<string, AccessApplication>>
   accessPolicyEmails?: readonly EmailAddress[]
@@ -225,6 +229,8 @@ export interface FakePolicy extends AccessPolicy {
 // world while deploy waits for the person.
 export interface CloudflareFakeInspect {
   addMxRecord: (domain: string, host: string) => void
+  // The application object as Cloudflare would answer it.
+  applicationRecord: (hostname: string) => Record<string, unknown> | undefined
   applications: Map<string, AccessApplication>
   buckets: Set<string>
   databases: Map<string, string>
@@ -250,9 +256,32 @@ export function CloudflareFake(
   const applications = new Map<string, AccessApplication>(
     Object.entries(options.accessApplications ?? {})
   )
-  const cookies = new Map<string, string | null>(
+  const cookies = new Map<string, string | null | undefined>(
     Object.entries(options.accessApplicationCookies ?? {})
   )
+  const applicationFields = new Map<string, Record<string, unknown>>(
+    Object.entries(options.accessApplicationFields ?? {})
+  )
+
+  // What a GET of the application answers: the fields set by hand, its id
+  // and the cookie, which is missing when the options say undefined.
+  const applicationRecord = (
+    hostname: string
+  ): Record<string, unknown> | undefined => {
+    const found = applications.get(hostname)
+
+    if (found === undefined) {
+      return undefined
+    }
+
+    const cookie = cookies.has(hostname) ? cookies.get(hostname) : 'lax'
+
+    return {
+      ...applicationFields.get(hostname),
+      id: found.id,
+      ...(cookie === undefined ? {} : { same_site_cookie_attribute: cookie })
+    }
+  }
   const tokens = new Map<string, ServiceTokenSummary>(
     (options.serviceTokens ?? []).map((token) => [token.id, token])
   )
@@ -360,6 +389,7 @@ export function CloudflareFake(
 
     state.mxRecords = state.mxRecords.filter((record) => record.id !== id)
   }
+  inspect.applicationRecord = applicationRecord
   inspect.applications = applications
   inspect.buckets = buckets
   inspect.databases = databases
@@ -414,12 +444,15 @@ export function CloudflareFake(
           hostname,
           () =>
             Option.map(
-              Option.fromNullishOr(applications.get(hostname)),
-              (found) => ({
-                id: found.id,
-                sameSiteCookie: cookies.has(hostname)
-                  ? (cookies.get(hostname) ?? null)
-                  : 'lax'
+              Option.fromNullishOr(applicationRecord(hostname)),
+              (record) => ({
+                id: String(record['id']),
+                sameSiteCookie:
+                  'same_site_cookie_attribute' in record
+                    ? Option.some(
+                        record['same_site_cookie_attribute'] as string | null
+                      )
+                    : Option.none()
               })
             ),
           accessFailure
@@ -625,8 +658,17 @@ export function CloudflareFake(
           domainState(zone.domain).catchAllPointsToWorker = true
         }),
 
-      updateAccessApplication: (application, hostname) =>
-        call('updateAccessApplication', `${application} ${hostname}`, () => {
+      // Only the cookie changes; the other fields stay as they were.
+      updateAccessApplication: (application) =>
+        call('updateAccessApplication', application, () => {
+          const hostname = [...applications.entries()].find(
+            ([, found]) => found.id === application
+          )?.[0]
+
+          if (hostname === undefined) {
+            return gone()
+          }
+
           cookies.set(hostname, 'lax')
         }),
 

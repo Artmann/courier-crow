@@ -46,11 +46,9 @@ const applicationForPlan = Schema.Struct({
   domain: Schema.optional(Schema.String),
   id: Schema.String
 })
-const applicationSettings = Schema.Struct({
-  domain: Schema.optional(Schema.String),
-  id: Schema.String,
-  same_site_cookie_attribute: Schema.optional(Schema.NullOr(Schema.String))
-})
+// The whole application as Cloudflare answers it, so an update can send back
+// every field it did not mean to change.
+const applicationRecord = Schema.Record(Schema.String, Schema.Unknown)
 const organization = Schema.Struct({ auth_domain: Schema.String })
 const serviceToken = Schema.Struct({
   client_id: Schema.String,
@@ -131,22 +129,36 @@ export function accessMethods(
       exact: 'true'
     })
 
+  const readApplication = (applicationId: string) =>
+    api
+      .get(`${apps}/${segment(applicationId)}`, applicationRecord)
+      .pipe(Effect.map((page) => page.result))
+
   return {
-    // GET /accounts/:account/access/apps?domain=<hostname>&exact=true
+    // GET /accounts/:account/access/apps?domain=<hostname>&exact=true, then
+    // GET /accounts/:account/access/apps/:app for its settings.
     accessApplicationSettings: (hostname) =>
-      applicationsFor(applicationSettings, hostname).pipe(
-        Effect.map((applications) =>
-          Option.fromNullishOr(
-            applications.find((candidate) => candidate.domain === hostname)
-          ).pipe(
-            Option.map((found) => ({
-              id: found.id,
-              sameSiteCookie: found.same_site_cookie_attribute ?? null
-            }))
-          )
-        ),
-        Effect.mapError(accessError)
-      ),
+      Effect.gen(function* () {
+        const applications = yield* applicationsFor(applicationForPlan, hostname)
+        const found = applications.find(
+          (candidate) => candidate.domain === hostname
+        )
+
+        if (found === undefined) {
+          return Option.none()
+        }
+
+        const record = yield* readApplication(found.id)
+        const cookie = record['same_site_cookie_attribute']
+
+        return Option.some({
+          id: found.id,
+          sameSiteCookie:
+            cookie === undefined
+              ? Option.none()
+              : Option.some(typeof cookie === 'string' ? cookie : null)
+        })
+      }).pipe(Effect.mapError(accessError)),
 
     // GET /accounts/:account/access/apps/:app/policies
     accessPolicies: (applicationId) =>
@@ -320,17 +332,20 @@ export function accessMethods(
           Effect.mapError(tokensError)
         ),
 
-    // PUT /accounts/:account/access/apps/:app. The API has no partial update,
-    // so the whole body deploy creates the application with is sent again.
-    updateAccessApplication: (applicationId, hostname) =>
-      api
-        .write(
+    // GET, then PUT /accounts/:account/access/apps/:app. The API has no
+    // partial update, so the application is read and sent back whole, with
+    // only the session cookie changed. Settings changed by hand stay.
+    updateAccessApplication: (applicationId) =>
+      Effect.gen(function* () {
+        const record = yield* readApplication(applicationId)
+
+        yield* api.write(
           'PUT',
           `${apps}/${segment(applicationId)}`,
-          applicationBody(hostname),
+          { ...record, same_site_cookie_attribute: 'lax' },
           Schema.Unknown
         )
-        .pipe(Effect.asVoid, Effect.mapError(accessError)),
+      }).pipe(Effect.mapError(accessError)),
 
     // PUT /accounts/:account/access/apps/:app/policies/:policy
     updateAccessPolicy: (applicationId, policy, input) =>

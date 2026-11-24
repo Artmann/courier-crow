@@ -558,8 +558,7 @@ export function deploy(
 
             case 'UpdateAccessApplication':
               return yield* cloudflare.updateAccessApplication(
-                change.applicationId,
-                hostname
+                change.applicationId
               )
 
             case 'UpdateAccessPolicy':

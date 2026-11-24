@@ -174,7 +174,16 @@ test('renders a change to the Access application settings with the access change
         app: 'unchanged',
         cloudflare: [
           { _tag: 'UpdateAccessPolicy', add: [sam], remove: [] },
-          { _tag: 'UpdateAccessApplication', applicationId: 'application-0' }
+          {
+            _tag: 'UpdateAccessApplication',
+            applicationId: 'application-0',
+            sameSiteCookie: 'none'
+          },
+          {
+            _tag: 'UpdateAccessApplication',
+            applicationId: 'application-1',
+            sameSiteCookie: null
+          }
         ],
         appsWithoutCredentials: [],
         currentPeople: [],
@@ -187,7 +196,8 @@ test('renders a change to the Access application settings with the access change
     [
       'Access to the app',
       '  + allow sam@example.com',
-      '  ~ update Access application settings'
+      '  ~ set the Access sign-in cookie to SameSite=Lax (now none)',
+      '  ~ set the Access sign-in cookie to SameSite=Lax (now not set)'
     ].join('\n')
   )
 })

@@ -212,21 +212,26 @@ test('finds the Access application of the hostname with its audience', async () 
   ).toEqual(Option.some({ audience: 'audience-1', id: 'app-1' }))
 })
 
-test('reads the session cookie setting of the Access application of the hostname', async () => {
+test('reads the session cookie setting of the Access application of the hostname by its id', async () => {
   const layer = cloudflareWith({
     'GET /accounts/acct/access/apps': {
       body: {
         result: [
           { aud: 'other', domain: 'other.acme.dev', id: 'app-0' },
           { aud: 'audience-1', domain: 'mail.acme.dev', id: 'app-1' },
-          {
-            aud: 'audience-2',
-            domain: 'lax.acme.dev',
-            id: 'app-2',
-            same_site_cookie_attribute: 'lax'
-          }
+          { aud: 'audience-2', domain: 'lax.acme.dev', id: 'app-2' },
+          { aud: 'audience-3', domain: 'bare.acme.dev', id: 'app-3' }
         ]
       }
+    },
+    'GET /accounts/acct/access/apps/app-1': {
+      body: { result: { id: 'app-1', same_site_cookie_attribute: null } }
+    },
+    'GET /accounts/acct/access/apps/app-2': {
+      body: { result: { id: 'app-2', same_site_cookie_attribute: 'lax' } }
+    },
+    'GET /accounts/acct/access/apps/app-3': {
+      body: { result: { id: 'app-3' } }
     }
   })
   const settings = (hostname: string) =>
@@ -235,43 +240,43 @@ test('reads the session cookie setting of the Access application of the hostname
   expect([
     await settings('mail.acme.dev'),
     await settings('lax.acme.dev'),
+    await settings('bare.acme.dev'),
     await settings('none.acme.dev')
   ]).toEqual([
-    Option.some({ id: 'app-1', sameSiteCookie: null }),
-    Option.some({ id: 'app-2', sameSiteCookie: 'lax' }),
+    Option.some({ id: 'app-1', sameSiteCookie: Option.some(null) }),
+    Option.some({ id: 'app-2', sameSiteCookie: Option.some('lax') }),
+    Option.some({ id: 'app-3', sameSiteCookie: Option.none() }),
     Option.none()
   ])
 })
 
-test('updates an Access application with the settings deploy creates it with', async () => {
+test('sets the cookie of an Access application to Lax and sends back everything else as it was read', async () => {
   const sent: Sent[] = []
+  const stored = {
+    allowed_idps: ['idp-1'],
+    aud: 'audience-1',
+    domain: 'mail.acme.dev',
+    id: 'app-1',
+    name: 'Mail (renamed by hand)',
+    same_site_cookie_attribute: 'none',
+    session_duration: '24h',
+    type: 'self_hosted'
+  }
   const layer = cloudflareWith(
     {
-      'PUT /accounts/acct/access/apps/app-1': {
-        body: { result: { aud: 'audience-1', domain: 'mail.acme.dev', id: 'app-1' } }
-      }
+      'GET /accounts/acct/access/apps/app-1': { body: { result: stored } },
+      'PUT /accounts/acct/access/apps/app-1': { body: { result: stored } }
     },
     sent
   )
 
-  await use(layer, (cloudflare) =>
-    cloudflare.updateAccessApplication('app-1', 'mail.acme.dev')
-  )
+  await use(layer, (cloudflare) => cloudflare.updateAccessApplication('app-1'))
 
-  expect(sent).toEqual([
-    {
-      body: {
-        domain: 'mail.acme.dev',
-        name: 'Mailbox',
-        same_site_cookie_attribute: 'lax',
-        session_duration: '720h',
-        type: 'self_hosted'
-      },
-      method: 'PUT',
-      path: '/accounts/acct/access/apps/app-1',
-      query: ''
-    }
+  expect(sent.map((request) => [request.method, request.path])).toEqual([
+    ['GET', '/accounts/acct/access/apps/app-1'],
+    ['PUT', '/accounts/acct/access/apps/app-1']
   ])
+  expect(sent[1]?.body).toEqual({ ...stored, same_site_cookie_attribute: 'lax' })
 })
 
 test('says what is missing when Access is forbidden', async () => {

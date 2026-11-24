@@ -131,8 +131,8 @@ test('plans to use what exists and to replace a foreign Worker', async () => {
   ])
 })
 
-test('plans to set the session cookie of an existing Access application to SameSite=Lax', async () => {
-  const withCookie = (cookie: string | null) =>
+test('plans SameSite=Lax only for a cookie that is none or empty, never over strict or a missing field', async () => {
+  const withCookie = (cookie: string | null | undefined) =>
     plan(
       {
         ...settledCloudflare,
@@ -145,12 +145,22 @@ test('plans to set the session cookie of an existing Access application to SameS
     )
 
   expect((await withCookie(null)).cloudflare).toEqual([
-    { _tag: 'UpdateAccessApplication', applicationId: 'application-0' }
+    {
+      _tag: 'UpdateAccessApplication',
+      applicationId: 'application-0',
+      sameSiteCookie: null
+    }
   ])
   expect((await withCookie('none')).cloudflare).toEqual([
-    { _tag: 'UpdateAccessApplication', applicationId: 'application-0' }
+    {
+      _tag: 'UpdateAccessApplication',
+      applicationId: 'application-0',
+      sameSiteCookie: 'none'
+    }
   ])
   expect((await withCookie('lax')).cloudflare).toEqual([])
+  expect((await withCookie('strict')).cloudflare).toEqual([])
+  expect((await withCookie(undefined)).cloudflare).toEqual([])
 })
 
 const foreignWorker =

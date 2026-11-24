@@ -266,7 +266,13 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
           ...change.remove.map((email) => `- stop allowing ${email}`)
         ]
       : change._tag === 'UpdateAccessApplication'
-        ? ['~ update Access application settings']
+        ? [
+            `~ set the Access sign-in cookie to SameSite=Lax (now ${
+              change.sameSiteCookie === null || change.sameSiteCookie === ''
+                ? 'not set'
+                : change.sameSiteCookie
+            })`
+          ]
         : []
   )
 
