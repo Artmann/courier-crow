@@ -29,6 +29,10 @@ const decodeSeries = Schema.decodeUnknownSync(AppSeriesSettings)
 
 type Failure = DatabaseTimeout | SqlError
 
+// How often a step is put back for a reason that may pass (the provider's
+// rate limit, a step that could not be prepared) before it fails.
+export const maxStepAttempts = 5
+
 export type EnrollmentState = 'active' | 'cancelled' | 'finished' | 'unsubscribed'
 export type StepState = 'failed' | 'queued' | 'scheduled' | 'sent' | 'skipped'
 
@@ -139,15 +143,22 @@ interface SeriesQueriesShape {
     sentAt: string,
     queuedAt: string
   ) => Effect.Effect<void, Failure>
-  // A rate-limited step goes back to scheduled at dueAt, one attempt more,
-  // only while it is this claim's and has had fewer than maxAttempts. True
-  // when it moved.
-  postponeStep: (
-    id: string,
-    dueAt: string,
-    queuedAt: string,
-    maxAttempts: number
-  ) => Effect.Effect<boolean, Failure>
+  // Puts a claimed step back to scheduled at dueAt, only while it is still
+  // this claim's. With countAttempt, one attempt more, and only while it has
+  // had fewer than maxStepAttempts. True when it moved.
+  rescheduleStep: (step: {
+    countAttempt: boolean
+    dueAt: string
+    id: string
+    queuedAt: string
+  }) => Effect.Effect<boolean, Failure>
+  // Why series are paused, and since when; none when they are not.
+  seriesPause: () => Effect.Effect<Option.Option<{ reason: string; since: string }>, Failure>
+  // Records why the scheduler stopped (no key, a refused key or domain), or
+  // clears it with null.
+  setSeriesPause: (
+    pause: { reason: string; since: string } | null
+  ) => Effect.Effect<void, Failure>
   skipStep: (id: string, queuedAt: string) => Effect.Effect<void, Failure>
   // Suppresses the address for the app's series (a suppression that is there
   // keeps its date), then its active enrolments of the app become
@@ -435,17 +446,62 @@ export class SeriesQueries extends Context.Service<SeriesQueries, SeriesQueriesS
             `.pipe(Effect.asVoid)
         ),
 
-        postponeStep: timed(
-          'postponeStep',
-          (id: string, dueAt: string, queuedAt: string, maxAttempts: number) =>
-            sql<{ id: string }>`
-              UPDATE enrollment_steps
-              SET state = 'scheduled', due_at = ${dueAt}, queued_at = NULL,
-                attempts = attempts + 1
-              WHERE id = ${id} AND state = 'queued' AND queued_at = ${queuedAt}
-                AND attempts < ${maxAttempts}
-              RETURNING id
-            `.pipe(Effect.map((rows) => rows.length > 0))
+        rescheduleStep: timed(
+          'rescheduleStep',
+          (step: { countAttempt: boolean; dueAt: string; id: string; queuedAt: string }) =>
+            (step.countAttempt
+              ? sql<{ id: string }>`
+                  UPDATE enrollment_steps
+                  SET state = 'scheduled', due_at = ${step.dueAt}, queued_at = NULL,
+                    attempts = attempts + 1
+                  WHERE id = ${step.id} AND state = 'queued' AND queued_at = ${step.queuedAt}
+                    AND attempts < ${maxStepAttempts}
+                  RETURNING id
+                `
+              : sql<{ id: string }>`
+                  UPDATE enrollment_steps
+                  SET state = 'scheduled', due_at = ${step.dueAt}, queued_at = NULL
+                  WHERE id = ${step.id} AND state = 'queued' AND queued_at = ${step.queuedAt}
+                  RETURNING id
+                `
+            ).pipe(Effect.map((rows) => rows.length > 0))
+        ),
+
+        seriesPause: timed('seriesPause', () =>
+          sql<{ name: string; value: string }>`
+            SELECT name, value FROM deployment_settings
+            WHERE name IN ('series_blocked_reason', 'series_blocked_at')
+          `.pipe(
+            Effect.map((rows) => {
+              const reason = rows.find((row) => row.name === 'series_blocked_reason')?.value
+              const since = rows.find((row) => row.name === 'series_blocked_at')?.value
+
+              return reason === undefined || since === undefined
+                ? Option.none()
+                : Option.some({ reason, since })
+            })
+          )
+        ),
+
+        setSeriesPause: timed('setSeriesPause', (pause: { reason: string; since: string } | null) =>
+          pause === null
+            ? sql`
+                DELETE FROM deployment_settings
+                WHERE name IN ('series_blocked_reason', 'series_blocked_at')
+              `.pipe(Effect.asVoid)
+            : Effect.gen(function* () {
+                yield* sql`
+                  INSERT INTO deployment_settings (name, value)
+                  VALUES ('series_blocked_reason', ${pause.reason})
+                  ON CONFLICT (name) DO UPDATE SET value = excluded.value
+                `
+                // The first time it stopped for this reason is kept.
+                yield* sql`
+                  INSERT INTO deployment_settings (name, value)
+                  VALUES ('series_blocked_at', ${pause.since})
+                  ON CONFLICT (name) DO NOTHING
+                `
+              })
         ),
 
         skipStep: timed('skipStep', (id: string, queuedAt: string) =>

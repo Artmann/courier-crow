@@ -18,11 +18,22 @@ export function SeriesList({ name }: { name: string }) {
   }, [fetchNextPage])
 
   const rows = enrollments.data?.pages.flatMap((page) => page.enrollments) ?? []
+  const pause = enrollments.data?.pages[0]?.pause ?? null
   const label = `Series of ${name}`
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <h2 className="sr-only">{label}</h2>
+
+      {pause === null ? null : (
+        <p
+          aria-label="Series are paused"
+          className="m-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm wrap-anywhere text-amber-900 md:mx-6 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100"
+          role="status"
+        >
+          Series are paused: {pause.reason}. Nothing is lost; steps go out when this is fixed.
+        </p>
+      )}
 
       {enrollments.isPending ? <LoadingRows /> : null}
 

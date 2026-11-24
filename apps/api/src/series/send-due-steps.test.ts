@@ -4,19 +4,26 @@ import { TestClock } from 'effect/testing'
 
 import { SeriesQueries } from '../database/series-queries'
 import { dailyLimitReason, rateLimitReason } from '../sending/mail-sender'
-import { onboarding, setupSeries, shop } from '../testing/series-world'
+import { RawMailStore, StorageError } from '../storage/raw-mail-store'
+import { chris, onboarding, setupSeries, shop } from '../testing/series-world'
 import { sendDueSteps } from './send-due-steps'
+import { SeriesSenderMissing } from './series-sender'
 
 const minute = 60_000
 const day = 24 * 60 * minute
 
 type World = Awaited<ReturnType<typeof setupSeries>>
 
-// Runs the scheduler at a time after the enrolment.
+// Runs the scheduler at a time after the enrolment. failingKeys: store keys
+// whose reads fail. withoutKey: the deployment has no RESEND_API_KEY.
 function runAt(
   world: World,
   time: number,
-  options: { afterClaim?: Effect.Effect<void> } = {}
+  options: {
+    afterClaim?: Effect.Effect<void>
+    failingKeys?: (key: string) => boolean
+    withoutKey?: boolean
+  } = {}
 ) {
   return world.run(
     Effect.gen(function* () {
@@ -25,6 +32,26 @@ function runAt(
       return yield* sendDueSteps({ hostname: 'mail.acme.dev', pauseBetweenSends: 0 })
     }).pipe(
       Effect.provide(TestClock.layer()),
+      options.withoutKey === true ? Effect.provide(SeriesSenderMissing) : (effect) => effect,
+      Effect.provide(
+        Layer.effect(
+          RawMailStore,
+          Effect.gen(function* () {
+            const store = yield* RawMailStore
+            const failing = options.failingKeys
+
+            return failing === undefined
+              ? store
+              : RawMailStore.of({
+                  ...store,
+                  get: (key) =>
+                    failing(key)
+                      ? Effect.fail(new StorageError({ message: 'The bucket is down.' }))
+                      : store.get(key)
+                })
+          })
+        )
+      ),
       Effect.provide(
         Layer.effect(
           SeriesQueries,
@@ -424,6 +451,117 @@ test('one run sends at most 100 steps; the next run sends the rest', async () =>
   expect(await runAt(world, createdAt + minute)).toEqual({ failed: 0, postponed: 0, sent: 100, skipped: 0 })
   expect(await runAt(world, createdAt + minute)).toEqual({ failed: 0, postponed: 0, sent: 1, skipped: 0 })
   expect((await tokenOf(world)).length).toEqual(101)
+})
+
+async function firstSteps(world: World) {
+  return world.sql(
+    (client) => client<{ attempts: number; due_at: string; key: string; state: string }>`
+      SELECT enrollments.key AS key, enrollment_steps.state AS state,
+        enrollment_steps.due_at AS due_at, enrollment_steps.attempts AS attempts
+      FROM enrollment_steps JOIN enrollments ON enrollments.id = enrollment_steps.enrollment_id
+      WHERE enrollment_steps.position = 1 ORDER BY enrollments.key
+    `
+  )
+}
+
+// Two enrolments, one after the other, so a-kim's first step is due first.
+async function two(world: World) {
+  const kim = await enrolled(world, { ...onboarding, key: 'a-kim' })
+
+  await new Promise((resolve) => setTimeout(resolve, 5))
+
+  return [kim, await enrolled(world, { ...onboarding, key: 'b-lee', to: 'lee@example.com' })] as const
+}
+
+async function pause(world: World) {
+  const answer = await world.json(chris, 'GET', '/api/apps/shop/enrollments')
+
+  return answer.body.pause
+}
+
+test('without a provider key a run claims nothing and says series are paused', async () => {
+  const world = await setupSeries()
+  const [kim] = await two(world)
+
+  expect(await runAt(world, kim.createdAt + minute, { withoutKey: true })).toEqual({
+    failed: 0,
+    postponed: 0,
+    sent: 0,
+    skipped: 0
+  })
+  expect((await firstSteps(world)).map((step) => [step.state, step.attempts])).toEqual([
+    ['scheduled', 0],
+    ['scheduled', 0]
+  ])
+  expect(await pause(world)).toEqual({ reason: 'RESEND_API_KEY is missing', since: expect.any(String) })
+})
+
+test('a refused key puts the step back as it was, stops the run, and pauses series until a send works', async () => {
+  const world = await setupSeries()
+  const [kim] = await two(world)
+  const before = await firstSteps(world)
+
+  await world.failWith('API key is invalid', 'blocked')
+  expect(await runAt(world, kim.createdAt + minute)).toEqual({
+    failed: 0,
+    postponed: 0,
+    sent: 0,
+    skipped: 0
+  })
+  // Both untouched: the first went back with its due time, the second was
+  // not claimed.
+  expect(await firstSteps(world)).toEqual(before)
+  expect(await pause(world)).toEqual({ reason: 'API key is invalid', since: expect.any(String) })
+
+  await world.failWith(null)
+  expect((await runAt(world, kim.createdAt + 2 * minute)).sent).toEqual(2)
+  expect(await pause(world)).toEqual(null)
+})
+
+test('after an uncertain outcome the run records it and stops', async () => {
+  const world = await setupSeries()
+  const [kim] = await two(world)
+
+  await world.failWith('Resend answered with status 500', 'uncertain')
+
+  expect(await runAt(world, kim.createdAt + minute)).toEqual({
+    failed: 1,
+    postponed: 0,
+    sent: 0,
+    skipped: 0
+  })
+  expect((await firstSteps(world)).map((step) => step.state)).toEqual(['failed', 'scheduled'])
+})
+
+test('a step whose bodies cannot be read goes back 15 minutes later and the others are sent; after 5 tries it fails', async () => {
+  const world = await setupSeries()
+  const [kim, lee] = await two(world)
+  const failing = (key: string) => key.includes(kim.id)
+
+  expect(await runAt(world, kim.createdAt + minute, { failingKeys: failing })).toEqual({
+    failed: 0,
+    postponed: 1,
+    sent: 1,
+    skipped: 0
+  })
+  expect(await firstSteps(world)).toEqual([
+    {
+      attempts: 1,
+      due_at: new Date(kim.createdAt + 16 * minute).toISOString(),
+      key: 'a-kim',
+      state: 'scheduled'
+    },
+    expect.objectContaining({ key: 'b-lee', state: 'sent' })
+  ])
+
+  for (let attempt = 1; attempt < 6; attempt++) {
+    await runAt(world, kim.createdAt + minute + attempt * 15 * minute, { failingKeys: failing })
+  }
+
+  expect((await world.steps()).find((step) => step.enrollment_id === kim.id)).toEqual(
+    expect.objectContaining({ failure_reason: 'could not be prepared', outcome_uncertain: 0, state: 'failed' })
+  )
+  expect(lee.id).not.toEqual(kim.id)
 })
 
 test('one token per app and address, used by every series mail to it', async () => {

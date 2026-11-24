@@ -175,6 +175,22 @@ describe('Series', () => {
     expect(screen.getByTestId('location').textContent).toEqual('/apps/shop/series/kim')
   })
 
+  it('says when series are paused and that nothing is lost', async () => {
+    mockFetch(() =>
+      jsonResponse({
+        enrollments: [enrollment('kim')],
+        nextCursor: null,
+        pause: { reason: 'API key is invalid', since: '2020-03-01T10:42:00Z' }
+      })
+    )
+
+    renderApp('/apps/shop/series')
+
+    expect((await screen.findByRole('status', { name: 'Series are paused' })).textContent).toEqual(
+      'Series are paused: API key is invalid. Nothing is lost; steps go out when this is fixed.'
+    )
+  })
+
   it('says when there are no enrolments', async () => {
     mockFetch(() => jsonResponse({ enrollments: [], nextCursor: null }))
 

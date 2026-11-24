@@ -94,7 +94,9 @@ async function outcomeOf(
     })
   }
 
+  // 401 and 403 are about the key or the domain, not this mail.
   return new SendFailed({
+    ...(response.status === 401 || response.status === 403 ? { isAccountProblem: true } : {}),
     reason:
       message === undefined || message.trim() === ''
         ? `Resend refused the mail (status ${response.status})`

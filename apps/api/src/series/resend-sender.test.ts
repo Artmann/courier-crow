@@ -58,9 +58,15 @@ function send(fetcher: Fetcher, outgoing: OutgoingMail = mail) {
   )
 }
 
-function failure(result: Result.Result<unknown, { _tag: string; reason: string }>) {
+function failure(
+  result: Result.Result<unknown, { _tag: string; isAccountProblem?: boolean | undefined; reason: string }>
+) {
   return Result.isFailure(result)
-    ? { _tag: result.failure._tag, reason: result.failure.reason }
+    ? {
+        _tag: result.failure._tag,
+        ...(result.failure.isAccountProblem === true ? { isAccountProblem: true } : {}),
+        reason: result.failure.reason
+      }
     : 'succeeded'
 }
 
@@ -125,9 +131,13 @@ describe('MailSenderResend', () => {
     [
       403,
       { message: 'The acme.dev domain is not verified.', name: 'validation_error', statusCode: 403 },
-      { _tag: 'SendFailed', reason: 'The acme.dev domain is not verified.' }
+      { _tag: 'SendFailed', isAccountProblem: true, reason: 'The acme.dev domain is not verified.' }
     ],
-    [401, 'not json', { _tag: 'SendFailed', reason: 'Resend refused the mail (status 401)' }],
+    [
+      401,
+      'not json',
+      { _tag: 'SendFailed', isAccountProblem: true, reason: 'Resend refused the mail (status 401)' }
+    ],
     [
       429,
       { message: 'Too many requests.', name: 'rate_limit_exceeded', statusCode: 429 },

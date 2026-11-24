@@ -126,7 +126,8 @@ export const AppSeriesHandlers = HttpApiBuilder.group(
                 state: enrollment.state,
                 to: enrollment.to
               })),
-              nextCursor: page.nextCursor
+              nextCursor: page.nextCursor,
+              pause: Option.getOrNull(yield* queries.seriesPause())
             }
           })
         ),

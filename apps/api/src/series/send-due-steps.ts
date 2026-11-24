@@ -4,6 +4,7 @@ import { Clock, Duration, Effect, Option } from 'effect'
 import { SeriesQueries } from '../database/series-queries'
 import type { StepRow } from '../database/series-queries'
 import { dailyLimitReason, rateLimitReason } from '../sending/mail-sender'
+import type { OutgoingMail } from '../sending/mail-sender'
 import { withBrackets } from '../sending/outgoing-message'
 import { RawMailStore } from '../storage/raw-mail-store'
 import { stepBodyKeys, stuckStepReason } from './enrollment'
@@ -14,25 +15,37 @@ import {
   withTextFooter
 } from './footer'
 import { monthlyLimitReason } from './resend-sender'
-import { SeriesSender } from './series-sender'
+import { missingKeyReason, SeriesSender } from './series-sender'
 
 // The most steps one run sends. A run every 5 minutes that leaves some
 // behind sends them in the next one.
 const maxStepsPerRun = 100
 
-// A step the provider refused with a 429 (its rate limit or a quota) goes
-// back to scheduled this much later, at most this many times. Then it fails.
-// No other failure is tried again.
-export const rateLimitDelayMilliseconds = 15 * 60_000
-export const maxRateLimitAttempts = 5
+// A step that may go out later (the provider's 429, or a step that could not
+// be prepared) goes back to scheduled this much later, at most
+// maxStepAttempts times (series-queries.ts). Then it fails.
+export const retryDelayMilliseconds = 15 * 60_000
+
+// The reason a step that could not be prepared fails with in the end.
+export const notPreparedReason = 'could not be prepared'
+
+// Reading one stored body may take this long.
+const readTimeout = '20 seconds'
 
 const rateLimitReasons = new Set<string>([dailyLimitReason, monthlyLimitReason, rateLimitReason])
 
+// What came of one claimed step.
+// Blocked: the provider account is the problem (no key, a refused key or
+// domain). The step goes back as it was, series are paused, the run stops.
+// Retry: it may go out later; it goes back 15 minutes later, counted.
+// Uncertain: recorded as failed and uncertain, and the run stops.
 type Outcome =
-  | { _tag: 'Failed'; isOutcomeUncertain: boolean; reason: string }
-  | { _tag: 'RateLimited'; reason: string }
+  | { _tag: 'Blocked'; reason: string }
+  | { _tag: 'Failed'; reason: string }
+  | { _tag: 'Retry'; reason: string }
   | { _tag: 'Sent'; providerMessageId: string }
   | { _tag: 'Skipped' }
+  | { _tag: 'Uncertain'; reason: string }
 
 const base32Alphabet = 'abcdefghijklmnopqrstuvwxyz234567'
 
@@ -63,8 +76,8 @@ export function newUnsubscribeToken(): string {
   return token
 }
 
-function readText(stream: ReadableStream): Effect.Effect<string> {
-  return Effect.promise(() => new Response(stream).text())
+function readText(stream: ReadableStream): Effect.Effect<string, unknown> {
+  return Effect.tryPromise(() => new Response(stream).text()).pipe(Effect.timeout(readTimeout))
 }
 
 // Run by the Cron Trigger every 5 minutes. Each due step is claimed with one
@@ -100,87 +113,111 @@ export function sendDueSteps(options: {
       yield* queries.finishIfDone(enrollmentId, yield* isoNow())
     }
 
+    // Without a key nothing could be sent: nothing is claimed, and nothing
+    // of the backlog is used up.
+    if (!sender.isReady) {
+      yield* queries.setSeriesPause({ reason: missingKeyReason, since: yield* isoNow() })
+
+      return counts
+    }
+
     const due = yield* queries.dueSteps(new Date(now).toISOString(), maxStepsPerRun)
 
-    // What came of one claimed step. Nothing is sent unless the enrolment is
-    // still active, the address is not suppressed, and the app still has
-    // series settings.
+    // Everything before the provider call: the enrolment, the app, the
+    // bodies and the token. A failure here (storage, database, a defect)
+    // means nothing went out, so the step may be tried again later.
+    const prepare = (step: StepRow) =>
+      Effect.gen(function* () {
+        const enrollment = yield* queries.findEnrollmentById(step.enrollmentId)
+
+        if (Option.isNone(enrollment) || enrollment.value.state !== 'active') {
+          return { _tag: 'Skipped' } satisfies Outcome
+        }
+
+        const { appName, domain, to } = enrollment.value
+
+        if (yield* queries.isSuppressed(appName, to)) {
+          yield* queries.unsubscribe(appName, to, yield* isoNow())
+
+          return { _tag: 'Skipped' } satisfies Outcome
+        }
+
+        const app = yield* queries.findSeriesApp(appName)
+        const series = Option.isSome(app) ? app.value.series : null
+
+        if (series === null) {
+          return {
+            _tag: 'Failed',
+            reason: `${appName} is no longer set up for series`
+          } satisfies Outcome
+        }
+
+        const keys = stepBodyKeys(domain, step.enrollmentId, step.position)
+        const html = yield* store.get(keys.html).pipe(Effect.timeout(readTimeout))
+        const text = yield* store.get(keys.text).pipe(Effect.timeout(readTimeout))
+
+        if (Option.isNone(html) || Option.isNone(text)) {
+          return {
+            _tag: 'Failed',
+            reason: 'the content of this mail is no longer stored'
+          } satisfies Outcome
+        }
+
+        const htmlBody = yield* readText(html.value)
+        const textBody = yield* readText(text.value)
+        const appDomain = Option.isSome(app) ? app.value.domain : domain
+        const token = yield* queries.ensureToken(
+          appName,
+          to,
+          newUnsubscribeToken(),
+          yield* isoNow()
+        )
+        const url = unsubscribeUrl(options.hostname, token)
+        const mail: OutgoingMail = {
+          attachments: [],
+          cc: [],
+          from: { address: series.from, name: '' },
+          headers: unsubscribeHeaders(options.hostname, appDomain, token),
+          ...(htmlBody === ''
+            ? {}
+            : { html: withHtmlFooter(htmlBody, series.postalAddress, url) }),
+          inReplyTo: null,
+          references: [],
+          subject: step.subject,
+          text: withTextFooter(textBody, series.postalAddress, url),
+          to: [to]
+        }
+
+        return { _tag: 'Prepared', mail } as const
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning('A series step could not be prepared.', { cause, id: step.id }).pipe(
+            Effect.as<Outcome>({ _tag: 'Retry', reason: notPreparedReason })
+          )
+        )
+      )
+
+    // Only the call to the provider can be interrupted; then the outcome is
+    // uncertain.
     const deliver = (step: StepRow) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          const enrollment = yield* queries.findEnrollmentById(step.enrollmentId)
+          const prepared = yield* prepare(step)
 
-          if (Option.isNone(enrollment) || enrollment.value.state !== 'active') {
-            return { _tag: 'Skipped' } satisfies Outcome
+          if (prepared._tag !== 'Prepared') {
+            return prepared
           }
 
-          const { appName, domain, to } = enrollment.value
-
-          if (yield* queries.isSuppressed(appName, to)) {
-            yield* queries.unsubscribe(appName, to, yield* isoNow())
-
-            return { _tag: 'Skipped' } satisfies Outcome
-          }
-
-          const app = yield* queries.findSeriesApp(appName)
-          const series = Option.isSome(app) ? app.value.series : null
-
-          if (series === null) {
-            return {
-              _tag: 'Failed',
-              isOutcomeUncertain: false,
-              reason: `${appName} is no longer set up for series`
-            } satisfies Outcome
-          }
-
-          const keys = stepBodyKeys(domain, step.enrollmentId, step.position)
-          const html = yield* store.get(keys.html)
-          const text = yield* store.get(keys.text)
-
-          if (Option.isNone(html) || Option.isNone(text)) {
-            return {
-              _tag: 'Failed',
-              isOutcomeUncertain: false,
-              reason: 'the content of this mail is no longer stored'
-            } satisfies Outcome
-          }
-
-          const htmlBody = yield* readText(html.value)
-          const textBody = yield* readText(text.value)
-          const appDomain = Option.isSome(app) ? app.value.domain : domain
-          const token = yield* queries.ensureToken(
-            appName,
-            to,
-            newUnsubscribeToken(),
-            yield* isoNow()
-          )
-          const url = unsubscribeUrl(options.hostname, token)
-
-          return yield* restore(
-            sender.send({
-              attachments: [],
-              cc: [],
-              from: { address: series.from, name: '' },
-              headers: unsubscribeHeaders(options.hostname, appDomain, token),
-              ...(htmlBody === ''
-                ? {}
-                : { html: withHtmlFooter(htmlBody, series.postalAddress, url) }),
-              inReplyTo: null,
-              references: [],
-              subject: step.subject,
-              text: withTextFooter(textBody, series.postalAddress, url),
-              to: [to]
-            })
-          ).pipe(
+          return yield* restore(sender.send(prepared.mail)).pipe(
             Effect.match({
               onFailure: (failure): Outcome =>
-                failure._tag === 'SendFailed' && rateLimitReasons.has(failure.reason)
-                  ? { _tag: 'RateLimited', reason: failure.reason }
-                  : {
-                      _tag: 'Failed',
-                      isOutcomeUncertain: failure._tag === 'SendUncertain',
-                      reason: failure.reason
-                    },
+                failure._tag === 'SendUncertain'
+                  ? { _tag: 'Uncertain', reason: failure.reason }
+                  : failure.isAccountProblem === true
+                    ? { _tag: 'Blocked', reason: failure.reason }
+                    : rateLimitReasons.has(failure.reason)
+                      ? { _tag: 'Retry', reason: failure.reason }
+                      : { _tag: 'Failed', reason: failure.reason },
               onSuccess: (sent): Outcome => ({
                 _tag: 'Sent',
                 providerMessageId: sent.providerMessageId
@@ -188,8 +225,7 @@ export function sendDueSteps(options: {
             }),
             Effect.catchCause(() =>
               Effect.succeed<Outcome>({
-                _tag: 'Failed',
-                isOutcomeUncertain: true,
+                _tag: 'Uncertain',
                 reason: 'the run ended before the mail service answered'
               })
             )
@@ -200,24 +236,28 @@ export function sendDueSteps(options: {
     const record = (step: StepRow, queuedAt: string, outcome: Outcome) =>
       Effect.gen(function* () {
         switch (outcome._tag) {
+          case 'Blocked':
+            yield* queries.rescheduleStep({
+              countAttempt: false,
+              dueAt: step.dueAt,
+              id: step.id,
+              queuedAt
+            })
+            yield* queries.setSeriesPause({ reason: outcome.reason, since: yield* isoNow() })
+            break
           case 'Failed':
             counts.failed += 1
-            yield* queries.markStepFailed(
-              step.id,
-              outcome.reason,
-              outcome.isOutcomeUncertain,
-              queuedAt
-            )
+            yield* queries.markStepFailed(step.id, outcome.reason, false, queuedAt)
             break
-          case 'RateLimited': {
-            const isPostponed = yield* queries.postponeStep(
-              step.id,
-              new Date((yield* Clock.currentTimeMillis) + rateLimitDelayMilliseconds).toISOString(),
-              queuedAt,
-              maxRateLimitAttempts
-            )
+          case 'Retry': {
+            const isRescheduled = yield* queries.rescheduleStep({
+              countAttempt: true,
+              dueAt: new Date((yield* Clock.currentTimeMillis) + retryDelayMilliseconds).toISOString(),
+              id: step.id,
+              queuedAt
+            })
 
-            if (isPostponed) {
+            if (isRescheduled) {
               counts.postponed += 1
             } else {
               counts.failed += 1
@@ -234,10 +274,15 @@ export function sendDueSteps(options: {
               yield* isoNow(),
               queuedAt
             )
+            yield* queries.setSeriesPause(null)
             break
           case 'Skipped':
             counts.skipped += 1
             yield* queries.skipStep(step.id, queuedAt)
+            break
+          case 'Uncertain':
+            counts.failed += 1
+            yield* queries.markStepFailed(step.id, outcome.reason, true, queuedAt)
             break
         }
 
@@ -263,6 +308,12 @@ export function sendDueSteps(options: {
 
       hasSent = hasSent || outcome._tag !== 'Skipped'
       yield* record(step, queuedAt, outcome)
+
+      // The provider's account needs fixing, or the provider may be down:
+      // the rest waits for the next run.
+      if (outcome._tag === 'Blocked' || outcome._tag === 'Uncertain') {
+        break
+      }
     }
 
     return counts

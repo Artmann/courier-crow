@@ -48,8 +48,13 @@ CREATE TABLE apps (
 
 -- Settings of the whole deployment, one row each. series_provider: the
 -- provider series go through ('resend'); no row when none is set up.
+-- series_blocked_reason and series_blocked_at: why and since when the
+-- scheduler stopped because of the provider account (no key, a refused key
+-- or domain); no rows once a send works again.
 CREATE TABLE deployment_settings (
-  name TEXT PRIMARY KEY CHECK (name IN ('series_provider')),
+  name TEXT PRIMARY KEY CHECK (
+    name IN ('series_blocked_at', 'series_blocked_reason', 'series_provider')
+  ),
   value TEXT NOT NULL
 );
 -- statement-breakpoint

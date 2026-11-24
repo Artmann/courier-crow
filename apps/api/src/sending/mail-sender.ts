@@ -24,7 +24,11 @@ export interface OutgoingMail {
   to: readonly EmailAddress[]
 }
 
+// isAccountProblem: the provider refused because of the account (a missing,
+// wrong or revoked key, a domain it does not allow), not because of this
+// mail. Nothing could have been sent; the same send works once it is fixed.
 export class SendFailed extends Schema.TaggedError<SendFailed>()('SendFailed', {
+  isAccountProblem: Schema.optional(Schema.Boolean),
   reason: Schema.String
 }) {}
 
@@ -63,11 +67,12 @@ interface SentMailLogShape {
   // need something to happen while a message is being sent.
   duringSend: (effect: Effect.Effect<void> | null) => Effect.Effect<void>
   // Makes the next sends fail with this reason. "refused" is a definite
-  // refusal. "uncertain" keeps the mail, as a provider that accepted it and
-  // then did not answer would. Null makes them work again.
+  // refusal, "blocked" a refusal because of the account. "uncertain" keeps
+  // the mail, as a provider that accepted it and then did not answer would.
+  // Null makes them work again.
   failWith: (
     reason: string | null,
-    kind?: 'refused' | 'uncertain'
+    kind?: 'blocked' | 'refused' | 'uncertain'
   ) => Effect.Effect<void>
   // The mails that were accepted, or may have been.
   mails: Effect.Effect<readonly OutgoingMail[]>
@@ -85,7 +90,7 @@ export const MailSenderRecording: Layer.Layer<MailSender | SentMailLog> =
   Layer.effectContext(
     Effect.gen(function* () {
       const failure = yield* Ref.make<{
-        kind: 'refused' | 'uncertain'
+        kind: 'blocked' | 'refused' | 'uncertain'
         reason: string
       } | null>(null)
       const hook = yield* Ref.make<Effect.Effect<void> | null>(null)
@@ -104,9 +109,12 @@ export const MailSenderRecording: Layer.Layer<MailSender | SentMailLog> =
 
               const failing = yield* Ref.get(failure)
 
-              if (failing?.kind === 'refused') {
+              if (failing?.kind === 'refused' || failing?.kind === 'blocked') {
                 return yield* Effect.fail(
-                  new SendFailed({ reason: failing.reason })
+                  new SendFailed({
+                    ...(failing.kind === 'blocked' ? { isAccountProblem: true } : {}),
+                    reason: failing.reason
+                  })
                 )
               }
 

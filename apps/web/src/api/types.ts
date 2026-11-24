@@ -79,6 +79,9 @@ export type EnrollmentEntry = {
 export type EnrollmentPage = {
   enrollments: EnrollmentEntry[]
   nextCursor: string | null
+  // Set while series are paused because of the provider account. Absent
+  // from older servers.
+  pause?: { reason: string; since: string } | null
 }
 
 export type EnrollmentStep = {

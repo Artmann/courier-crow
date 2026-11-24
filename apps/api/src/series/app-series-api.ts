@@ -51,7 +51,10 @@ export class AppSeriesApi extends HttpApiGroup.make('appSeries').add(
     },
     success: Schema.Struct({
       enrollments: Schema.Array(EnrollmentEntry),
-      nextCursor: Schema.NullOr(Schema.String)
+      nextCursor: Schema.NullOr(Schema.String),
+      // Set while the scheduler is stopped because of the provider account
+      // (no key, a refused key or domain). Nothing is lost meanwhile.
+      pause: Schema.NullOr(Schema.Struct({ reason: Schema.String, since: Schema.String }))
     })
   }),
 

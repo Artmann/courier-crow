@@ -57,6 +57,6 @@ export const SeriesSenderMissing: Layer.Layer<SeriesSender> = Layer.succeed(
   SeriesSender,
   SeriesSender.of({
     isReady: false,
-    send: () => Effect.fail(new SendFailed({ reason: missingKeyReason }))
+    send: () => Effect.fail(new SendFailed({ isAccountProblem: true, reason: missingKeyReason }))
   })
 )

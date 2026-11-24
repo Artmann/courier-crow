@@ -164,7 +164,10 @@ export async function setupSeries(
       })
     )
 
-  const failWith = (reason: string | null, kind: 'refused' | 'uncertain' = 'refused') =>
+  const failWith = (
+    reason: string | null,
+    kind: 'blocked' | 'refused' | 'uncertain' = 'refused'
+  ) =>
     run(
       Effect.gen(function* () {
         yield* (yield* SentMailLog).failWith(reason, kind)
