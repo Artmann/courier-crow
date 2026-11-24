@@ -88,7 +88,7 @@ export function notADurationMessage(value: string): string {
 // What is wrong with the steps of a series, as the person enrolling should
 // read it, or undefined. The client and the API check the same way.
 export function findStepsProblem(
-  steps: readonly { after: string }[]
+  steps: readonly { after: string; subject?: string }[]
 ): string | undefined {
   if (steps.length === 0) {
     return 'A series needs at least one step.'
@@ -96,6 +96,14 @@ export function findStepsProblem(
 
   if (steps.length > seriesLimits.stepCount) {
     return `A series can have at most ${seriesLimits.stepCount} steps. This one has ${steps.length}.`
+  }
+
+  const withoutSubject = steps.findIndex(
+    (step) => step.subject !== undefined && step.subject.trim() === ''
+  )
+
+  if (withoutSubject !== -1) {
+    return `Step ${withoutSubject + 1} needs a subject.`
   }
 
   const times: number[] = []

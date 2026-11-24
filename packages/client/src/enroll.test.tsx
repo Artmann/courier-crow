@@ -108,7 +108,8 @@ test('enrols with every step rendered, and gives the enrolment', async () => {
 test.each([
   ['no key', { ...onboarding, key: ' ' }, 'Give every enrolment a key, for example onboarding-<user id>. It makes retries safe and lets you cancel it.'],
   ['no series name', { ...onboarding, series: '' }, "Name the series, for example series: 'onboarding'."],
-  ['a bad duration', { ...onboarding, steps: [{ after: '3 weeks', html: 'x', subject: 'x', text: 'x' }] }, '"3 weeks" is not a duration. Use minutes, hours or days, for example "3 days".'],
+  ['a step without a subject', { ...onboarding, steps: [{ after: '1 day', html: 'x', subject: '', text: 'x' }] }, 'Step 1 needs a subject.'],
+  ['a bad duration',{ ...onboarding, steps: [{ after: '3 weeks', html: 'x', subject: 'x', text: 'x' }] }, '"3 weeks" is not a duration. Use minutes, hours or days, for example "3 days".'],
   ['too many steps', { ...onboarding, steps: Array.from({ length: 12 }, () => ({ after: '1 day', html: 'x', subject: 'x', text: 'x' })) }, 'A series can have at most 10 steps. This one has 12.'],
   ['a step too far out', { ...onboarding, steps: [{ after: '120 days', html: 'x', subject: 'x', text: 'x' }] }, 'The last step is 120 days after enrolment. The limit is 90 days.'],
   ['steps out of order', { ...onboarding, steps: [{ after: '5 days', html: 'x', subject: 'x', text: 'x' }, { after: '2 days', html: 'x', subject: 'x', text: 'x' }] }, 'Steps must be in order of time. Step 2 (2 days) comes before step 1 (5 days).']

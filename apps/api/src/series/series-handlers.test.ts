@@ -217,7 +217,8 @@ test.each([
   ['a step too far out', { ...onboarding, steps: [step('1 day'), step('120 days')] }, 422, 'The last step is 120 days after enrolment. The limit is 90 days.'],
   ['steps out of order', { ...onboarding, steps: [step('1 day'), step('5 days'), step('2 days')] }, 422, 'Steps must be in order of time. Step 3 (2 days) comes before step 2 (5 days).'],
   ['a bad duration', { ...onboarding, steps: [step('3 weeks')] }, 422, '"3 weeks" is not a duration. Use minutes, hours or days, for example "3 days".'],
-  ['an empty step', { ...onboarding, steps: [{ ...step('1 day'), html: '', text: '' }] }, 422, 'Step 1 is empty. Give it HTML, text or both.'],
+  ['a step without a subject', { ...onboarding, steps: [step('1 day'), { ...step('2 days'), subject: ' ' }] }, 422, 'Step 2 needs a subject.'],
+  ['an empty step',{ ...onboarding, steps: [{ ...step('1 day'), html: '', text: '' }] }, 422, 'Step 1 is empty. Give it HTML, text or both.'],
   ['a long subject', { ...onboarding, steps: [{ ...step('1 day'), subject: 's'.repeat(1001) }] }, 422, 'The subject of step 1 is too long. Keep it to 1000 characters or fewer.'],
   ['a large step', { ...onboarding, steps: [step('1 day'), { ...step('2 days'), html: 'x'.repeat(500_001) }] }, 413, 'Step 2 is too large (501 KB of HTML). Keep each of HTML and text under 500 KB.']
 ])('refuses %s', async (_situation, body, status, message) => {

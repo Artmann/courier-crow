@@ -90,6 +90,15 @@ describe('findStepsProblem', () => {
     )
   })
 
+  test('refuses a step without a subject', () => {
+    expect(
+      findStepsProblem([
+        { after: '1 day', subject: 'Hi' },
+        { after: '2 days', subject: '  ' }
+      ])
+    ).toEqual('Step 2 needs a subject.')
+  })
+
   test('refuses a duration it cannot read', () => {
     expect(findStepsProblem([step('1 day'), step('3 weeks')])).toEqual(
       '"3 weeks" is not a duration. Use minutes, hours or days, for example "3 days".'
