@@ -481,6 +481,14 @@ The filters at the top of the Contacts page are **All contacts**, **Waiting for 
 
 **Export CSV** downloads the contacts the page shows, with the same filter and search, as a CSV file in UTF-8 that spreadsheets open with accents intact. A cell that starts with `=`, `+`, `-` or `@` gets a `'` in front, so a spreadsheet does not run it as a formula. An export holds at most 10,000 contacts; a larger list asks you to narrow it first.
 
+### What is stored about people
+
+For every outside address, Mailbox keeps what the mail itself holds (the address and the name their mail gave) and what you add: the status and the note. Nothing else is collected about them. It stays until the mailbox is purged (`mailbox purge`), which removes the mail, the contacts, their statuses and notes, and the snippets of that mailbox.
+
+To remove what you noted about one person, open their contact page, set the status to `No status` and clear the note. The mail with them stays, so they stay in the list; only purging the mailbox removes the mail.
+
+When two people change the same note or snippet at once, the second save is refused with `Someone else changed this while you were editing. Reload to see their version, then make your change again.` Your text stays in the field so you can copy it before you reload.
+
 ### The volume notice
 
 When a mailbox has written to 20 or more new addresses today (UTC), compose shows `This mailbox has written to <n> new people today. Cloudflare's mail sending is not meant for bulk cold mail; many of these in a day can get sending suspended.` Cloudflare's sending is for transactional and one-to-one mail, and an account that sends a lot of mail to people who never wrote first can lose sending for every mailbox. The notice does not stop you: you decide.
