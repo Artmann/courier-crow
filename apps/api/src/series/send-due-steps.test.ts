@@ -522,6 +522,29 @@ test('a step queued for more than 5 minutes is failed and uncertain and never se
   expect(await world.sent()).toEqual([])
 })
 
+test('a step queued exactly 5 minutes ago is not stuck yet, for the run and for a reader alike', async () => {
+  const world = await setupSeries()
+  const { createdAt, id } = await enrolled(world)
+  const queuedAt = createdAt + minute
+
+  await world.sql(
+    (client) => client`
+      UPDATE enrollment_steps SET state = 'queued', queued_at = ${new Date(queuedAt).toISOString()}
+      WHERE enrollment_id = ${id} AND position = 1
+    `
+  )
+
+  await runAt(world, queuedAt + 5 * minute)
+
+  expect((await world.steps())[0]).toEqual(expect.objectContaining({ state: 'queued' }))
+
+  await runAt(world, queuedAt + 5 * minute + 1)
+
+  expect((await world.steps())[0]).toEqual(
+    expect.objectContaining({ failure_reason: 'the send did not finish', state: 'failed' })
+  )
+})
+
 test('a step of an app that lost its series settings fails without being sent', async () => {
   const world = await setupSeries()
   const { createdAt } = await enrolled(world)

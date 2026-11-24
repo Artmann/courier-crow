@@ -128,7 +128,7 @@ interface SeriesQueriesShape {
   ) => Effect.Effect<string, Failure>
   // An active enrolment without scheduled or queued steps becomes finished.
   finishIfDone: (enrollmentId: string, endedAt: string) => Effect.Effect<void, Failure>
-  // Steps queued at or before queuedBefore become failed and uncertain: their
+  // Steps queued before queuedBefore become failed and uncertain: their
   // send never finished. Gives the enrolments they belong to.
   giveUpStuckSteps: (
     queuedBefore: string,
@@ -452,7 +452,9 @@ export class SeriesQueries extends Context.Service<SeriesQueries, SeriesQueriesS
           sql<{ enrollment_id: string }>`
             UPDATE enrollment_steps
             SET state = 'failed', outcome_uncertain = 1, failure_reason = ${reason}
-            WHERE state = 'queued' AND queued_at <= ${queuedBefore}
+            -- Strictly before, like readStep: stuck once queued for more
+            -- than 5 minutes.
+            WHERE state = 'queued' AND queued_at < ${queuedBefore}
             RETURNING enrollment_id
           `.pipe(Effect.map((rows) => [...new Set(rows.map((row) => row.enrollment_id))]))
         ),
