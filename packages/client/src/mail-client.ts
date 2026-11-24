@@ -227,11 +227,15 @@ export function createMailClient(options: MailClientOptions): MailClient {
       }
     }
 
+    // Any 401 is a sign-in that failed, and a 403 without our JSON is
+    // Access refusing the token. A 403 of ours says why in its message.
+    if (response.status === 401 || (response.status === 403 && message === null)) {
+      throw new MailClientError(credentialsMessage)
+    }
+
     if (message === null) {
       throw new MailClientError(
-        response.status === 401 || response.status === 403
-          ? credentialsMessage
-          : `Mailbox answered with status ${response.status}. Check MAILBOX_URL.`
+        `Mailbox answered with status ${response.status}. Check MAILBOX_URL.`
       )
     }
 

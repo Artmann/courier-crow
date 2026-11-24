@@ -20,7 +20,7 @@ import {
   PayloadTooLarge,
   Unprocessable
 } from '../http-errors'
-import { Identity } from '../identity/identity'
+import { Identity, unknownClientMessage } from '../identity/identity'
 import { requireSendingApp } from '../identity/require-sending-app'
 import { MailSender } from '../sending/mail-sender'
 import { cleanLine, textBytes, withBrackets } from '../sending/outgoing-message'
@@ -39,8 +39,6 @@ import type { TransactionalContent } from './transactional-message'
 const maxIdempotencyKeyLength = 200
 const maxTemplateNameLength = 100
 
-const appRemovedMessage =
-  'This app is no longer declared in mail.config.ts, so it cannot send.'
 const beingSentMessage = 'This message is being sent. Try again in a moment.'
 const messageGone = 'This message does not exist. Check the id.'
 const missingKeyMessage =
@@ -357,7 +355,7 @@ export const TransactionalHandlers = HttpApiBuilder.group(
 
             if (Option.isNone(app)) {
               return yield* Effect.fail(
-                new Forbidden({ message: appRemovedMessage })
+                new Forbidden({ message: unknownClientMessage })
               )
             }
 

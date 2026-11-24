@@ -6,7 +6,7 @@ import type { SqlError } from 'effect/sql/SqlError'
 import type { DatabaseTimeout } from '../database/database-timeout'
 import { ReadingQueries } from '../database/reading-queries'
 import { Forbidden } from '../http-errors'
-import { Identity } from './identity'
+import { Identity, unknownClientMessage } from './identity'
 
 type Failure = DatabaseTimeout | SqlError
 
@@ -23,6 +23,10 @@ export interface SignedInPerson {
 export const requirePerson = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest
   const caller = yield* (yield* Identity).caller(request)
+
+  if (caller._tag === 'UnknownClient') {
+    return yield* Effect.fail(new Forbidden({ message: unknownClientMessage }))
+  }
 
   if (caller._tag !== 'Person') {
     return yield* Effect.fail(

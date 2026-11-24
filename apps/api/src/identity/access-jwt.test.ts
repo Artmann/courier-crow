@@ -245,7 +245,7 @@ test('the deploy client id wins over an app with the same client id', async () =
   })
 })
 
-test('the service token of another client is not signed in', async () => {
+test('the service token of a client that is neither deploy nor an app is an unknown client', async () => {
   const token = await sign({
     aud: [settings.audience],
     common_name: 'someone-else.access',
@@ -253,7 +253,10 @@ test('the service token of another client is not signed in', async () => {
     iss: issuer
   })
 
-  expect<unknown>(await identify(token)).toEqual(notSignedIn)
+  expect<unknown>(await identify(token)).toEqual({
+    _tag: 'Success',
+    success: { _tag: 'UnknownClient' }
+  })
 })
 
 test('a token naming a new key id makes the keys load again, once', async () => {

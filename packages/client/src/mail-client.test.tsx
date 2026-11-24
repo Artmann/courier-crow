@@ -183,7 +183,8 @@ test('a redirect or an Access refusal means the credentials are wrong', async ()
       headers: { 'content-type': 'text/html' },
       status: 403
     }),
-    json({ message: 'Only apps declared in mail.config.ts can send through this endpoint.' }, 403)
+    json({ message: 'Only apps declared in mail.config.ts can send through this endpoint.' }, 403),
+    json({ message: 'Sign in to continue.' }, 401)
   ])
   const mail = createMailClient({ ...options, fetch })
 
@@ -197,6 +198,9 @@ test('a redirect or an Access refusal means the credentials are wrong', async ()
     new MailClientError(
       'Only apps declared in mail.config.ts can send through this endpoint.'
     )
+  )
+  expect(await mail.send(message).catch((error: unknown) => error)).toEqual(
+    new MailClientError(credentialsMessage)
   )
 })
 

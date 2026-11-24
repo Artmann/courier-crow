@@ -400,11 +400,9 @@ export const IdentityAccessWithKeys = (
               .findAppByClientId(clientId)
               .pipe(Effect.orDie)
 
-            if (Option.isSome(app)) {
-              return { _tag: 'SendingApp', name: app.value.name } satisfies Caller
-            }
-
-            return yield* notSignedIn
+            return Option.isSome(app)
+              ? ({ _tag: 'SendingApp', name: app.value.name } satisfies Caller)
+              : ({ _tag: 'UnknownClient' } satisfies Caller)
           })
       })
     })

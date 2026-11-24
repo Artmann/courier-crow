@@ -141,7 +141,7 @@ const result = await mail.send({
 | Key reused with different content | `idempotencyKey "<key>" was already used for a different message. Use a new key for a new message.` |
 | Uncertain outcome on retry | `This message may already have been sent. Pass allowDuplicate to send it again.` |
 | Caller is a person or the deploy client | `Only apps declared in mail.config.ts can send through this endpoint.` |
-| App removed | `This app is no longer declared in mail.config.ts, so it cannot send.` |
+| App removed, or any service token that is neither the deploy command's nor an app's (403 on every endpoint) | `This app is no longer declared in mail.config.ts, so it cannot send. If it should be, add it and run mailbox deploy; then use the credentials deploy prints.` |
 | Viewer without access | `You cannot view the log of shop. Ask the owner to add you to its viewers in mail.config.ts.` |
 | Body too large | `The message is too large (<n> KB of HTML). Keep each of HTML and text under 500 KB.` |
 | Client cannot reach the app | `Could not reach Mailbox at <url>. The message may or may not have been sent.` |

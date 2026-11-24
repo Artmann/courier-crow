@@ -9,6 +9,7 @@ import { SendingQueries } from '../database/sending-queries'
 import { seedExampleDirectory, TestDatabase } from '../database/test-database'
 import { ThreadRepository } from '../database/thread-repository'
 import { TransactionalQueries } from '../database/transactional-queries'
+import { AccessKeys, IdentityAccessWithKeys } from '../identity/access-jwt'
 import type { Caller } from '../identity/identity'
 import { MailSenderRecording, SentMailLog } from '../sending/mail-sender'
 import { RawMailStore, RawMailStoreMemory } from '../storage/raw-mail-store'
@@ -563,12 +564,129 @@ test('people and the deploy command cannot send or read', async () => {
   expect(await json(chris, 'GET', '/api/transactional/messages/x')).toEqual(refused)
 })
 
-test('an app that is no longer declared cannot send', async () => {
+// A real Access identity with one signing key, and a signed service token.
+async function accessIdentity() {
+  const algorithm = { hash: 'SHA-256', name: 'RSASSA-PKCS1-v1_5' }
+  const pair = await crypto.subtle.generateKey(
+    { ...algorithm, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
+    true,
+    ['sign', 'verify']
+  )
+  const jwk = await crypto.subtle.exportKey('jwk', pair.publicKey)
+  const base64Url = (bytes: Uint8Array) =>
+    btoa(String.fromCharCode(...bytes))
+      .replaceAll('+', '-')
+      .replaceAll('/', '_')
+      .replaceAll('=', '')
+  const encode = (value: unknown) =>
+    base64Url(new TextEncoder().encode(JSON.stringify(value)))
+  const settings = {
+    audience: 'audience',
+    deployClientId: 'deploy-client',
+    teamDomain: 'acme.cloudflareaccess.com'
+  }
+
+  const tokenFor = async (clientId: string) => {
+    const data = `${encode({ alg: 'RS256', kid: 'key-1' })}.${encode({
+      aud: [settings.audience],
+      common_name: clientId,
+      exp: Math.floor(Date.now() / 1000) + 600,
+      iss: `https://${settings.teamDomain}`
+    })}`
+    const signature = await crypto.subtle.sign(
+      algorithm,
+      pair.privateKey,
+      new TextEncoder().encode(data)
+    )
+
+    return `${data}.${base64Url(new Uint8Array(signature))}`
+  }
+
+  const identity = IdentityAccessWithKeys(settings).pipe(
+    Layer.provide(
+      Layer.succeed(
+        AccessKeys,
+        AccessKeys.of({
+          fetch: () =>
+            Effect.succeed([{ e: jwk.e ?? '', kid: 'key-1', kty: 'RSA', n: jwk.n ?? '' }])
+        })
+      )
+    )
+  )
+
+  return { identity, tokenFor }
+}
+
+test('a service token that no app uses is refused everywhere with the app-removed message, through the real identity', async () => {
+  const scope = await Effect.runPromise(Scope.make())
+  const context = await Effect.runPromise(
+    Layer.buildWithScope(baseLayer, scope).pipe(
+      Effect.tap((built) =>
+        seedApps.pipe(Effect.provideContext(built)) as Effect.Effect<void>
+      )
+    )
+  )
+  const { identity, tokenFor } = await accessIdentity()
+  const services = Layer.merge(
+    Layer.succeedContext(context),
+    Layer.merge(
+      identity.pipe(Layer.provide(Layer.succeedContext(context))),
+      Logger.layer([Logger.make(() => undefined)])
+    )
+  ) as Layer.Layer<ApiServices>
+  const handler = makeWebHandler(services).handler
+  const answer = async (method: string, path: string, clientId: string) => {
+    const response = await handler(
+      new Request(`https://mail.acme.dev${path}`, {
+        ...(method === 'POST'
+          ? {
+              body: JSON.stringify(welcome),
+              headers: {
+                'cf-access-jwt-assertion': await tokenFor(clientId),
+                'content-type': 'application/json'
+              }
+            }
+          : { headers: { 'cf-access-jwt-assertion': await tokenFor(clientId) } }),
+        method
+      })
+    )
+
+    return { body: await response.json(), status: response.status }
+  }
+  const refused = {
+    body: {
+      message:
+        'This app is no longer declared in mail.config.ts, so it cannot send. If it should be, add it and run mailbox deploy; then use the credentials deploy prints.'
+    },
+    status: 403
+  }
+
+  // shop's token works; then shop is removed, and the same token is refused.
+  expect((await answer('POST', '/api/transactional/messages', 'shop-client')).status).toEqual(
+    200
+  )
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* (yield* DirectoryRepository).applyChanges([{ _tag: 'RemoveApp', name: 'shop' }])
+    }).pipe(Effect.provideContext(context)) as Effect.Effect<void>
+  )
+
+  expect([
+    await answer('POST', '/api/transactional/messages', 'shop-client'),
+    await answer('GET', '/api/transactional/messages/x', 'shop-client'),
+    await answer('GET', '/api/me', 'never-known'),
+    await answer('GET', '/api/admin/state', 'never-known')
+  ]).toEqual([refused, refused, refused, refused])
+})
+
+test('an app whose row is gone while it calls cannot send', async () => {
   const { send } = await setup()
 
   expect(await send(welcome, { _tag: 'SendingApp', name: 'gone' })).toEqual({
     body: {
-      message: 'This app is no longer declared in mail.config.ts, so it cannot send.'
+      message:
+        'This app is no longer declared in mail.config.ts, so it cannot send. If it should be, add it and run mailbox deploy; then use the credentials deploy prints.'
     },
     status: 403
   })
