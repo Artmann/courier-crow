@@ -1,6 +1,6 @@
 import { Effect, Option, Schema } from 'effect'
 
-import { printCredentials, replaceAppToken } from './app-credentials'
+import { rotateAppToken } from './app-credentials'
 import { MailboxApi, MailboxApiError } from './mailbox-api'
 import { printable } from './printable'
 import { Terminal } from './terminal'
@@ -14,7 +14,7 @@ export const rotateNeedsTerminalMessage =
   'Rotating a secret stops the current one at once and needs to be confirmed by hand. Run it in a terminal.'
 
 // Asks, then gives the app a new secret and prints it. The old secret stops
-// working as soon as the new token is in the policy.
+// working as soon as the API uses the new token.
 export function rotateAppSecret(name: string, hostname: string) {
   return Effect.gen(function* () {
     const api = yield* MailboxApi
@@ -48,8 +48,6 @@ export function rotateAppSecret(name: string, hostname: string) {
       return
     }
 
-    const credentials = yield* replaceAppToken(name, hostname, state.value.apps)
-
-    yield* printCredentials(hostname, [credentials])
+    yield* rotateAppToken(name, hostname, state.value.apps)
   })
 }

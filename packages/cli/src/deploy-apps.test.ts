@@ -12,7 +12,7 @@ import { Effect, Layer, Option, Schema } from 'effect'
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 
 import { appsPolicyName, appTokenName } from './app-credentials'
-import { CloudflareFake } from './cloudflare/cloudflare-client'
+import { CloudflareError, CloudflareFake } from './cloudflare/cloudflare-client'
 import type {
   CloudflareFakeInspect,
   CloudflareFakeOptions
@@ -25,8 +25,8 @@ import {
   setup as worldSetup
 } from './deploy-world'
 import type { World } from './deploy-world'
-import { MailboxApiError, MailboxApiFake } from './mailbox-api'
-import type { MailboxApiFakeCalls } from './mailbox-api'
+import { MailboxApi, MailboxApiError, MailboxApiFake } from './mailbox-api'
+import type { MailboxApiFakeCalls, MailboxApiFakeOptions } from './mailbox-api'
 import { buildPlan } from './plan'
 import { renderPlan } from './render'
 import { rotateAppSecret, rotateNeedsTerminalMessage } from './rotate-app-secret'
@@ -312,7 +312,13 @@ test('a token whose app never got it is replaced on the next deploy, which says 
 })
 
 // The rotate command against the fakes.
-function rotateWorld(terminal: TerminalFakeOptions) {
+function rotateWorld(
+  terminal: TerminalFakeOptions,
+  failures: {
+    api?: Partial<MailboxApiFakeOptions>
+    cloudflare?: Partial<CloudflareFakeOptions>
+  } = {}
+) {
   const calls: string[] = []
   const inspect: Partial<CloudflareFakeInspect> = {}
   const apiCalls: MailboxApiFakeCalls = { appliedChanges: [], log: calls, purged: [] }
@@ -321,7 +327,8 @@ function rotateWorld(terminal: TerminalFakeOptions) {
       {
         ...settled,
         appsPolicyTokenIds: ['token-shop'],
-        serviceTokens: [{ clientId: 'client-shop', id: 'token-shop', name: shopToken }]
+        serviceTokens: [{ clientId: 'client-shop', id: 'token-shop', name: shopToken }],
+        ...failures.cloudflare
       },
       calls,
       inspect
@@ -329,7 +336,8 @@ function rotateWorld(terminal: TerminalFakeOptions) {
     MailboxApiFake(
       {
         state: Option.some(deployedState(withShop, 'client-shop')),
-        version: Option.some(appVersion)
+        version: Option.some(appVersion),
+        ...failures.api
       },
       apiCalls
     ),
@@ -340,10 +348,97 @@ function rotateWorld(terminal: TerminalFakeOptions) {
     apiCalls,
     calls,
     inspect,
+    // The client id the API has for shop now.
+    shopClient: () =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const state = yield* (yield* MailboxApi).currentState()
+
+          return Option.getOrUndefined(state)?.apps.find((app) => app.name === 'shop')
+            ?.clientId
+        }).pipe(Effect.provide(layer))
+      ),
     run: (name: string) =>
       rotateAppSecret(name, hostname).pipe(Effect.provide(layer))
   }
 }
+
+// The tokens the apps policy lets through.
+function appsPolicyTokens(inspect: Partial<CloudflareFakeInspect>) {
+  return inspect.policies?.find((policy) => policy.name === appsPolicyName)
+    ?.serviceTokenIds
+}
+
+const cloudflareDown = new CloudflareError({ kind: 'other', message: 'Down.' })
+const apiDown = new MailboxApiError({ message: 'Down.' })
+
+test('a rotate that fails before the API uses the new token leaves the old secret working', async () => {
+  for (const failures of [
+    { cloudflare: { failures: { createServiceToken: cloudflareDown } } },
+    { cloudflare: { failures: { updateAccessPolicy: cloudflareDown } } },
+    { api: { applyFailureOnCall: { call: 1, error: apiDown } } }
+  ]) {
+    const world = rotateWorld({ answers: ['yes'] }, failures)
+    const error = await Effect.runPromise(Effect.flip(world.run('shop')))
+
+    expect({
+      client: await world.shopClient(),
+      printed: world.calls.some((line) => line.startsWith('  MAILBOX_CLIENT_SECRET')),
+      stillAllowed: appsPolicyTokens(world.inspect)?.includes('token-shop')
+    }).toEqual({ client: 'client-shop', printed: false, stillAllowed: true })
+    expect(error.message).not.toEqual('')
+  }
+
+  const unsaved = rotateWorld(
+    { answers: ['yes'] },
+    { api: { applyFailureOnCall: { call: 1, error: apiDown } } }
+  )
+
+  expect((await Effect.runPromise(Effect.flip(unsaved.run('shop')))).message).toEqual(
+    'Could not save the new secret of shop. The current secret still works. Run mailbox rotate-app-secret shop again.'
+  )
+})
+
+test('a rotate whose save answer was lost prints the new secret', async () => {
+  const world = rotateWorld(
+    { answers: ['yes'] },
+    { api: { answerLostOnCall: { call: 1, error: apiDown } } }
+  )
+
+  await Effect.runPromise(world.run('shop'))
+
+  const fresh = tokenNamed(world.inspect, shopToken)
+
+  expect(await world.shopClient()).toEqual(fresh.clientId)
+  expect(world.calls).toContain(`  MAILBOX_CLIENT_SECRET=secret-${fresh.id}`)
+})
+
+test('a rotate whose clean-up fails prints the new secret and warns about the old one', async () => {
+  for (const failures of [
+    { cloudflare: { failuresOnCall: { updateAccessPolicy: { call: 2, error: cloudflareDown } } } },
+    { cloudflare: { failures: { deleteServiceToken: cloudflareDown } } }
+  ]) {
+    const world = rotateWorld({ answers: ['yes'] }, failures)
+
+    await Effect.runPromise(world.run('shop'))
+
+    const fresh = [...(world.inspect.tokens?.values() ?? [])].find(
+      (token) => token.id !== 'token-shop'
+    )
+
+    const last = world.calls.at(-1)
+
+    expect({
+      client: await world.shopClient(),
+      last,
+      printed: world.calls.includes(`  MAILBOX_CLIENT_SECRET=secret-${fresh?.id ?? ''}`)
+    }).toEqual({
+      client: fresh?.clientId,
+      last: 'The old credentials of shop could not be deleted. They no longer work for sending. Run deploy to clean up.',
+      printed: true
+    })
+  }
+})
 
 test('rotate-app-secret asks, swaps the token, and prints the new values', async () => {
   const { apiCalls, calls, inspect, run } = rotateWorld({ answers: ['yes'] })
@@ -361,9 +456,12 @@ test('rotate-app-secret asks, swaps the token, and prints the new values', async
     `createServiceToken ${shopToken}`,
     'updateAccessPolicy application-0 policy-apps-seed',
     'applyChanges 1',
-    'deleteServiceToken token-shop',
-    ...credentialLines(fresh.clientId, `secret-${fresh.id}`)
+    ...credentialLines(fresh.clientId, `secret-${fresh.id}`),
+    'accessPolicies application-0',
+    'updateAccessPolicy application-0 policy-apps-seed',
+    'deleteServiceToken token-shop'
   ])
+  expect(appsPolicyTokens(inspect)).toEqual([fresh.id])
   expect(apiCalls.appliedChanges).toEqual([
     [{ _tag: 'SetAppClient', clientId: fresh.clientId, name: 'shop' }]
   ])

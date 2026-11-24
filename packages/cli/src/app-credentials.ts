@@ -280,48 +280,77 @@ function saveAppClient(credentials: AppCredentials) {
   })
 }
 
-// Gives one app a new token: the new token goes into the apps policy in
-// place of the old one, the API is told, then the old token is deleted.
-// `apps` are the apps the API has now.
-export function replaceAppToken(
+// Gives one app a new token, in an order where a failure at any step leaves
+// the app able to send with its old secret or with the new one that was
+// printed: create the new token, add it to the apps policy beside the old
+// one, tell the API, print the new values, then take the old token out of
+// the policy and delete it (a failure there is only a warning). `apps` are
+// the apps the API has now.
+export function rotateAppToken(
   name: string,
   hostname: string,
   apps: CurrentState['apps']
 ) {
   return Effect.gen(function* () {
-    const api = yield* MailboxApi
     const cloudflare = yield* Cloudflare
+    const terminal = yield* Terminal
     const inUse = new Set(
-      apps.flatMap((app) =>
-        app.clientId === null || app.name === name ? [] : [app.clientId]
-      )
+      apps.flatMap((app) => (app.clientId === null ? [] : [app.clientId]))
     )
     const access = yield* loadAccess(hostname)
     const ours = appTokens(access.tokens, hostname)
+    const others = ours.filter(
+      (candidate) => candidate.app !== name && inUse.has(candidate.clientId)
+    )
+    const old = ours.filter((candidate) => candidate.app === name)
+
+    // Until the API uses the new token, the old one stays in the policy, so a
+    // failure up to here leaves the app sending with its old secret.
     const token = yield* cloudflare.createServiceToken(appTokenName(name, hostname))
 
     yield* setAppsPolicy(access.applicationId, access.policies, [
-      ...ours
+      ...others.map((candidate) => candidate.id),
+      ...old
         .filter((candidate) => inUse.has(candidate.clientId))
         .map((candidate) => candidate.id),
       token.id
     ])
-    yield* api
-      .applyChanges([{ _tag: 'SetAppClient', clientId: token.clientId, name }])
-      .pipe(
-        Effect.mapError(
-          (error) =>
-            new MailboxApiError({
-              message: `The new secret of ${name} could not be saved. ${error.message} The old secret no longer works. Run mailbox rotate-app-secret ${name} again.`
-            })
-        )
-      )
-    yield* deleteTokens(ours.filter((candidate) => candidate.app === name))
 
-    return {
+    const credentials: AppCredentials = {
       clientId: token.clientId,
       clientSecret: token.clientSecret,
       name
-    } satisfies AppCredentials
+    }
+
+    yield* saveAppClient(credentials).pipe(
+      Effect.mapError(
+        () =>
+          new MailboxApiError({
+            message: `Could not save the new secret of ${name}. The current secret still works. Run mailbox rotate-app-secret ${name} again.`
+          })
+      )
+    )
+
+    // The new secret works from here on, so it is shown before the clean-up,
+    // which can only leave an unused token behind.
+    yield* printCredentials(hostname, [credentials])
+
+    yield* Effect.gen(function* () {
+      const policies = yield* cloudflare.accessPolicies(access.applicationId)
+
+      yield* setAppsPolicy(access.applicationId, policies, [
+        ...others.map((candidate) => candidate.id),
+        token.id
+      ])
+      yield* deleteTokens(old)
+    }).pipe(
+      Effect.catch(() =>
+        terminal.warn(
+          `The old credentials of ${name} could not be deleted. They no longer work for sending. Run deploy to clean up.`
+        )
+      )
+    )
+
+    return credentials
   })
 }
