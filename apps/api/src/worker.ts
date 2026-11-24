@@ -8,6 +8,7 @@ import { enrollmentTooLargeMessage, maxEnrollmentRequestBytes } from '@mailbox/c
 import { Effect, Layer, ManagedRuntime } from 'effect'
 
 import { appVersionLayer } from './app-version'
+import { ContactQueries } from './database/contact-queries'
 import { DirectoryRepository } from './database/directory-repository'
 import { ReadingQueries } from './database/reading-queries'
 import { SendingQueries } from './database/sending-queries'
@@ -146,6 +147,7 @@ export const productionLayers: WorkerLayers = {
 
   web: (environment) =>
     Layer.mergeAll(
+      ContactQueries.layer,
       DirectoryRepository.layer,
       IdentityAccess({
         audience: environment.ACCESS_AUDIENCE,
