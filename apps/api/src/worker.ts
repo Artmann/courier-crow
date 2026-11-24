@@ -4,6 +4,7 @@ import type {
   SendEmail
 } from '@cloudflare/workers-types'
 import { D1Client } from '@effect/sql-d1'
+import { enrollmentTooLargeMessage, maxEnrollmentRequestBytes } from '@mailbox/core'
 import { Effect, Layer, ManagedRuntime } from 'effect'
 
 import { appVersionLayer } from './app-version'
@@ -168,6 +169,56 @@ const notFoundMessage =
 
 function somethingWentWrong(): Response {
   return Response.json({ message: somethingWentWrongMessage }, { status: 500 })
+}
+
+// The request with its body read, or null when the body is larger than the
+// limit: by its Content-Length, or once that many bytes have arrived.
+async function withLimitedBody(request: Request, limit: number): Promise<Request | null> {
+  const announced = Number(request.headers.get('content-length') ?? '0')
+
+  if (announced > limit) {
+    return null
+  }
+
+  if (request.body === null) {
+    return request
+  }
+
+  const reader = request.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+
+      if (done) {
+        break
+      }
+
+      total += value.byteLength
+
+      if (total > limit) {
+        await reader.cancel().catch(() => undefined)
+
+        return null
+      }
+
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+
+  const body = new Uint8Array(total)
+  let offset = 0
+
+  for (const chunk of chunks) {
+    body.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+
+  return new Request(request, { body })
 }
 
 // Only these paths run the API. Anything else, "/API/x" or "//api/x" too,
@@ -404,6 +455,18 @@ export function createWorker(layers: WorkerLayers) {
         request.headers.get('sec-fetch-site') === 'cross-site'
       ) {
         return Response.json({ message: crossSiteMessage }, { status: 403 })
+      }
+
+      // An enrolment can be large; one past the limit is refused before
+      // anything parses it.
+      if (request.method === 'POST' && pathname === '/api/series/enrollments') {
+        const limited = await withLimitedBody(request, maxEnrollmentRequestBytes)
+
+        if (limited === null) {
+          return Response.json({ message: enrollmentTooLargeMessage }, { status: 413 })
+        }
+
+        request = limited
       }
 
       // Never run without the sign-in check.

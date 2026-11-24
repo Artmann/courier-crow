@@ -29,6 +29,15 @@ export const seriesLimits = {
   stepCount: 10
 } as const
 
+// The largest enrolment request the API reads: every step at its largest
+// HTML and text, and room for the rest of the JSON. Anything larger is
+// refused before it is parsed.
+export const maxEnrollmentRequestBytes =
+  seriesLimits.stepCount * (sendLimits.htmlBytes + sendLimits.textBytes) + 256 * 1024
+
+export const enrollmentTooLargeMessage =
+  "This enrolment is too large. Keep each step's HTML and text under 500 KB."
+
 const durationPattern = /^(\d{1,6}) (minute|minutes|hour|hours|day|days)$/
 const unitMilliseconds: Record<string, number> = {
   day,

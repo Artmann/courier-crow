@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from 'bun:test'
+import { maxEnrollmentRequestBytes } from '@mailbox/core'
 import { Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 
@@ -473,6 +474,43 @@ test('the scheduled run expires app bodies even when the sweep fails, and then f
     log.mockRestore()
     logError.mockRestore()
   }
+})
+
+test('an enrolment body larger than the limit is refused before it is read', async () => {
+  const worker = createWorker(testLayers)
+  const message = {
+    message: "This enrolment is too large. Keep each step's HTML and text under 500 KB."
+  }
+  const post = (body: string | ReadableStream<Uint8Array>) =>
+    worker.fetch(
+      new Request('https://mail.acme.dev/api/series/enrollments', {
+        body,
+        headers: { 'content-type': 'application/json' },
+        method: 'POST'
+      }),
+      environmentWith({})
+    )
+  const tooLarge = 'x'.repeat(maxEnrollmentRequestBytes + 1)
+  const streamed = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(tooLarge))
+      controller.close()
+    }
+  })
+
+  const small = JSON.stringify({ steps: [], to: 'ada@example.com' })
+  const answers = [await post(tooLarge), await post(streamed), await post(small)]
+
+  expect(
+    await Promise.all(
+      answers.map(async (answer) => ({ body: await answer.json(), status: answer.status }))
+    )
+  ).toEqual([
+    { body: message, status: 413 },
+    { body: message, status: 413 },
+    // Small enough: the body reaches the API whole, which asks for a token.
+    { body: signIn, status: 401 }
+  ])
 })
 
 test('the run every 5 minutes sends the due series steps and logs what came of them', async () => {
