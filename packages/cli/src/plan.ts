@@ -58,6 +58,13 @@ export interface DeployPlan {
   // Apps the plan adds again because their domain changed: they keep their
   // log and credentials, so the plan says "move". Absent when there are none.
   movedApps?: readonly string[]
+  // app.hostname changed and the app does not answer at the new one yet:
+  // apps get new credentials, and deploy removes what Mailbox made for the
+  // old hostnames, found by its names. Absent otherwise.
+  movesFrom?: {
+    applications: readonly { hostname: string; id: string }[]
+    tokens: readonly { id: string; name: string }[]
+  }
   // Mailboxes that `mailbox purge` started deleting and has not finished.
   // Absent when there are none.
   purgingMailboxes?: readonly EmailAddress[]
@@ -288,6 +295,7 @@ export function buildPlan(
 
     // What deploying the app would create, reuse or replace.
     const resources: AppResource[] = []
+    let movesFrom: DeployPlan['movesFrom'] = undefined
 
     if (deploysApp) {
       const database = yield* cloudflare.findDatabase(resourceName)
@@ -339,6 +347,41 @@ export function buildPlan(
 
         resources.push({ _tag: 'Worker', name: workerName, state: 'replace' })
       }
+
+      // Our Worker, and the app does not answer at this hostname: when deploy
+      // credentials are named for another hostname, the app is moving from
+      // there. Only what carries Mailbox's names for such a hostname goes.
+      if (worker && Option.isNone(version)) {
+        const tokens = yield* cloudflare.serviceTokens()
+        const oldHostnames = new Set(
+          tokens.flatMap((token) => {
+            const found = token.name.match(/^mailbox deploy (.+)$/)?.[1]
+
+            return found === undefined || found === config.app.hostname ? [] : [found]
+          })
+        )
+
+        if (oldHostnames.size > 0) {
+          const applications = (yield* cloudflare
+            .mailboxApplications()
+            .pipe(withAccessMessage))
+            .filter((candidate) => oldHostnames.has(candidate.domain))
+            .map((candidate) => ({ hostname: candidate.domain, id: candidate.id }))
+          const oldTokens = tokens
+            .filter((token) => {
+              const deployFor = token.name.match(/^mailbox deploy (.+)$/)?.[1]
+              const appFor = token.name.match(/^mailbox app [a-z0-9-]+ (.+)$/)?.[1]
+
+              return (
+                (deployFor !== undefined && oldHostnames.has(deployFor)) ||
+                (appFor !== undefined && oldHostnames.has(appFor))
+              )
+            })
+            .map((token) => ({ id: token.id, name: token.name }))
+
+          movesFrom = { applications, tokens: oldTokens }
+        }
+      }
     }
 
     const desiredApps = new Set(desired.apps.map((app) => app.name))
@@ -357,6 +400,7 @@ export function buildPlan(
       ...(movedHostname.length === 0 ? {} : { appsMovedHostname: movedHostname }),
       ...(keepUnsubscribePageUntil === null ? {} : { keepUnsubscribePageUntil }),
       ...(moved.length === 0 ? {} : { movedApps: moved }),
+      ...(movesFrom === undefined ? {} : { movesFrom }),
       ...(purging.length === 0 ? {} : { purgingMailboxes: purging }),
       ...(unusedTokens.length === 0 ? {} : { unusedAppTokens: unusedTokens }),
       app: deploysApp ? 'deploy' : 'unchanged',

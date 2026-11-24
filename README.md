@@ -240,7 +240,7 @@ Edit `mail.config.ts`, run `bunx mailbox plan` to check, then `bunx mailbox depl
 - Remove a mailbox: remove it from the config. It is archived, never deleted. Its mail stays readable for its people. Put it back in the config to restore it.
 - Remove a domain: it stops receiving mail (the catch-all rule is removed) and its mailboxes are archived with their mail.
 - A domain that already has mail set up elsewhere: if it has MX records or Email Routing rules that Mailbox did not create, plan and deploy stop and list them. Run `bunx mailbox deploy --take-over` to replace exactly the records and rules the plan shows; it stops if new ones appear while you confirm. Mail from the old provider is not imported.
-- Move to a new hostname: change `app.hostname` and run `bunx mailbox deploy --take-over`. Deploy sets up Access and the Worker on the new hostname. The Access application of the old hostname stays; delete it in Zero Trust if you no longer need it. `--take-over` also replaces a Worker named `mailbox` that is not a Mailbox app.
+- Move to a new hostname: change `app.hostname` and run `bunx mailbox deploy --take-over`. Deploy sets up Access and the Worker on the new hostname, gives every app new credentials (`~ apps get new credentials (the app moves to <hostname>)`), and then removes what Mailbox made for the old hostname: its Access application, its deploy service token and the `mailbox app <name> <old hostname>` tokens. The plan lists each of them with a `-` line first. Access applications and tokens without Mailbox's names are never touched. `--take-over` also replaces a Worker named `mailbox` that is not a Mailbox app.
 
 ## Deleting mail
 

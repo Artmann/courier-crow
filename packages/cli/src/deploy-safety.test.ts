@@ -934,6 +934,49 @@ test('says that a Mailbox app is deployed at another hostname', async () => {
   expect((await Effect.runPromise(run(config, { takeOver: true }))).applied).toEqual(true)
 })
 
+test('moving the app to another hostname removes what Mailbox left at the old one, and nothing else', async () => {
+  const { calls, inspect, run } = world({
+    cloudflare: {
+      accessApplicationFields: {
+        'other.acme.dev': { name: 'Something else' },
+        'old.acme.dev': { name: 'Mailbox' }
+      },
+      accessApplications: {
+        'old.acme.dev': { audience: 'audience-old', id: 'application-old' },
+        'other.acme.dev': { audience: 'audience-other', id: 'application-other' }
+      },
+      serviceTokens: [
+        { clientId: 'c1', id: 'token-deploy-old', name: 'mailbox deploy old.acme.dev' },
+        { clientId: 'c2', id: 'token-shop-old', name: 'mailbox app shop old.acme.dev' },
+        { clientId: 'c3', id: 'token-other', name: 'something else' },
+        { clientId: 'c4', id: 'token-other-app', name: 'mailbox apps backup' }
+      ],
+      workers: ['mailbox']
+    },
+    logTerminal: true
+  })
+
+  const result = await Effect.runPromise(run(config, { takeOver: true }))
+  const plan = calls.find((line) => line.startsWith('App\n')) ?? ''
+
+  expect(result.applied).toEqual(true)
+  expect(plan).toContain('Apps\n  ~ apps get new credentials (the app moves to mail.acme.dev)')
+  expect(plan).toContain(
+    [
+      '  - remove the Access application of old.acme.dev',
+      '  - delete the service token mailbox app shop old.acme.dev',
+      '  - delete the service token mailbox deploy old.acme.dev'
+    ].join('\n')
+  )
+  expect([...(inspect.applications?.keys() ?? [])].sort()).toEqual([
+    'mail.acme.dev',
+    'other.acme.dev'
+  ])
+  expect(
+    [...(inspect.tokens?.values() ?? [])].map((token) => token.name).sort()
+  ).toEqual(['mailbox apps backup', 'mailbox deploy mail.acme.dev', 'something else'])
+})
+
 test('prints the plan before the first change', async () => {
   const { calls, run } = world({ logTerminal: true })
 

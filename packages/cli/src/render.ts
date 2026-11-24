@@ -341,6 +341,18 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
     }
   })
 
+  // What Mailbox made for the hostname it moves from. The names come from
+  // Cloudflare, so they are made printable.
+  for (const application of plan.movesFrom?.applications ?? []) {
+    accessLines.push(`- remove the Access application of ${printable(application.hostname)}`)
+  }
+
+  for (const token of [...(plan.movesFrom?.tokens ?? [])].sort((first, second) =>
+    compare(first.name, second.name)
+  )) {
+    accessLines.push(`- delete the service token ${printable(token.name)}`)
+  }
+
   if (plan.keepUnsubscribePageUntil !== undefined) {
     accessLines.push(
       `~ keep the unsubscribe page open until ${plan.keepUnsubscribePageUntil.slice(0, 10)} (mail already sent links to it)`
@@ -361,7 +373,13 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
       .sort(compare)
       .flatMap((domain) => section(domain, domainLines.get(domain) ?? [])),
     ...section('People', peopleLines),
-    ...section('Apps', [...providerLines(plan), ...appLines(plan, config)]),
+    ...section('Apps', [
+      ...providerLines(plan),
+      ...(plan.movesFrom === undefined
+        ? []
+        : [`~ apps get new credentials (the app moves to ${config.app.hostname})`]),
+      ...appLines(plan, config)
+    ]),
     ...section('Access to the app', accessLines)
   ]
 

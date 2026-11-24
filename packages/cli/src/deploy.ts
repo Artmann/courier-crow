@@ -102,6 +102,7 @@ function changesAppTokens(plan: DeployPlan): boolean {
     plan.appsWithoutCredentials.length > 0 ||
     (plan.appsMovedHostname ?? []).length > 0 ||
     (plan.unusedAppTokens ?? []).length > 0 ||
+    plan.movesFrom !== undefined ||
     plan.mail.some(
       (change) => change._tag === 'AddApp' || change._tag === 'RemoveApp'
     )
@@ -705,6 +706,19 @@ export function deploy(
       yield* terminal.print('Applying credentials for apps.')
 
       credentials = yield* applyAppCredentials(hostname)
+    }
+
+    // The app answers at its new hostname and its apps have credentials
+    // there: what Mailbox made for the old hostname goes, exactly what the
+    // plan listed. Something gone already is fine.
+    if (plan.movesFrom !== undefined) {
+      for (const application of plan.movesFrom.applications) {
+        yield* skipGone(cloudflare.deleteAccessApplication(application.id))
+      }
+
+      for (const token of plan.movesFrom.tokens) {
+        yield* skipGone(cloudflare.deleteServiceToken(token.id))
+      }
     }
 
     yield* warnAboutSeriesKey

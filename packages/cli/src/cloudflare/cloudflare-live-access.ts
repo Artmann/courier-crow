@@ -4,6 +4,7 @@ import { Effect, Option, Schema } from 'effect'
 import {
   applicationUpdateBody,
   CloudflareError,
+  mailboxApplicationName,
   unsubscribeApplicationName,
   unsubscribeDomain
 } from './cloudflare-client'
@@ -103,7 +104,7 @@ function unsubscribeApplicationBody(hostname: string): unknown {
 function applicationBody(hostname: string): unknown {
   return {
     domain: hostname,
-    name: 'Mailbox',
+    name: mailboxApplicationName,
     same_site_cookie_attribute: 'lax',
     session_duration: sessionDuration,
     type: 'self_hosted'
@@ -135,6 +136,7 @@ export function accessMethods(
   | 'deleteAccessPolicy'
   | 'deleteServiceToken'
   | 'findAccessApplication'
+  | 'mailboxApplications'
   | 'revokeAccessSessions'
   | 'serviceTokens'
   | 'unsubscribeApplications'
@@ -355,6 +357,23 @@ export function accessMethods(
             applications.find((candidate) => candidate.domain === hostname)
           ).pipe(
             Option.map((found) => ({ audience: found.aud, id: found.id }))
+          )
+        ),
+        Effect.mapError(accessError)
+      ),
+
+    // GET /accounts/:account/access/apps, all pages: ours by name, without
+    // a path.
+    mailboxApplications: () =>
+      api.getAll(apps, applicationNamed, 'Access applications').pipe(
+        Effect.map((applications) =>
+          applications.flatMap((candidate) =>
+            candidate.name === mailboxApplicationName &&
+            candidate.domain !== undefined &&
+            candidate.domain !== '' &&
+            !candidate.domain.includes('/')
+              ? [{ domain: candidate.domain, id: candidate.id }]
+              : []
           )
         ),
         Effect.mapError(accessError)

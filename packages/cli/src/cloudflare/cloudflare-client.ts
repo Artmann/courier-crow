@@ -121,6 +121,9 @@ export function unsubscribeDomain(hostname: string): string {
   return `${hostname}/u/*`
 }
 
+// The name of the app's own Access application.
+export const mailboxApplicationName = 'Mailbox'
+
 export const unsubscribePolicyName = 'Mailbox unsubscribe'
 export const unsubscribeApplicationName = 'Mailbox unsubscribe page'
 
@@ -223,6 +226,12 @@ export interface CloudflareShape {
   ) => Effect.Effect<readonly MxRecord[], CloudflareError>
   // Throws alreadyExists when the sending domain is onboarded already.
   onboardSending: (zone: Zone) => Effect.Effect<void, CloudflareError>
+  // The app's own Access applications deploy made, for any hostname: named
+  // "Mailbox", on a domain without a path.
+  mailboxApplications: () => Effect.Effect<
+    readonly { domain: string; id: string }[],
+    CloudflareError
+  >
   // Ends the open Access sessions of one person.
   revokeAccessSessions: (email: string) => Effect.Effect<void, CloudflareError>
   // Email Routing rules, not counting the catch-all rule.
@@ -797,6 +806,23 @@ export function CloudflareFake(
       foreignMxRecords: (zone) =>
         call('foreignMxRecords', zone.domain, () =>
           domainState(zone.domain).mxRecords.map((record) => ({ ...record }))
+        ),
+
+      // An application's name is "Mailbox" unless its fields say otherwise.
+      mailboxApplications: () =>
+        call(
+          'mailboxApplications',
+          '',
+          () =>
+            [...applications.entries()]
+              .filter(
+                ([domain]) =>
+                  !domain.includes('/') &&
+                  (applicationFields.get(domain)?.['name'] ?? mailboxApplicationName) ===
+                    mailboxApplicationName
+              )
+              .map(([domain, found]) => ({ domain, id: found.id })),
+          accessFailure
         ),
 
       onboardSending: (zone) =>
