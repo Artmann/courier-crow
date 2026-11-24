@@ -564,6 +564,22 @@ test('a step whose bodies cannot be read goes back 15 minutes later and the othe
   expect(lee.id).not.toEqual(kim.id)
 })
 
+test('a run stops claiming steps 4 minutes after it started', async () => {
+  const world = await setupSeries()
+  const [kim] = await two(world)
+
+  // The first send takes four minutes.
+  await world.duringSend(TestClock.adjust('4 minutes'))
+
+  expect(await runAt(world, kim.createdAt + minute)).toEqual({
+    failed: 0,
+    postponed: 0,
+    sent: 1,
+    skipped: 0
+  })
+  expect((await firstSteps(world)).map((step) => step.state)).toEqual(['sent', 'scheduled'])
+})
+
 test('one token per app and address, used by every series mail to it', async () => {
   const world = await setupSeries()
   const first = await enrolled(world)

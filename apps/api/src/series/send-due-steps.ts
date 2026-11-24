@@ -32,6 +32,10 @@ export const notPreparedReason = 'could not be prepared'
 // Reading one stored body may take this long.
 const readTimeout = '20 seconds'
 
+// A run claims no new step this long after it started, so it ends well
+// before the next one and within the Cron Trigger's limits.
+export const runDeadlineMilliseconds = 4 * 60_000
+
 const rateLimitReasons = new Set<string>([dailyLimitReason, monthlyLimitReason, rateLimitReason])
 
 // What came of one claimed step.
@@ -296,6 +300,11 @@ export function sendDueSteps(options: {
       // The pause comes before the claim, so a claimed step is sent at once.
       if (hasSent && pause > 0) {
         yield* Effect.sleep(pause)
+      }
+
+      // What is left waits for the next run.
+      if ((yield* Clock.currentTimeMillis) - now >= runDeadlineMilliseconds) {
+        break
       }
 
       const queuedAt = yield* isoNow()
