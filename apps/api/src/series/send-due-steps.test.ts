@@ -829,6 +829,31 @@ test('steps due during a long pause go out after it instead of being skipped as 
   }
 })
 
+test('a step that was more than 7 days late before a pause began is still skipped after it', async () => {
+  const world = await setupSeries()
+  const { createdAt } = await enrolled(world)
+
+  // The key goes missing on day 8, when the welcome is 8 days late, the tips
+  // 5 and the check-in 1; it is back on day 9.
+  await runAt(world, createdAt + 8 * day, { withoutKey: true })
+
+  for (let run = 0; run < 3; run++) {
+    await runAt(world, createdAt + 9 * day)
+  }
+
+  expect({
+    sent: (await world.sent()).map((mail) => mail.subject),
+    steps: (await world.steps()).map((step) => [step.state, step.failure_reason])
+  }).toEqual({
+    sent: ['Three tips', 'How is it going?'],
+    steps: [
+      ['skipped', 'too late to send'],
+      ['sent', null],
+      ['sent', null]
+    ]
+  })
+})
+
 test('a refused key puts the step back as it was, stops the run, and pauses series until a send works', async () => {
   const world = await setupSeries()
   const [kim] = await two(world)

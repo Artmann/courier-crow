@@ -51,14 +51,16 @@ CREATE TABLE apps (
 -- series_blocked_reason and series_blocked_at: why and since when the
 -- scheduler stopped because of the provider account (no key, a refused key
 -- or domain, a used-up quota); no rows once the pause ends.
--- series_unblocked_at: when the last pause ended; a step is not too late
--- for the time the pause took. series_sweep_after: the last stored key
--- under series/ the daily sweep of left-over bodies looked at.
+-- series_last_blocked_at and series_unblocked_at: when the last pause began
+-- and ended; the time a pause took does not make a step too late.
+-- series_sweep_after: the last stored key under series/ the daily sweep of
+-- left-over bodies looked at.
 CREATE TABLE deployment_settings (
   name TEXT PRIMARY KEY CHECK (
     name IN (
       'series_blocked_at',
       'series_blocked_reason',
+      'series_last_blocked_at',
       'series_provider',
       'series_sweep_after',
       'series_unblocked_at'

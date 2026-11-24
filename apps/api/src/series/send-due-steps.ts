@@ -147,17 +147,36 @@ export function sendDueSteps(options: {
     }
 
     // Time spent paused does not make a step too late: while paused, no step
-    // is skipped for it, and after a pause a step counts as due no earlier
-    // than the moment the pause ended.
+    // is skipped for it. After the last pause, a step due during it is late
+    // from the moment the pause ended (max(due, end)); a step due before it
+    // is late by the time before the pause plus the time since, so one that
+    // was more than 7 days late when the pause began is still skipped.
     const isPaused = Option.isSome(seriesPause)
-    const unblockedAt = Option.match(yield* queries.seriesUnblockedAt(), {
-      onNone: () => 0,
-      onSome: (value) => Date.parse(value)
+    const lastPause = Option.match(yield* queries.lastSeriesPause(), {
+      onNone: () => null,
+      onSome: (pause) => ({
+        endedAt: Date.parse(pause.endedAt),
+        startedAt: Date.parse(pause.startedAt)
+      })
     })
+    const lateness = (dueAt: number) => {
+      if (
+        lastPause === null ||
+        Number.isNaN(lastPause.startedAt) ||
+        Number.isNaN(lastPause.endedAt)
+      ) {
+        return now - dueAt
+      }
+
+      const paused = Math.max(
+        0,
+        Math.min(lastPause.endedAt, now) - Math.max(lastPause.startedAt, dueAt)
+      )
+
+      return now - dueAt - paused
+    }
     const isTooLate = (step: StepRow) =>
-      !isPaused &&
-      now - Math.max(Date.parse(step.dueAt), Number.isNaN(unblockedAt) ? 0 : unblockedAt) >
-        tooLateMilliseconds
+      !isPaused && lateness(Date.parse(step.dueAt)) > tooLateMilliseconds
 
     const due = yield* queries.dueSteps(new Date(now).toISOString(), maxStepsPerRun)
 

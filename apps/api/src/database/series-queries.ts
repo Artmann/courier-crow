@@ -191,11 +191,14 @@ interface SeriesQueriesShape {
   // used-up quota). The first time stays while the reason stays; a new
   // reason starts it again.
   setSeriesPause: (pause: { reason: string; since: string }) => Effect.Effect<void, Failure>
-  // Ends a pause, and records when as series_unblocked_at. False when there
-  // was none.
+  // Ends a pause, and records when it began and ended (series_last_blocked_at
+  // and series_unblocked_at). False when there was none.
   clearSeriesPause: (at: string) => Effect.Effect<boolean, Failure>
-  // When the last pause ended; none when there never was one.
-  seriesUnblockedAt: () => Effect.Effect<Option.Option<string>, Failure>
+  // When the last pause began and ended; none when there never was one.
+  lastSeriesPause: () => Effect.Effect<
+    Option.Option<{ endedAt: string; startedAt: string }>,
+    Failure
+  >
   // Whether a step of an active enrolment is still to go out, due or not.
   hasScheduledSteps: () => Effect.Effect<boolean, Failure>
   // reason: why, when it is not a cancel or an unsubscribe (too late).
@@ -677,24 +680,27 @@ export class SeriesQueries extends Context.Service<SeriesQueries, SeriesQueriesS
           })
         ),
 
-        // The end time is written after the pause rows go. If that write
-        // fails, steps due during the pause may be skipped as too late; the
-        // pause itself has ended either way.
+        // The start and end of the pause are written, in one statement, after
+        // the pause rows go. If that write fails, steps due during the pause
+        // may be skipped as too late; the pause itself has ended either way.
         clearSeriesPause: timed('clearSeriesPause', (at: string) =>
           Effect.gen(function* () {
-            const cleared = yield* sql<{ name: string }>`
+            const cleared = yield* sql<{ name: string; value: string }>`
               DELETE FROM deployment_settings
               WHERE name IN ('series_blocked_reason', 'series_blocked_at')
-              RETURNING name
+              RETURNING name, value
             `
 
             if (cleared.length === 0) {
               return false
             }
 
+            const startedAt =
+              cleared.find((row) => row.name === 'series_blocked_at')?.value ?? at
+
             yield* sql`
               INSERT INTO deployment_settings (name, value)
-              VALUES ('series_unblocked_at', ${at})
+              VALUES ('series_last_blocked_at', ${startedAt}), ('series_unblocked_at', ${at})
               ON CONFLICT (name) DO UPDATE SET value = excluded.value
             `
 
@@ -712,10 +718,20 @@ export class SeriesQueries extends Context.Service<SeriesQueries, SeriesQueriesS
           `.pipe(Effect.map((rows) => rows[0]?.found === 1))
         ),
 
-        seriesUnblockedAt: timed('seriesUnblockedAt', () =>
-          sql<{ value: string }>`
-            SELECT value FROM deployment_settings WHERE name = 'series_unblocked_at'
-          `.pipe(Effect.map((rows) => Option.fromNullishOr(rows[0]?.value)))
+        lastSeriesPause: timed('lastSeriesPause', () =>
+          sql<{ name: string; value: string }>`
+            SELECT name, value FROM deployment_settings
+            WHERE name IN ('series_last_blocked_at', 'series_unblocked_at')
+          `.pipe(
+            Effect.map((rows) => {
+              const startedAt = rows.find((row) => row.name === 'series_last_blocked_at')?.value
+              const endedAt = rows.find((row) => row.name === 'series_unblocked_at')?.value
+
+              return startedAt === undefined || endedAt === undefined
+                ? Option.none()
+                : Option.some({ endedAt, startedAt })
+            })
+          )
         ),
 
         skipStep: timed('skipStep', (id: string, queuedAt: string, reason: string | null) =>
