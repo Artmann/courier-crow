@@ -188,7 +188,8 @@ interface SeriesQueriesShape {
   // Why series are paused, and since when; none when they are not.
   seriesPause: () => Effect.Effect<Option.Option<{ reason: string; since: string }>, Failure>
   // Records why the scheduler stopped (no key, a refused key or domain, a
-  // used-up quota). The first time stays while it goes on.
+  // used-up quota). The first time stays while the reason stays; a new
+  // reason starts it again.
   setSeriesPause: (pause: { reason: string; since: string }) => Effect.Effect<void, Failure>
   // Ends a pause, and records when as series_unblocked_at. False when there
   // was none.
@@ -656,16 +657,22 @@ export class SeriesQueries extends Context.Service<SeriesQueries, SeriesQueriesS
 
         setSeriesPause: timed('setSeriesPause', (pause: { reason: string; since: string }) =>
           Effect.gen(function* () {
+            // The first time it stopped for this reason is kept; a new
+            // reason starts the time again. The time is written before the
+            // reason, so a failure in between leaves the old reason, and the
+            // next pause with the new one writes the time again.
+            yield* sql`
+              INSERT INTO deployment_settings (name, value)
+              VALUES ('series_blocked_at', ${pause.since})
+              ON CONFLICT (name) DO UPDATE SET value = excluded.value
+              WHERE (
+                SELECT value FROM deployment_settings WHERE name = 'series_blocked_reason'
+              ) IS NOT ${pause.reason}
+            `
             yield* sql`
               INSERT INTO deployment_settings (name, value)
               VALUES ('series_blocked_reason', ${pause.reason})
               ON CONFLICT (name) DO UPDATE SET value = excluded.value
-            `
-            // The first time it stopped for this reason is kept.
-            yield* sql`
-              INSERT INTO deployment_settings (name, value)
-              VALUES ('series_blocked_at', ${pause.since})
-              ON CONFLICT (name) DO NOTHING
             `
           })
         ),

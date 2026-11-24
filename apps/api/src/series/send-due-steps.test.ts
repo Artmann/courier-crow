@@ -754,6 +754,26 @@ test('the missing-key pause ends on the first run with a key, even with nothing 
   expect(await pause(world)).toEqual(null)
 })
 
+test('a pause keeps its first time while its reason stays, and starts again when the reason changes', async () => {
+  const world = await setupSeries()
+  const { createdAt } = await enrolled(world)
+  const iso = (time: number) => new Date(time).toISOString()
+
+  await world.failWith('API key is invalid', 'blocked')
+  await runAt(world, createdAt + minute)
+  await runAt(world, createdAt + 20 * minute)
+  const sameReason = await pause(world)
+
+  await world.failWith(quotaReason, 'blocked')
+  await runAt(world, createdAt + 40 * minute)
+  const otherReason = await pause(world)
+
+  expect({ otherReason, sameReason }).toEqual({
+    otherReason: { reason: quotaReason, since: iso(createdAt + 40 * minute) },
+    sameReason: { reason: 'API key is invalid', since: iso(createdAt + minute) }
+  })
+})
+
 test('a pause ends at the start of a run when no step of an active enrolment is left to send', async () => {
   const world = await setupSeries()
   const { createdAt } = await enrolled(world)
