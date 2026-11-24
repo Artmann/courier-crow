@@ -1,10 +1,10 @@
-import { EmailAddress } from '@mailbox/core'
-import { Clock, Effect, Option, Schema } from 'effect'
+import { Clock, Effect, Option } from 'effect'
 import { HttpApiBuilder } from 'effect/http-api'
 
 import { Api } from '../api'
 import { ReadingQueries } from '../database/reading-queries'
 import { SeriesQueries } from '../database/series-queries'
+import { normalizedAddress } from '../database/stored-address'
 import { TransactionalQueries } from '../database/transactional-queries'
 import { answerFailures as answerFailuresOf, Forbidden, NotFound } from '../http-errors'
 import { Identity } from '../identity/identity'
@@ -15,7 +15,6 @@ import { stepBodyKeys, toEnrollmentResponse } from './enrollment'
 const appGone = 'This app does not exist. Check mail.config.ts.'
 const enrollmentGone = 'This enrolment does not exist. Check the link.'
 
-const decodeEmailAddress = Schema.decodeUnknownOption(EmailAddress)
 
 export const AppSeriesHandlers = HttpApiBuilder.group(
   Api,
@@ -145,17 +144,15 @@ export const AppSeriesHandlers = HttpApiBuilder.group(
         answerFailures(
           Effect.gen(function* () {
             const { name, person } = yield* openApp(params.name)
-            const address = decodeEmailAddress(params.address.trim())
 
-            // An address that cannot be suppressed has nothing to remove.
-            if (Option.isSome(address)) {
-              yield* queries.removeSuppression(
-                name,
-                address.value,
-                person,
-                new Date(yield* Clock.currentTimeMillis).toISOString()
-              )
-            }
+            // Compared as stored, not against today's pattern, so an address
+            // suppressed under an older pattern can still be allowed again.
+            yield* queries.removeSuppression(
+              name,
+              normalizedAddress(params.address),
+              person,
+              new Date(yield* Clock.currentTimeMillis).toISOString()
+            )
           })
         )
     })

@@ -1,16 +1,17 @@
-import { EmailAddress } from '@mailbox/core'
-import type { ThreadId } from '@mailbox/core'
-import { Context, Effect, Layer, Option, Schema } from 'effect'
+import type { EmailAddress, ThreadId } from '@mailbox/core'
+import { Context, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 import type { SqlError } from 'effect/sql/SqlError'
 
 import { timed } from './database-timeout'
+import { storedAddress } from './stored-address'
 import type { DatabaseTimeout } from './database-timeout'
 
 // Small lookups the read endpoints need to decide who may see what. Every
 // public method fails with DatabaseTimeout after 10 seconds.
 
-const decodeEmailAddress = Schema.decodeUnknownSync(EmailAddress)
+// Stored addresses never fail to read; see stored-address.ts.
+const decodeEmailAddress = storedAddress
 
 type Failure = DatabaseTimeout | SqlError
 

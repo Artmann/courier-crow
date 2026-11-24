@@ -1,11 +1,11 @@
-import { EmailAddress } from '@mailbox/core'
-import type { MessageId, ThreadId } from '@mailbox/core'
+import type { EmailAddress, MessageId, ThreadId } from '@mailbox/core'
 import { Context, Effect, Layer, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 import type { SqlError } from 'effect/sql/SqlError'
 
 import { timed } from './database-timeout'
 import type { DatabaseTimeout } from './database-timeout'
+import { storedAddress, storedAddresses } from './stored-address'
 
 // Lookups and conditional writes the sending endpoints need. Every public
 // method fails with DatabaseTimeout after 10 seconds.
@@ -14,10 +14,6 @@ import type { DatabaseTimeout } from './database-timeout'
 // Readers only look at attachments through a message, so it stays invisible
 // until a draft takes it.
 
-const decodeEmailAddress = Schema.decodeUnknownSync(EmailAddress)
-const decodeEmailAddresses = Schema.decodeUnknownSync(
-  Schema.Array(EmailAddress)
-)
 const decodeStrings = Schema.decodeUnknownSync(Schema.Array(Schema.String))
 
 type Failure = DatabaseTimeout | SqlError
@@ -196,7 +192,7 @@ export class SendingQueries extends Context.Service<
             `.pipe(
               Effect.map((rows) =>
                 Option.map(Option.fromNullishOr(rows[0]), (row) => ({
-                  mailbox: decodeEmailAddress(row.mailbox_address),
+                  mailbox: storedAddress(row.mailbox_address),
                   threadId: row.thread_id as ThreadId
                 }))
               )
@@ -274,31 +270,31 @@ export class SendingQueries extends Context.Service<
 
               return Option.some({
                 attachments: attachments.map(toAttachment),
-                cc: decodeEmailAddresses(JSON.parse(row.cc_json)),
+                cc: storedAddresses(row.cc_json),
                 createdAt: row.created_at,
                 createdBy:
                   row.created_by === null
                     ? null
-                    : decodeEmailAddress(row.created_by),
+                    : storedAddress(row.created_by),
                 failureReason: row.failure_reason,
                 from: {
-                  address: decodeEmailAddress(row.from_address),
+                  address: storedAddress(row.from_address),
                   name: row.from_name
                 },
                 id: row.id as MessageId,
                 inReplyTo: row.in_reply_to,
                 isOutcomeUncertain: row.outcome_uncertain === 1,
-                mailbox: decodeEmailAddress(row.mailbox_address),
+                mailbox: storedAddress(row.mailbox_address),
                 queuedAt: row.queued_at,
                 references: decodeStrings(JSON.parse(row.references_json)),
-                replyTo: decodeEmailAddresses(JSON.parse(row.reply_to_json)),
+                replyTo: storedAddresses(row.reply_to_json),
                 rfcMessageId: row.rfc_message_id,
                 sentAt: row.sent_at,
                 state: row.state,
                 subject: row.subject,
                 text: row.text,
                 threadId: row.thread_id as ThreadId,
-                to: decodeEmailAddresses(JSON.parse(row.to_json))
+                to: storedAddresses(row.to_json)
               } satisfies OutgoingRow)
             })
           ),

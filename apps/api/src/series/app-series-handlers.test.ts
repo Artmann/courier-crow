@@ -201,6 +201,36 @@ test('allowing an address again lets a new enrolment send', async () => {
   )
 })
 
+test('stored addresses that today\'s pattern refuses are listed as stored, and can be allowed again', async () => {
+  const { enroll, json, sql } = await setupSeries()
+  const made = await enroll(onboarding)
+
+  await sql(
+    (client) => client`UPDATE enrollments SET to_address = '.kim@example.com' WHERE id = ${String(made.body.id)}`
+  )
+  await sql(
+    (client) => client`
+      INSERT INTO suppressions (app_name, address, reason, created_at)
+      VALUES ('shop', 'old..style@example.com', 'unsubscribed', '2026-11-01T00:00:00.000Z')
+    `
+  )
+
+  const listed = await json(chris, 'GET', '/api/apps/shop/enrollments')
+  const details = await json(chris, 'GET', `/api/apps/shop/enrollments/${String(made.body.id)}`)
+  const suppressions = await json(chris, 'GET', '/api/apps/shop/suppressions')
+
+  expect([
+    (listed.body.enrollments as { to: string }[]).map((entry) => entry.to),
+    details.body.to,
+    (suppressions.body.suppressions as { address: string }[]).map((entry) => entry.address)
+  ]).toEqual([['.kim@example.com'], '.kim@example.com', ['old..style@example.com']])
+
+  // Allowed again by the address as it is listed, in any case.
+  await json(chris, 'DELETE', '/api/apps/shop/suppressions/Old..Style%40Example.com')
+
+  expect(await sql((client) => client`SELECT address FROM suppressions`)).toEqual([])
+})
+
 test('a suppression list pages by 50', async () => {
   const { json, sql } = await withEnrollments()
 

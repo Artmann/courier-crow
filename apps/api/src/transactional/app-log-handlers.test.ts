@@ -256,6 +256,22 @@ test('search finds the recipient or the subject, and takes % and _ as they are',
   expect(await ids('  ')).toEqual(['d', 'c', 'b', 'a'])
 })
 
+test('a recipient stored before the pattern was tightened is listed as stored', async () => {
+  const { insert, json } = await setup()
+
+  await insert({ createdAt: '2026-11-01T00:00:00.000Z', id: 'old', to: 'kim@localhost' })
+
+  const log = await json(chris, '/api/apps/shop/messages')
+  const message = await json(chris, '/api/apps/shop/messages/old')
+
+  const entries = (log.body?.['messages'] ?? []) as { to: string }[]
+
+  expect([entries.map((entry) => entry.to), message.body?.['to']]).toEqual([
+    ['kim@localhost'],
+    'kim@localhost'
+  ])
+})
+
 test('only viewers read a log, and an unknown app is a 404', async () => {
   const { insert, json } = await setup()
 

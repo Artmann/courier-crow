@@ -5,6 +5,7 @@ import { SqlClient } from 'effect/sql/SqlClient'
 import type { SqlError } from 'effect/sql/SqlError'
 
 import { timed } from './database-timeout'
+import { storedAddress } from './stored-address'
 import type { DatabaseTimeout } from './database-timeout'
 
 // D1 has no transactions. Every write here is an upsert or a delete that
@@ -33,7 +34,8 @@ export class MailboxNotFound extends Schema.TaggedError<MailboxNotFound>()(
 ) {}
 
 const decodeCurrentState = Schema.decodeUnknownSync(CurrentState)
-const decodeEmailAddress = Schema.decodeUnknownSync(EmailAddress)
+// Stored addresses never fail to read; see stored-address.ts.
+const decodeEmailAddress = storedAddress
 
 interface DirectoryRepositoryShape {
   // Safe to run twice: every change is an upsert or a delete that tolerates

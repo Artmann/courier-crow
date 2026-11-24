@@ -830,6 +830,37 @@ test('archived mailboxes keep their threads', async () => {
   expect<unknown>(page).toEqual({ nextCursor: null, threads: [summary(1)] })
 })
 
+test('stored addresses that do not match today\'s pattern are read as they were stored', async () => {
+  const thread = await run(
+    Effect.gen(function* () {
+      const repository = yield* ThreadRepository
+      const sql = yield* SqlClient
+
+      yield* repository.saveMessage(received(1), details())
+      yield* sql`
+        UPDATE messages SET
+          from_address = 'kim@localhost',
+          to_json = '["hello@acme.dev","odd address@acme.dev"]',
+          cc_json = '["a..b@acme.dev"]',
+          reply_to_json = '["reply@localhost"]'
+        WHERE id = 'message-1'
+      `
+
+      return yield* repository.findThread('thread-1' as ThreadId)
+    })
+  )
+
+  expect<unknown>(
+    Option.map(thread, (found) =>
+      found.messages.map((message) => [message.from.address, message.to, message.cc, message.replyTo])
+    )
+  ).toEqual(
+    Option.some([
+      ['kim@localhost', ['hello@acme.dev', 'odd address@acme.dev'], ['a..b@acme.dev'], ['reply@localhost']]
+    ])
+  )
+})
+
 test('removing a domain leaves its archived mailboxes and their mail', async () => {
   const result = await run(
     Effect.gen(function* () {

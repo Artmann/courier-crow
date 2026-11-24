@@ -5,6 +5,7 @@ import { SqlClient } from 'effect/sql/SqlClient'
 import type { SqlError } from 'effect/sql/SqlError'
 
 import { timed } from './database-timeout'
+import { storedAddress } from './stored-address'
 import type { DatabaseTimeout } from './database-timeout'
 
 // Lookups and conditional writes for series. Every public method fails with
@@ -22,7 +23,8 @@ import type { DatabaseTimeout } from './database-timeout'
 //   skips them.
 
 const decodeDomainName = Schema.decodeUnknownSync(DomainName)
-const decodeEmailAddress = Schema.decodeUnknownSync(EmailAddress)
+// Stored addresses never fail to read; see stored-address.ts.
+const decodeEmailAddress = storedAddress
 const decodeSeries = Schema.decodeUnknownSync(AppSeriesSettings)
 
 type Failure = DatabaseTimeout | SqlError

@@ -9,6 +9,7 @@ import { SqlClient } from 'effect/sql/SqlClient'
 import type { SqlError } from 'effect/sql/SqlError'
 
 import { timed } from './database-timeout'
+import { storedAddress, storedAddresses } from './stored-address'
 import type { DatabaseTimeout } from './database-timeout'
 import type {
   StoredMessage,
@@ -90,10 +91,6 @@ const Authentication = Schema.NullOr(
   })
 )
 const decodeAuthentication = Schema.decodeUnknownSync(Authentication)
-const decodeEmailAddress = Schema.decodeUnknownSync(EmailAddress)
-const decodeEmailAddresses = Schema.decodeUnknownSync(
-  Schema.Array(EmailAddress)
-)
 
 interface MessageRow {
   authentication_json: string | null
@@ -144,11 +141,11 @@ function toStoredMessage(
         ? null
         : JSON.parse(row.authentication_json)
     ),
-    cc: decodeEmailAddresses(JSON.parse(row.cc_json)),
+    cc: storedAddresses(row.cc_json),
     createdAt: row.created_at,
     failureReason: row.failure_reason,
     from: {
-      address: decodeEmailAddress(row.from_address),
+      address: storedAddress(row.from_address),
       name: row.from_name
     },
     html: row.html,
@@ -157,13 +154,13 @@ function toStoredMessage(
     isParsed: row.is_parsed === 1,
     isTruncated: row.is_truncated === 1,
     queuedAt: row.queued_at,
-    replyTo: decodeEmailAddresses(JSON.parse(row.reply_to_json)),
+    replyTo: storedAddresses(row.reply_to_json),
     rfcMessageId: row.rfc_message_id,
     sentAt: row.sent_at,
     state: row.state,
     subject: row.subject,
     text: row.text,
-    to: decodeEmailAddresses(JSON.parse(row.to_json))
+    to: storedAddresses(row.to_json)
   }
 }
 
@@ -412,7 +409,7 @@ export class ThreadRepository extends Context.Service<
                 id,
                 isArchived: thread.is_archived === 1,
                 isRead: thread.is_read === 1,
-                mailbox: decodeEmailAddress(thread.mailbox_address),
+                mailbox: storedAddress(thread.mailbox_address),
                 messages: messages.map((row) =>
                   toStoredMessage(row, attachments)
                 ),
