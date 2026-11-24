@@ -141,6 +141,46 @@ test('a name is needed, unique in the mailbox and at most 60 characters; the tex
   })
 })
 
+test('a snippet name is taken whatever its case and its runs of spaces', async () => {
+  const { json } = await setupOutreach()
+  const base = '/api/mailboxes/hello@acme.dev/snippets'
+
+  await json(chris, 'POST', base, { name: 'Follow up', text: 'Hi' })
+  const other = await json(chris, 'POST', base, { name: 'Other', text: 'Hi' })
+  const otherId = (other.body as { id: string }).id
+  const spaced = await json(chris, 'POST', base, { name: 'Last  \t try', text: 'Hi' })
+
+  expect({
+    otherCase: await json(chris, 'POST', base, { name: 'FOLLOW UP', text: 'Hello' }),
+    otherSpaces: await json(chris, 'POST', base, { name: 'follow    up', text: 'Hello' }),
+    renamedOntoTaken: await json(chris, 'PUT', `${base}/${otherId}`, {
+      name: 'Follow Up',
+      text: 'Hi'
+    }),
+    spacedName: (spaced.body as { name: string }).name
+  }).toEqual({
+    otherCase: {
+      body: {
+        message: 'A snippet named "FOLLOW UP" already exists in this mailbox. Pick another name.'
+      },
+      status: 409
+    },
+    otherSpaces: {
+      body: {
+        message: 'A snippet named "follow up" already exists in this mailbox. Pick another name.'
+      },
+      status: 409
+    },
+    renamedOntoTaken: {
+      body: {
+        message: 'A snippet named "Follow Up" already exists in this mailbox. Pick another name.'
+      },
+      status: 409
+    },
+    spacedName: 'Last try'
+  })
+})
+
 test('a snippet of another mailbox cannot be changed or deleted through this one', async () => {
   const { json } = await setupOutreach()
   const added = await json(chris, 'POST', '/api/mailboxes/billing@acme.dev/snippets', {

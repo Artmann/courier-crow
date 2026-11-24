@@ -417,7 +417,8 @@ CREATE TABLE contact_notes (
 
 -- Saved pieces of text of a mailbox, shared by everyone with access to it.
 -- Placeholders such as {{firstName}} are plain text here; the web app fills
--- them in when a snippet is inserted.
+-- them in when a snippet is inserted. A name is unique in its mailbox
+-- without regard to case; the API makes each run of spaces in it one space.
 CREATE TABLE snippets (
   id TEXT PRIMARY KEY,
   mailbox_address TEXT NOT NULL,
@@ -427,5 +428,5 @@ CREATE TABLE snippets (
   updated_by TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  UNIQUE (mailbox_address, name)
+  UNIQUE (mailbox_address, name COLLATE NOCASE)
 );

@@ -8,8 +8,10 @@ import { timed } from './database-timeout'
 import { storedAddress } from './stored-address'
 import type { DatabaseTimeout } from './database-timeout'
 
-// Saved pieces of text of a mailbox. Each write is one statement. Every
-// public method fails with DatabaseTimeout after 10 seconds.
+// Saved pieces of text of a mailbox. Each write is one statement. A name is
+// unique in its mailbox without regard to case (COLLATE NOCASE in the
+// constraint and the comparisons). Every public method fails with
+// DatabaseTimeout after 10 seconds.
 
 type Failure = DatabaseTimeout | SqlError
 
@@ -142,7 +144,7 @@ export class SnippetQueries extends Context.Service<
                     ${snippet.id}, ${snippet.mailbox}, ${snippet.name}, ${snippet.text},
                     ${snippet.person}, ${snippet.person}, ${at}, ${at}
                   )
-                  ON CONFLICT (mailbox_address, name) DO NOTHING
+                  ON CONFLICT DO NOTHING
                   RETURNING id
                 `
 
@@ -222,7 +224,7 @@ export class SnippetQueries extends Context.Service<
                 const taken = yield* sql<{ id: string }>`
                   SELECT id FROM snippets
                   WHERE mailbox_address = ${snippet.mailbox}
-                    AND name = ${snippet.name}
+                    AND name = ${snippet.name} COLLATE NOCASE
                     AND id <> ${snippet.id}
                 `
 

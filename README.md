@@ -453,7 +453,7 @@ In the sidebar, the open mailbox has two pages under its name: **Contacts** and 
 
 ### Snippets
 
-A snippet is a saved piece of text, such as an opener or an answer you give often. Add, change and delete them on the **Snippets** page. A name is at most 60 characters and unique in the mailbox; the text is at most 10,000 characters.
+A snippet is a saved piece of text, such as an opener or an answer you give often. Add, change and delete them on the **Snippets** page. A name is at most 60 characters and unique in the mailbox: `Intro` and `intro` are the same name, and so are `Follow up` and `Follow   up` (runs of spaces become one). The text is at most 10,000 characters.
 
 In a mail, type `/` at the start of a line, or press the **Snippets** button under the text. A list opens; type to narrow it, move with the arrow keys, press Enter to insert the snippet and Escape to close the list. A `/` that opened the list is replaced by the snippet.
 

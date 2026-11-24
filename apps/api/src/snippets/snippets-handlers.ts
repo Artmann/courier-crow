@@ -25,10 +25,12 @@ import { requireAccess, requireActive, requirePerson } from '../identity/require
 
 const snippetGone = 'This snippet no longer exists. Refresh the list.'
 
-// The name is one line, trimmed. The text is kept as written.
+// The name is one line, trimmed, with each run of spaces made one space, so
+// two names that look the same are the same (the database compares them
+// without regard to case). The text is kept as written.
 function readSnippet(body: { name: string; text: string }) {
   return Effect.gen(function* () {
-    const name = stripControlCharacters(body.name, ' ').trim()
+    const name = stripControlCharacters(body.name, ' ').trim().replaceAll(/\s+/g, ' ')
 
     if (name === '') {
       return yield* Effect.fail(
