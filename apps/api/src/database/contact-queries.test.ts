@@ -377,6 +377,30 @@ test('a tagged address of a mailbox is not a contact; tagged outside addresses a
   })
 })
 
+test('a mailbox whose own local part has a + is not a contact, with or without a further tag', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+
+      yield* sql`INSERT INTO mailboxes (address, domain, state) VALUES ('team+ops@acme.dev', 'acme.dev', 'active')`
+      yield* send('s1', { to: [decodeEmail('team+ops@acme.dev'), ada] }, at(1))
+      yield* receive({ at: at(2), from: 'team+ops@acme.dev', messageId: 't1' })
+
+      return {
+        contacts: (yield* list()).contacts.map((found) => found.address),
+        parties: yield* sql<{ address: string }>`
+          SELECT address FROM message_parties ORDER BY address
+        `
+      }
+    })
+  )
+
+  expect<unknown>(result).toEqual({
+    contacts: [ada],
+    parties: [{ address: 'ada@outside.com' }]
+  })
+})
+
 test('an address that becomes a mailbox of the deployment stops being a contact', async () => {
   const result = await run(
     Effect.gen(function* () {
