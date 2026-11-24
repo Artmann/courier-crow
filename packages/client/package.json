@@ -13,6 +13,9 @@
     "lint": "oxlint --config ../../.oxlintrc.json src",
     "test": "bun test"
   },
+  "dependencies": {
+    "@mailbox/core": "workspace:*"
+  },
   "devDependencies": {
     "@react-email/render": "^2.3.1",
     "@types/react": "^19.3.0",

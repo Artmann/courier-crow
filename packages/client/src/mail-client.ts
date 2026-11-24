@@ -2,6 +2,12 @@
 // mail.config.ts. Plain fetch and Web APIs only, so it runs in Node, Bun,
 // Workers and edge runtimes. It never retries on its own.
 
+import {
+  enrollmentMessages,
+  findStepsProblem,
+  seriesLimits
+} from '@mailbox/core/mail-rules'
+
 // status is the HTTP status of Mailbox's answer, so an app can tell, for
 // example, a message that is being sent (409) from one that is not valid
 // (422). It is 0 when there was no answer to refuse: a missing setting, or a
@@ -79,7 +85,60 @@ export interface StoredMessage {
   to: string
 }
 
+// One mail of a series. after is the time from the enrolment: '0 minutes',
+// '12 hours', '3 days'. Steps go in order of time.
+export type SeriesStep = { after: string; subject: string } & (
+  | { html: string; text: string }
+  | { template: TemplateElement }
+)
+
+export interface SeriesEnrollment {
+  // Unique per enrolment, for example `onboarding-${user.id}`. Enrolling
+  // again with the same key and content gives the same enrolment.
+  key: string
+  series: string
+  steps: readonly SeriesStep[]
+  to: string
+}
+
+export interface StoredEnrollmentStep {
+  dueAt: string
+  failureReason: string | null
+  isOutcomeUncertain: boolean
+  notice: string | null
+  position: number
+  sentAt: string | null
+  state: 'failed' | 'queued' | 'scheduled' | 'sent' | 'skipped'
+  subject: string
+}
+
+// unsubscribed: the person unsubscribed from this app's series, before or
+// after the enrolment. Nothing more is sent.
+export interface StoredEnrollment {
+  createdAt: string
+  id: string
+  key: string
+  series: string
+  state: 'active' | 'cancelled' | 'finished' | 'unsubscribed'
+  steps: readonly StoredEnrollmentStep[]
+  to: string
+}
+
+// Mailbox did not answer. Enrolling or cancelling again with the same key is
+// safe.
+export interface UnknownOutcome {
+  id: null
+  isOutcomeUncertain: true
+  notice: string
+  state: 'unknown'
+}
+
+export type EnrollResult = StoredEnrollment | UnknownOutcome
+
 export interface MailClient {
+  cancelEnrollment: (key: string) => Promise<EnrollResult>
+  enroll: (enrollment: SeriesEnrollment) => Promise<EnrollResult>
+  getEnrollment: (key: string) => Promise<StoredEnrollment>
   getMessage: (id: string) => Promise<StoredMessage>
   send: (message: MailMessage) => Promise<SendResult>
 }
@@ -95,6 +154,13 @@ const credentialsMessage =
   "Mailbox rejected this app's credentials. Check MAILBOX_CLIENT_ID and MAILBOX_CLIENT_SECRET, or run mailbox rotate-app-secret <name>."
 const rendererMissingMessage =
   'Install @react-email/render to send React templates, or pass html and text.'
+
+// What an unknown outcome means, for each kind of request.
+const sendUncertainty = 'The message may or may not have been sent.'
+const enrollUncertainty =
+  'The enrolment may or may not have been made; enrolling again with the same key is safe.'
+const cancelUncertainty =
+  'The enrolment may or may not have been cancelled; cancelling again is safe.'
 
 type Answer =
   | { _tag: 'Body'; body: unknown; status: number }
@@ -191,6 +257,41 @@ function isSendAnswer(value: unknown): value is SendAnswer {
   )
 }
 
+// The answer of the enrolment endpoints, as the API writes it.
+function isEnrollmentAnswer(value: unknown): value is StoredEnrollment {
+  return (
+    isRecord(value) &&
+    typeof value['id'] === 'string' &&
+    typeof value['key'] === 'string' &&
+    typeof value['state'] === 'string' &&
+    Array.isArray(value['steps'])
+  )
+}
+
+// The same checks as the API's, so a mistake shows before anything is sent.
+function findEnrollmentProblem(enrollment: SeriesEnrollment): string | undefined {
+  const key = enrollment.key.trim()
+  const series = enrollment.series.trim()
+
+  if (key === '') {
+    return enrollmentMessages.missingKey
+  }
+
+  if ([...key].length > seriesLimits.keyLength) {
+    return enrollmentMessages.keyTooLong
+  }
+
+  if (series === '') {
+    return enrollmentMessages.missingSeries
+  }
+
+  if ([...series].length > seriesLimits.nameLength) {
+    return enrollmentMessages.seriesTooLong
+  }
+
+  return findStepsProblem(enrollment.steps)
+}
+
 function templateNameOf(template: TemplateElement): string {
   const type = template.type
 
@@ -250,21 +351,23 @@ export function createMailClient(options: MailClientOptions): MailClient {
   const base = appAddress(url.trim())
   const send = options.fetch ?? globalThis.fetch
 
-  // No answer at all, or one that broke off.
-  const unreachable = (error: unknown): Answer => ({
-    _tag: 'Unknown',
-    notice: isTimeout(error)
-      ? `Mailbox at ${base} did not answer within ${timeoutInMilliseconds / 1000} seconds. The message may or may not have been sent.`
-      : `Could not reach Mailbox at ${base}. The message may or may not have been sent.`
-  })
-
   // One request, read as the API's body, or as an unknown outcome when
-  // Mailbox did not answer. Everything else throws.
+  // Mailbox did not answer. Everything else throws. `uncertainty` says what
+  // the unknown outcome means for this request.
   const request = async (
-    method: 'GET' | 'POST',
+    method: 'DELETE' | 'GET' | 'POST',
     path: string,
-    body?: unknown
+    body?: unknown,
+    uncertainty = sendUncertainty
   ): Promise<Answer> => {
+    // No answer at all, or one that broke off.
+    const unreachable = (error: unknown): Answer => ({
+      _tag: 'Unknown',
+      notice: isTimeout(error)
+        ? `Mailbox at ${base} did not answer within ${timeoutInMilliseconds / 1000} seconds. ${uncertainty}`
+        : `Could not reach Mailbox at ${base}. ${uncertainty}`
+    })
+
     let response: Response
 
     try {
@@ -319,7 +422,7 @@ export function createMailClient(options: MailClientOptions): MailClient {
     if (response.status >= 500) {
       return {
         _tag: 'Unknown',
-        notice: `${message ?? `Mailbox answered with status ${response.status}.`} The message may or may not have been sent.`
+        notice: `${message ?? `Mailbox answered with status ${response.status}.`} ${uncertainty}`
       }
     }
 
@@ -339,7 +442,70 @@ export function createMailClient(options: MailClientOptions): MailClient {
     throw new MailClientError(message, response.status)
   }
 
+  const enrollmentPath = (key: string) =>
+    `/api/series/enrollments/${encodeURIComponent(key)}`
+
+  const toEnrollResult = (answer: Answer): EnrollResult => {
+    if (answer._tag === 'Unknown') {
+      return { id: null, isOutcomeUncertain: true, notice: answer.notice, state: 'unknown' }
+    }
+
+    if (!isEnrollmentAnswer(answer.body)) {
+      throw notOurAnswer(answer.status)
+    }
+
+    return answer.body
+  }
+
   return {
+    cancelEnrollment: async (key) =>
+      toEnrollResult(
+        await request('DELETE', enrollmentPath(key), undefined, cancelUncertainty)
+      ),
+
+    enroll: async (enrollment) => {
+      const problem = findEnrollmentProblem(enrollment)
+
+      if (problem !== undefined) {
+        throw new MailClientError(problem)
+      }
+
+      // Every step is rendered now: what is sent later is fixed here.
+      const steps = await Promise.all(
+        enrollment.steps.map(async (step) => {
+          const content =
+            'template' in step
+              ? await renderTemplate(step.template)
+              : { html: step.html, text: step.text }
+
+          return { after: step.after, html: content.html, subject: step.subject, text: content.text }
+        })
+      )
+
+      return toEnrollResult(
+        await request(
+          'POST',
+          '/api/series/enrollments',
+          { key: enrollment.key, series: enrollment.series, steps, to: enrollment.to },
+          enrollUncertainty
+        )
+      )
+    },
+
+    getEnrollment: async (key) => {
+      const answer = await request('GET', enrollmentPath(key))
+
+      if (answer._tag === 'Unknown') {
+        throw new MailClientError(answer.notice.replace(` ${sendUncertainty}`, ' Try again.'))
+      }
+
+      if (!isEnrollmentAnswer(answer.body)) {
+        throw notOurAnswer(answer.status)
+      }
+
+      return answer.body
+    },
+
     getMessage: async (id) => {
       const answer = await request(
         'GET',
@@ -347,9 +513,7 @@ export function createMailClient(options: MailClientOptions): MailClient {
       )
 
       if (answer._tag === 'Unknown') {
-        throw new MailClientError(
-          answer.notice.replace(' The message may or may not have been sent.', ' Try again.')
-        )
+        throw new MailClientError(answer.notice.replace(` ${sendUncertainty}`, ' Try again.'))
       }
 
       if (

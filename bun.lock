@@ -88,6 +88,9 @@
     "packages/client": {
       "name": "@mailbox/client",
       "version": "0.0.0",
+      "dependencies": {
+        "@mailbox/core": "workspace:*",
+      },
       "devDependencies": {
         "@react-email/render": "^2.3.1",
         "@types/react": "^19.3.0",
