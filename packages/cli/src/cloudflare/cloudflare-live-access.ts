@@ -4,6 +4,7 @@ import { Effect, Option, Schema } from 'effect'
 import {
   applicationUpdateBody,
   CloudflareError,
+  coverageOf,
   mailboxApplicationName,
   unsubscribeApplicationName,
   unsubscribeDomain
@@ -11,6 +12,7 @@ import {
 import type {
   AccessPolicyInput,
   AccessRule,
+  ApplicationCoverage,
   CloudflareShape
 } from './cloudflare-client'
 import {
@@ -123,7 +125,7 @@ export function accessMethods(
   api: LiveApi
 ): Pick<
   CloudflareShape,
-  | 'accessApplicationDomain'
+  | 'accessApplicationCoverage'
   | 'accessApplicationSettings'
   | 'accessPolicies'
   | 'accessPolicyEmails'
@@ -170,14 +172,12 @@ export function accessMethods(
 
   return {
     // GET /accounts/:account/access/apps/:app
-    accessApplicationDomain: (applicationId) =>
+    accessApplicationCoverage: (applicationId) =>
       readApplication(applicationId).pipe(
-        Effect.map((record) =>
-          typeof record['domain'] === 'string' ? Option.some(record['domain']) : Option.none()
-        ),
+        Effect.map((record) => Option.some(coverageOf(record))),
         Effect.catchIf(
           (error) => error.kind === 'notFound',
-          () => Effect.succeed(Option.none<string>())
+          () => Effect.succeed(Option.none<ApplicationCoverage>())
         ),
         Effect.mapError(accessError)
       ),

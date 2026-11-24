@@ -299,6 +299,105 @@ test('an unsubscribe application Cloudflare made for more than the path is delet
   expect(calls.filter((line) => line.startsWith('createAccessPolicy'))).toEqual([])
 })
 
+test('no bypass goes on an unsubscribe application whose destinations or domains cover more than the path', async () => {
+  for (const fields of [
+    {
+      destinations: [
+        { type: 'public', uri: unsubscribeDomain },
+        { type: 'public', uri: `${hostname}/*` }
+      ]
+    },
+    { self_hosted_domains: [unsubscribeDomain, `${hostname}/api/*`] }
+  ]) {
+    const { calls, run } = setup({
+      api: {
+        seriesProviderKey: true,
+        state: Option.some(deployedState(withSeries)),
+        version: Option.some(appVersion)
+      },
+      cloudflare: {
+        ...settled,
+        accessApplicationFields: { [unsubscribeDomain]: fields },
+        accessApplications: {
+          ...settled.accessApplications,
+          [unsubscribeDomain]: { audience: 'audience-u', id: 'application-u' }
+        }
+      }
+    })
+    const error = await Effect.runPromise(Effect.flip(run(withSeries)))
+
+    expect({
+      message: error.message.startsWith(
+        'Cloudflare did not create the unsubscribe page as a path-only application'
+      ),
+      policies: calls.filter((line) => line.startsWith('createAccessPolicy'))
+    }).toEqual({ message: true, policies: [] })
+  }
+})
+
+test('an unsubscribe application with exactly the path in its destinations and domains gets the bypass', async () => {
+  const { calls, run } = setup({
+    api: {
+      seriesProviderKey: true,
+      state: Option.some(deployedState(withSeries)),
+      version: Option.some(appVersion)
+    },
+    cloudflare: {
+      ...settled,
+      accessApplicationFields: {
+        [unsubscribeDomain]: {
+          destinations: [{ type: 'public', uri: unsubscribeDomain }],
+          self_hosted_domains: [unsubscribeDomain]
+        }
+      },
+      accessApplications: {
+        ...settled.accessApplications,
+        [unsubscribeDomain]: { audience: 'audience-u', id: 'application-u' }
+      }
+    }
+  })
+
+  await Effect.runPromise(run(withSeries))
+
+  expect(calls.filter((line) => line.startsWith('createAccessPolicy'))).toEqual([
+    'createAccessPolicy application-u Mailbox unsubscribe'
+  ])
+})
+
+test('an unsubscribe application removed in Cloudflare while deploying says to run deploy again', async () => {
+  let removeApplication = () => undefined as void
+  const { inspect, run } = setup({
+    api: {
+      seriesProviderKey: true,
+      state: Option.some(deployedState(withSeries)),
+      version: Option.some(appVersion)
+    },
+    cloudflare: {
+      ...settled,
+      accessApplications: {
+        ...settled.accessApplications,
+        [unsubscribeDomain]: { audience: 'audience-u', id: 'application-u' }
+      }
+    },
+    terminal: {
+      answers: ['yes'],
+      onAsk: () => {
+        removeApplication()
+      }
+    }
+  })
+
+  removeApplication = () => {
+    inspect.applications?.delete(unsubscribeDomain)
+  }
+
+  const error = await Effect.runPromise(Effect.flip(run(withSeries, { yes: false })))
+
+  expect(error.message).toEqual(
+    'The unsubscribe page application was removed in Cloudflare while deploying. Run deploy again.'
+  )
+})
+
 test('after a hostname change the old unsubscribe page is closed', async () => {
   const { calls, inspect, run } = setup({
     api: {

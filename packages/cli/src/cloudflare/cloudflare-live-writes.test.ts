@@ -205,7 +205,17 @@ test('creates the unsubscribe application on the path, lets everyone through it,
     {
       'DELETE /accounts/acct/access/apps/app-u': { body: { result: { id: 'app-u' } } },
       'GET /accounts/acct/access/apps/app-u': {
-        body: { result: { domain: 'mail.acme.dev/u/*', id: 'app-u' } }
+        body: {
+          result: {
+            destinations: [
+              { type: 'public', uri: 'mail.acme.dev/u/*' },
+              { cidr: '10.0.0.0/8', type: 'private' }
+            ],
+            domain: 'mail.acme.dev/u/*',
+            id: 'app-u',
+            self_hosted_domains: ['mail.acme.dev/u/*']
+          }
+        }
       },
       'POST /accounts/acct/access/apps': {
         body: { result: { aud: 'audience-u', domain: 'mail.acme.dev/u/*', id: 'app-u' } }
@@ -215,9 +225,17 @@ test('creates the unsubscribe application on the path, lets everyone through it,
     sent
   )
 
-  const domain = await use(layer, (cloudflare) => cloudflare.accessApplicationDomain('app-u'))
+  const coverage = await use(layer, (cloudflare) => cloudflare.accessApplicationCoverage('app-u'))
 
-  expect(domain).toEqual(Option.some('mail.acme.dev/u/*'))
+  // A destination that is not a public hostname is kept in a form that never
+  // equals one.
+  expect(coverage).toEqual(
+    Option.some({
+      destinations: ['mail.acme.dev/u/*', '{"cidr":"10.0.0.0/8","type":"private"}'],
+      domain: 'mail.acme.dev/u/*',
+      selfHostedDomains: ['mail.acme.dev/u/*']
+    })
+  )
   sent.length = 0
 
   await use(layer, (cloudflare) =>

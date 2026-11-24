@@ -8,6 +8,8 @@ import { checkBundle, readAppVersion, writeBuildConfig } from './build-config'
 import {
   Cloudflare,
   CloudflareError,
+  coversExactly,
+  describeCoverage,
   unsubscribeDomain,
   unsubscribePolicyName
 } from './cloudflare/cloudflare-client'
@@ -50,6 +52,9 @@ export const nothingChangedMessage = 'Nothing was changed.'
 export function seriesKeyMissingMessage(app: string): string {
   return `Series for ${app} will not send until you run mailbox set-secret RESEND_API_KEY.`
 }
+
+export const unsubscribeApplicationRemovedMessage =
+  'The unsubscribe page application was removed in Cloudflare while deploying. Run deploy again.'
 
 export const credentialsRecreatedMessage =
   'Deploy credentials were recreated, so the plan was computed again:'
@@ -628,26 +633,38 @@ export function deploy(
               const applicationId =
                 change.applicationId ??
                 (yield* cloudflare.createUnsubscribeApplication(change.hostname)).id
-              const domain = yield* cloudflare.accessApplicationDomain(applicationId)
-              const got = Option.getOrElse(domain, () => 'no domain')
+              const coverage = yield* cloudflare.accessApplicationCoverage(applicationId)
+
+              if (Option.isNone(coverage)) {
+                return yield* new DeployFailed({ message: unsubscribeApplicationRemovedMessage })
+              }
 
               // The bypass policy opens whatever the application covers, so
-              // it goes only on an application for exactly <hostname>/u/*.
-              if (got !== unsubscribeDomain(change.hostname)) {
+              // it goes only on an application for exactly <hostname>/u/*:
+              // its domain, and its destinations and self-hosted domains when
+              // it has them, hold that path and nothing else.
+              if (!coversExactly(coverage.value, unsubscribeDomain(change.hostname))) {
                 if (isNew) {
                   yield* skipGone(cloudflare.deleteAccessApplication(applicationId))
                 }
 
                 return yield* new DeployFailed({
-                  message: `Cloudflare did not create the unsubscribe page as a path-only application (got ${printable(got)}). Nothing was opened. This needs a fix in mailbox; series can still unsubscribe by mail.`
+                  message: `Cloudflare did not create the unsubscribe page as a path-only application (got ${printable(describeCoverage(coverage.value))}). Nothing was opened. This needs a fix in mailbox; series can still unsubscribe by mail.`
                 })
               }
 
-              return yield* cloudflare.createAccessPolicy(applicationId, {
-                decision: 'bypass',
-                include: [{ _tag: 'Everyone' }],
-                name: unsubscribePolicyName
-              })
+              return yield* cloudflare
+                .createAccessPolicy(applicationId, {
+                  decision: 'bypass',
+                  include: [{ _tag: 'Everyone' }],
+                  name: unsubscribePolicyName
+                })
+                .pipe(
+                  Effect.catchIf(
+                    (error) => error.kind === 'notFound',
+                    () => Effect.fail(new DeployFailed({ message: unsubscribeApplicationRemovedMessage }))
+                  )
+                )
             }
 
             case 'CloseUnsubscribePage':

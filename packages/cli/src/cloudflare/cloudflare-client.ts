@@ -116,6 +116,67 @@ export function applicationUpdateBody(
   }
 }
 
+export interface ApplicationCoverage {
+  // A public destination as its uri; anything else in a form that never
+  // equals a hostname.
+  destinations: readonly string[] | null
+  domain: string | null
+  selfHostedDomains: readonly string[] | null
+}
+
+// Reads the coverage fields of an application as Cloudflare answers it.
+export function coverageOf(record: Readonly<Record<string, unknown>>): ApplicationCoverage {
+  const destinations = record['destinations']
+  const selfHosted = record['self_hosted_domains']
+
+  return {
+    destinations: Array.isArray(destinations)
+      ? destinations.map((item: unknown) =>
+          typeof item === 'object' &&
+          item !== null &&
+          'type' in item &&
+          item.type === 'public' &&
+          'uri' in item &&
+          typeof item.uri === 'string'
+            ? item.uri
+            : JSON.stringify(item)
+        )
+      : null,
+    domain: typeof record['domain'] === 'string' ? record['domain'] : null,
+    selfHostedDomains: Array.isArray(selfHosted)
+      ? selfHosted.map((item: unknown) =>
+          typeof item === 'string' ? item : JSON.stringify(item)
+        )
+      : null
+  }
+}
+
+// Whether an application covers exactly this path and nothing else: its
+// domain, and its destinations and self-hosted domains when it has them.
+export function coversExactly(coverage: ApplicationCoverage, path: string): boolean {
+  const onlyPath = (list: readonly string[] | null) =>
+    list === null || (list.length === 1 && list[0] === path)
+
+  return (
+    coverage.domain === path &&
+    onlyPath(coverage.destinations) &&
+    onlyPath(coverage.selfHostedDomains)
+  )
+}
+
+// What the plan shows of an application's coverage.
+export function describeCoverage(coverage: ApplicationCoverage): string {
+  const all = [
+    ...new Set([
+      ...(coverage.domain === null ? [] : [coverage.domain]),
+      ...(coverage.destinations ?? []),
+      ...(coverage.selfHostedDomains ?? [])
+    ])
+  ]
+
+  return all.length === 0 ? 'no domain' : all.join(', ')
+}
+
 // The Access application of the public unsubscribe page, by its domain.
 export function unsubscribeDomain(hostname: string): string {
   return `${hostname}/u/*`
@@ -154,11 +215,12 @@ export interface MxRecord {
 }
 
 export interface CloudflareShape {
-  // The domain an Access application has, as Cloudflare reads it back. None
-  // when it has none or is gone.
-  accessApplicationDomain: (
+  // What an Access application covers, as Cloudflare reads it back: its
+  // domain, and its destinations and self-hosted domains when it has those
+  // fields (null when not). None when the application is gone.
+  accessApplicationCoverage: (
     application: string
-  ) => Effect.Effect<Option.Option<string>, CloudflareError>
+  ) => Effect.Effect<Option.Option<ApplicationCoverage>, CloudflareError>
   // None when there is no Access application on this hostname.
   accessApplicationSettings: (
     hostname: string
@@ -572,14 +634,20 @@ export function CloudflareFake(
   return Layer.succeed(
     Cloudflare,
     Cloudflare.of({
-      accessApplicationDomain: (application) =>
+      accessApplicationCoverage: (application) =>
         call(
-          'accessApplicationDomain',
+          'accessApplicationCoverage',
           application,
-          () =>
-            Option.fromNullishOr(
-              [...applications.entries()].find(([, found]) => found.id === application)?.[0]
-            ),
+          () => {
+            const domain = [...applications.entries()].find(
+              ([, found]) => found.id === application
+            )?.[0]
+            const record = domain === undefined ? undefined : applicationRecord(domain)
+
+            return record === undefined
+              ? Option.none()
+              : Option.some(coverageOf({ ...record, domain }))
+          },
           accessFailure
         ),
 
