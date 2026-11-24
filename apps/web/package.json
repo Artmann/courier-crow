@@ -9,7 +9,7 @@
     "dev": "vite",
     "lint": "oxlint --config ../../.oxlintrc.json src browser",
     "test": "bun test",
-    "test:browser": "bun build browser/sanitiser-entry.ts --outfile browser/.build/sanitiser.js --target browser && playwright test"
+    "test:browser": "bun build browser/sanitiser-entry.ts --outfile browser/.build/sanitiser.js --target browser && bun build browser/backdrop-entry.ts --outfile browser/.build/backdrop.js --target browser && playwright test"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^21.0.4",
