@@ -170,8 +170,8 @@ async function useInstalled(packed: readonly Packed[], version: string, project:
     `${JSON.stringify(
       {
         dependencies: byName,
-        // The CLI and the client depend on @couriercrow/core@<version>, which
-        // is not on npm: this points them at the tarball.
+        // The CLI depends on @couriercrow/core@<version>, which is not on
+        // npm: this points it at the tarball.
         overrides: { '@couriercrow/core': byName['@couriercrow/core'] },
         private: true,
         type: 'module'
@@ -243,7 +243,6 @@ async function bundleWithoutReactEmail(packed: readonly Packed[], project: strin
     `${JSON.stringify(
       {
         dependencies: { '@couriercrow/client': tarballOf('@couriercrow/client') },
-        overrides: { '@couriercrow/core': tarballOf('@couriercrow/core') },
         private: true,
         type: 'module'
       },
@@ -253,11 +252,15 @@ async function bundleWithoutReactEmail(packed: readonly Packed[], project: strin
   )
   await run(['bun', 'install'], project, { quiet: true })
 
-  for (const name of ['@react-email/render', 'react']) {
+  // The client needs nothing but fetch: core's mail rules are inlined in its
+  // dist, so neither core nor Effect come with it.
+  for (const name of ['@couriercrow/core', '@react-email/render', 'effect', 'react']) {
     if (await Bun.file(join(project, 'node_modules', name, 'package.json')).exists()) {
       throw new Error(`Installing @couriercrow/client alone installed ${name}.`)
     }
   }
+
+  console.log('@couriercrow/client installs without @couriercrow/core, Effect or React.')
 
   await writeFile(join(project, 'entry.ts'), bareEntry)
   await run(['bun', 'build', '--target', 'browser', '--outdir', 'out', 'entry.ts'], project, {

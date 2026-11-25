@@ -22,16 +22,14 @@
     "dist"
   ],
   "scripts": {
-    "build": "rm -rf dist && bun build ./src/index.ts ./src/react.ts --outdir dist --target browser --splitting --packages external && tsc -p tsconfig.build.json",
+    "build": "rm -rf dist && bun build ./src/index.ts ./src/react.ts --outdir dist --target browser --splitting --conditions source --external @react-email/render --external react && tsc -p tsconfig.build.json",
     "check": "tsc",
     "lint": "oxlint --config ../../.oxlintrc.json src",
     "prepack": "bun run build",
     "test": "bun test"
   },
-  "dependencies": {
-    "@couriercrow/core": "workspace:*"
-  },
   "devDependencies": {
+    "@couriercrow/core": "workspace:*",
     "@react-email/render": "^2.3.1",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",

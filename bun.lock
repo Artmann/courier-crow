@@ -89,10 +89,8 @@
     "packages/client": {
       "name": "@couriercrow/client",
       "version": "0.1.0",
-      "dependencies": {
-        "@couriercrow/core": "workspace:*",
-      },
       "devDependencies": {
+        "@couriercrow/core": "workspace:*",
         "@react-email/render": "^2.3.1",
         "@types/react": "^19.3.0",
         "@types/react-dom": "^19.3.0",
