@@ -4,6 +4,8 @@
   "description": "The config, addresses and change planner that the Courier Crow packages share.",
   "license": "UNLICENSED",
   "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "@couriercrow/source": "./src/index.ts",

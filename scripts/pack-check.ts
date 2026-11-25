@@ -148,6 +148,13 @@ export async function sendWelcome(to: string): Promise<SendResult | undefined> {
 }
 `
 
+// The config types are real types, not any: a wrong config is refused.
+const sampleWrongConfig = `import { defineMail } from 'couriercrow'
+
+// @ts-expect-error app.hostname is a string.
+export default defineMail({ app: { hostname: 42 }, domains: {}, people: {} })
+`
+
 const sampleTsconfig = {
   compilerOptions: {
     lib: ['ESNext', 'DOM'],
@@ -158,6 +165,22 @@ const sampleTsconfig = {
     strict: true,
     target: 'ESNext',
     types: []
+  },
+  include: ['mail.config.ts', 'send.ts', 'wrong.config.ts']
+}
+
+// The same project as an older setup reads it: moduleResolution node
+// (node10) ignores "exports" and reads the top-level "types" and "main".
+// TypeScript 7 no longer has it, so TypeScript 5 checks it. The wrong
+// config is left out: Effect, which the config types are built from, has
+// no top-level "types", so under node10 they fall back to any.
+const nodeTypeScriptVersion = '5.9.3'
+
+const sampleNodeTsconfig = {
+  compilerOptions: {
+    ...sampleTsconfig.compilerOptions,
+    module: 'CommonJS',
+    moduleResolution: 'node'
   },
   include: ['mail.config.ts', 'send.ts']
 }
@@ -172,6 +195,7 @@ async function useInstalled(packed: readonly Packed[], version: string, project:
     `${JSON.stringify(
       {
         dependencies: byName,
+        devDependencies: { typescript: nodeTypeScriptVersion },
         // The CLI depends on @couriercrow/core@<version>, which is not on
         // npm: this points it at the tarball.
         overrides: { '@couriercrow/core': byName['@couriercrow/core'] },
@@ -199,9 +223,21 @@ async function useInstalled(packed: readonly Packed[], version: string, project:
 
   await writeFile(join(project, 'mail.config.ts'), sampleConfig)
   await writeFile(join(project, 'send.ts'), sampleClient)
+  await writeFile(join(project, 'wrong.config.ts'), sampleWrongConfig)
   await writeFile(join(project, 'tsconfig.json'), `${JSON.stringify(sampleTsconfig, null, 2)}\n`)
   await run([tsc, '-p', 'tsconfig.json'], project)
-  console.log('A mail.config.ts and a client call type-check against the installed packages.')
+  console.log(
+    'A mail.config.ts and a client call type-check against the installed packages (moduleResolution bundler).'
+  )
+
+  await writeFile(
+    join(project, 'tsconfig.node.json'),
+    `${JSON.stringify(sampleNodeTsconfig, null, 2)}\n`
+  )
+  await run([join(project, 'node_modules', '.bin', 'tsc'), '-p', 'tsconfig.node.json'], project)
+  console.log(
+    `They type-check with moduleResolution node too (TypeScript ${nodeTypeScriptVersion}).`
+  )
 
   await esbuildReadsDist(project)
 

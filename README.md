@@ -651,6 +651,7 @@ When a mailbox has written to 20 or more new addresses today (UTC), compose show
 - One Courier Crow app per Cloudflare account, deployed by one person at a time.
 - The packages are not published to npm yet; set up from source as above until they are.
 - The token link preselects seven of the ten permissions: Cloudflare documents no link key for Access: Service Tokens, Email Routing Rules and Email Sending. Add those by hand. The link also cannot preset your one account: Cloudflare documents only "all accounts" for it.
+- A project on `moduleResolution: node` (TypeScript 5 and older) finds `couriercrow`, `@couriercrow/core` and `@couriercrow/client`, but not `@couriercrow/client/react`, and the config types there are `any`: Effect, which they are built from, publishes its types only through `exports`. Use `bundler`, `node16` or `nodenext`.
 - Doctor cannot tell a permission at Read from one at Edit. Deploy needs Edit and fails later on a Read permission.
 - Doctor reads the Workers plan only when the token has `Account > Billing > Read`, and it can only confirm Workers Paid: any other answer is a `?` line.
 

@@ -4,6 +4,8 @@
   "description": "Courier Crow: a shared inbox for your side projects, in your own Cloudflare account. The crow command and the defineMail config.",
   "license": "UNLICENSED",
   "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
   "bin": {
     "couriercrow": "./bin/couriercrow.js",
     "crow": "./bin/crow.js"
