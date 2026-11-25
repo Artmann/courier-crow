@@ -40,7 +40,7 @@ export function notBuiltMessage(command: BundleCommand): string {
 
 // In the repository the bundle sits at packages/cli/bundle, next to the API
 // sources. An installed package has no API sources.
-async function isSourceCheckout(bundle: string): Promise<boolean> {
+export async function isSourceCheckout(bundle: string): Promise<boolean> {
   return Bun.file(
     join(bundle, '..', '..', '..', 'apps', 'api', 'wrangler.jsonc')
   ).exists()

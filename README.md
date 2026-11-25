@@ -84,7 +84,7 @@ bunx couriercrow init
 bun install
 ```
 
-`crow init` asks for a domain, a mailbox on it, the app's hostname (`mail.<domain>` when you press Enter), your name and your email. Without a terminal, pass them as `--domain`, `--mailbox`, `--hostname`, `--name` and `--email`. It writes four files and never overwrites one:
+`crow init` asks for a domain, a mailbox on it, the app's hostname (`mail.<domain>` when you press Enter), your name and your email. It checks each answer with the config's own rules as you give it, and asks again with the reason when one does not pass. Without a terminal, pass them as `--domain`, `--mailbox`, `--hostname`, `--name` and `--email`. It writes four files and never overwrites one:
 
 - `package.json`, with `couriercrow` as a dependency and the scripts `doctor`, `plan` and `deploy`;
 - `mail.config.ts`, a commented config with your answers;

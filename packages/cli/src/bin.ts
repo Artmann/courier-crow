@@ -6,7 +6,7 @@ import { Effect, Layer, Option, Result, Schema } from 'effect'
 import { FetchHttpClient } from 'effect/http'
 
 import packageJson from '../package.json'
-import { appVersionFor, readAppVersion } from './build-config'
+import { appVersionFor, isSourceCheckout, readAppVersion } from './build-config'
 import { CloudflareLive } from './cloudflare/cloudflare-live'
 import { deploy } from './deploy'
 import {
@@ -450,7 +450,13 @@ function runDoctor(command: Extract<Command, { _tag: 'Doctor' }>) {
 // Cloudflare settings.
 function runInit(command: Extract<Command, { _tag: 'Init' }>) {
   return Effect.gen(function* () {
-    yield* initProject(process.cwd(), command.flags).pipe(Effect.provide(TerminalLive))
+    // In the repository the bundle sits next to the API sources, as
+    // checkBundle tells them apart.
+    const fromSource = yield* Effect.promise(() => isSourceCheckout(bundleDirectory))
+
+    yield* initProject(process.cwd(), command.flags, { fromSource }).pipe(
+      Effect.provide(TerminalLive)
+    )
 
     const outcome: Outcome = { text: undefined, warnings: [] }
 

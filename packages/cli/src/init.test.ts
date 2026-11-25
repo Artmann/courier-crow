@@ -31,14 +31,14 @@ const flags = {
   name: 'Chris'
 }
 
-function run(given: InitFlags, terminal: TerminalFakeOptions = {}) {
+function run(given: InitFlags, terminal: TerminalFakeOptions = {}, fromSource = false) {
   const lines: string[] = []
   const layer = Layer.mergeAll(TerminalFake(terminal, lines))
 
   return {
     lines,
     result: Effect.runPromise(
-      initProject(directory, given).pipe(Effect.provide(layer), Effect.result)
+      initProject(directory, given, { fromSource }).pipe(Effect.provide(layer), Effect.result)
     )
   }
 }
@@ -174,6 +174,59 @@ test('in a terminal, asks for what the flags do not give', async () => {
       name: "Sam O\\'Neil"
     })
   )
+})
+
+test('in a terminal, an answer the config refuses is asked again with the reason', async () => {
+  const { lines, result } = run(
+    {},
+    {
+      answers: [
+        'acme',
+        'acme.dev',
+        'Hello!',
+        'hello',
+        'acme.dev',
+        '',
+        'Chris',
+        'nope',
+        'chris@example.com'
+      ]
+    }
+  )
+  const domainQuestion =
+    '? The domain to receive mail for. It must be a zone in your Cloudflare account (for example acme.dev):'
+  const mailboxQuestion =
+    '? The mailbox to create on that domain, the part before the @ (for example hello):'
+  const hostnameQuestion =
+    '? The hostname of the web app, on a domain in your Cloudflare account [mail.acme.dev]:'
+  const emailQuestion = '? Your email address, to sign in with:'
+
+  expect(await result).toEqual(expect.objectContaining({ _tag: 'Success' }))
+  expect(lines.slice(0, 13)).toEqual([
+    domainQuestion,
+    "domains.acme is not a domain name. Write the domain in lower case, for example 'acme.dev'.",
+    domainQuestion,
+    mailboxQuestion,
+    'Mailbox name "hello!" on acme.dev is not valid. Use lower-case letters, digits, dots, dashes or underscores.',
+    mailboxQuestion,
+    hostnameQuestion,
+    'app.hostname cannot be the same as a mail domain (acme.dev). Use a subdomain such as mail.acme.dev.',
+    hostnameQuestion,
+    '? Your name, the sender name on your mail:',
+    emailQuestion,
+    "people.chris.email must be an email address, for example 'chris@example.com'.",
+    emailQuestion
+  ])
+  expect((await files())['mail.config.ts']).toEqual(configFor({ ...flags, key: 'chris' }))
+})
+
+test('in a source checkout, step 1 links the command line instead of installing it', async () => {
+  const { lines, result } = run(flags, { stdinIsTerminal: false }, true)
+
+  expect(await result).toEqual(expect.objectContaining({ _tag: 'Success' }))
+  expect(lines.filter((line) => line.startsWith('  1. '))).toEqual([
+    '  1. Link the command line of your Courier Crow checkout: bun link --save couriercrow (run bun link in its packages/cli first)'
+  ])
 })
 
 // The written file is loaded the way crow plan loads it, with couriercrow

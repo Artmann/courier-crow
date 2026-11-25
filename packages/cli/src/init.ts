@@ -163,6 +163,33 @@ function normalized(answers: InitAnswers): InitAnswers {
   }
 }
 
+// The config the answers make. Answers not given yet are filled with the
+// examples, which pass on their own, so a problem is one of the answers'.
+function configOf(given: Partial<InitAnswers>) {
+  const domain = given.domain ?? initFlagExamples.domain
+  const answers = normalized({
+    domain,
+    email: given.email ?? initFlagExamples.email,
+    hostname: given.hostname ?? `mail.${domain}`,
+    mailbox: given.mailbox ?? initFlagExamples.mailbox,
+    name: given.name ?? initFlagExamples.name
+  })
+  const key = personKey(answers)
+
+  return {
+    app: { hostname: answers.hostname },
+    domains: { [answers.domain]: { mailboxes: { [answers.mailbox]: { people: [key] } } } },
+    people: { [key]: { email: answers.email, name: answers.name } }
+  }
+}
+
+// What the config's own rules say about the answers so far, if anything.
+function answersProblem(given: Partial<InitAnswers>) {
+  return validateMailConfig(configOf(given)).pipe(
+    Effect.match({ onFailure: (error) => error.message, onSuccess: () => undefined })
+  )
+}
+
 function askAnswers(flags: InitFlags) {
   return Effect.gen(function* () {
     const terminal = yield* Terminal
@@ -183,16 +210,28 @@ function askAnswers(flags: InitFlags) {
         continue
       }
 
-      const typed = (yield* terminal.ask(question(answers))).trim()
-      const answer = typed === '' && flag === 'hostname' ? `mail.${answers.domain ?? ''}` : typed
+      // Asked again, with the reason, until the config's rules take the
+      // answer. An empty answer (or the end of input) stops.
+      for (;;) {
+        const typed = (yield* terminal.ask(question(answers))).trim()
+        const answer = typed === '' && flag === 'hostname' ? `mail.${answers.domain ?? ''}` : typed
 
-      if (answer === '') {
-        return yield* new InitRefused({
-          message: `crow init needs ${label}. Nothing was changed. Run bunx couriercrow init again.`
-        })
+        if (answer === '') {
+          return yield* new InitRefused({
+            message: `crow init needs ${label}. Nothing was changed. Run bunx couriercrow init again.`
+          })
+        }
+
+        const problem = yield* answersProblem({ ...answers, [flag]: answer })
+
+        if (problem === undefined) {
+          answers[flag] = answer
+
+          break
+        }
+
+        yield* terminal.warn(problem)
       }
-
-      answers[flag] = answer
     }
 
     return { ...initFlagExamples, ...answers }
@@ -213,7 +252,17 @@ const keptMessages: Record<string, string> = {
     'package.json exists already and was left as it is. Add the command line to it with bun add couriercrow, and the scripts "doctor": "crow doctor", "plan": "crow plan" and "deploy": "crow deploy".'
 }
 
-export function initProject(directory: string, flags: InitFlags) {
+export interface InitOptions {
+  // The command line runs from a checkout of the repository, not from an
+  // installed package, so couriercrow is linked rather than installed.
+  fromSource: boolean
+}
+
+const installStep = '  1. Install the command line: bun install'
+const linkStep =
+  '  1. Link the command line of your Courier Crow checkout: bun link --save couriercrow (run bun link in its packages/cli first)'
+
+export function initProject(directory: string, flags: InitFlags, options: InitOptions) {
   return Effect.gen(function* () {
     const terminal = yield* Terminal
     const exists = (name: string) => Effect.promise(() => Bun.file(join(directory, name)).exists())
@@ -226,11 +275,7 @@ export function initProject(directory: string, flags: InitFlags) {
     const config = configFile(answers)
 
     // The same config the file holds, checked before anything is written.
-    yield* validateMailConfig({
-      app: { hostname: answers.hostname },
-      domains: { [answers.domain]: { mailboxes: { [answers.mailbox]: { people: [personKey(answers)] } } } },
-      people: { [personKey(answers)]: { email: answers.email, name: answers.name } }
-    }).pipe(
+    yield* validateMailConfig(configOf(answers)).pipe(
       Effect.mapError(
         (error) =>
           new InitRefused({ message: `${error.message}\nNothing was changed. Run bunx couriercrow init again.` })
@@ -272,7 +317,7 @@ export function initProject(directory: string, flags: InitFlags) {
     for (const line of [
       '',
       'Next steps:',
-      '  1. Install the command line: bun install',
+      options.fromSource ? linkStep : installStep,
       ...tokenSteps.map((line, index) => (index === 0 ? `  2. ${line}` : `     ${line}`)),
       '  3. Copy .env.example to .env and fill in CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.',
       '  4. Check the setup: bun run doctor',
