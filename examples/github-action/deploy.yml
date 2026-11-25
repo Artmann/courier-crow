@@ -1,6 +1,9 @@
 # Courier Crow from GitHub Actions: copy this file to .github/workflows/ in
 # your config repository (the one with mail.config.ts).
 #
+# This works once couriercrow is published to npm. Until then a workflow
+# cannot install it.
+#
 # A pull request shows what deploy would change; a push to main deploys it.
 # It needs four repository secrets (Settings > Secrets and variables >
 # Actions):
