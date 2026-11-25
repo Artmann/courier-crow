@@ -13,6 +13,7 @@
     "check": "turbo run check && tsc -p scripts",
     "lint": "turbo run lint && oxlint --config .oxlintrc.json scripts",
     "pack:check": "bun scripts/pack-check.ts",
+    "release:check": "bun run build && bun run check && bun run lint && bun run test && bun run pack:check",
     "test": "turbo run test && bun test ./scripts",
     "version:set": "bun scripts/set-version.ts"
   },

@@ -676,11 +676,10 @@ bun run lint    # oxlint, with type-aware rules
 bun run test    # every package's tests (bun test), and the check for the old product name
 bun run build   # the web app, the Worker and packages/cli/bundle
 bun run pack:check          # pack the three packages, check them, install and use them in an empty project
+bun run release:check       # build, check, lint, test and pack:check, in that order
 bun run version:set 0.2.0   # one version for the three packages (and bun.lock); add a CHANGELOG.md section
 bun run --cwd apps/api schema:snapshot   # after adding a migration on purpose
 ```
-
-Publishing is not automated. Publish with Bun (`bun publish` in `packages/core`, `packages/client` and `packages/cli`, in that order), which writes the real version in place of `workspace:*`; `npm publish` from a package folder would not.
 
 The mail sanitiser has a test that runs in a real Chromium. It is not part of `bun run test`:
 
@@ -691,3 +690,19 @@ bun run test:browser
 ```
 
 There is no local setup that runs the web app against a working API today. `bun run --cwd apps/web dev` serves the web app and sends `/api` to `localhost:8787`, but the API refuses every request that does not come through Cloudflare Access with its variables set, so it cannot run on its own. The web app's tests run against a mocked API instead.
+
+### Publishing (the owner runs these)
+
+Publishing is not automated, and only the owner publishes. The steps:
+
+1. `bun run version:set <version>` and a section for it in `CHANGELOG.md`, if the version changes.
+2. `bun run release:check`: build, check, lint, test and `pack:check`, in that order. Stop if any of them fails.
+3. Publish core, the client and the CLI, in that order, with Bun, which writes the real version in place of `workspace:*` (`npm publish` from a package folder would not):
+
+   ```bash
+   cd packages/core && bun publish --access public && cd ../..
+   cd packages/client && bun publish --access public && cd ../..
+   cd packages/cli && bun publish && cd ../..
+   ```
+
+   The two scoped packages need `--access public`. Each package's `prepack` builds what it ships: `dist/` for core and the client, the app bundle for the CLI, which stops when a part of the bundle is missing.

@@ -60,28 +60,43 @@ function missingPart(
   )
 }
 
+// The files and folders deploy needs from the bundle.
+function bundleParts(bundle: string): string[] {
+  const paths = bundlePaths(bundle)
+
+  return [paths.config, paths.main, join(paths.assets, 'index.html'), paths.migrations, paths.version]
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await stat(path)
+
+    return true
+  } catch {
+    return false
+  }
+}
+
+// The parts of the bundle that are not there. The package's prepack fails
+// on any.
+export async function missingBundleParts(bundle: string): Promise<string[]> {
+  const parts = bundleParts(bundle)
+  const found = await Promise.all(parts.map(exists))
+
+  return parts.filter((_, index) => found[index] !== true)
+}
+
 // Fails before anything is written when a part of the bundle is missing.
 export function checkBundle(
   bundle: string,
   command: BundleCommand
 ): Effect.Effect<void, DeployFailed> {
-  const paths = bundlePaths(bundle)
-
-  return Effect.forEach(
-    [
-      paths.config,
-      paths.main,
-      join(paths.assets, 'index.html'),
-      paths.migrations,
-      paths.version
-    ],
-    (path) =>
-      Effect.tryPromise(() => stat(path)).pipe(
-        Effect.catch(() =>
-          Effect.flatMap(missingPart(bundle, path, command), Effect.fail)
-        )
-      ),
-    { discard: true }
+  return Effect.promise(() => missingBundleParts(bundle)).pipe(
+    Effect.flatMap((missing) =>
+      missing[0] === undefined
+        ? Effect.void
+        : Effect.flatMap(missingPart(bundle, missing[0], command), Effect.fail)
+    )
   )
 }
 

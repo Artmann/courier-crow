@@ -24,7 +24,8 @@
   "scripts": {
     "bundle": "bun scripts/bundle.ts",
     "check": "tsc",
-    "lint": "oxlint --config ../../.oxlintrc.json src",
+    "lint": "oxlint --config ../../.oxlintrc.json src scripts",
+    "prepack": "bun run bundle && bun scripts/require-bundle.ts",
     "test": "bun test"
   },
   "dependencies": {

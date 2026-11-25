@@ -1,8 +1,9 @@
 // bun run pack:check
 //
 // Packs the three published packages the way publishing would (bun pm pack,
-// which builds core and the client first and writes the real version in place
-// of workspace:*), checks what each tarball holds, installs the three
+// which runs each prepack, so core and the client build dist/ and the CLI
+// builds the app bundle, and writes the real version in place of
+// workspace:*), checks what each tarball holds, installs the three
 // tarballs into an empty project and uses them there: crow --version, a type
 // check of a mail.config.ts and of a client call, and the client loaded by
 // Node. In a second project with only the client installed, the client's
@@ -277,8 +278,8 @@ async function main(): Promise<void> {
     throw new Error(`The published packages have different versions: ${versions.join(', ')}. Run bun run version:set <version>.`)
   }
 
-  console.log('Building the app bundle (bun run build).')
-  await run(['bun', 'run', 'build'], root, { quiet: true })
+  // Packing runs each package's prepack: core and the client build dist/,
+  // and the CLI builds the app bundle and fails when a part of it is missing.
 
   const workspace = await mkdtemp(join(tmpdir(), 'courier-crow-pack-'))
 

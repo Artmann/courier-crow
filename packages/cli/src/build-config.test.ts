@@ -10,6 +10,7 @@ import {
   bundlePaths,
   checkBundle,
   fillConfig,
+  missingBundleParts,
   readAppVersion
 } from './build-config'
 import { DeployFailed } from './cloudflare/first-run'
@@ -172,6 +173,28 @@ test('a missing bundle in an installed package asks for a reinstall', async () =
       message: `The couriercrow package is incomplete (missing ${join(bundle, 'version.json')}). Reinstall it with bun add couriercrow and run plan again.`
     })
   )
+})
+
+test('lists the parts of the bundle that are missing', async () => {
+  const bundle = await mkdtemp(join(tmpdir(), 'courier-crow-parts-'))
+  const paths = bundlePaths(bundle)
+
+  expect(await missingBundleParts(bundle)).toEqual([
+    paths.config,
+    paths.main,
+    join(paths.assets, 'index.html'),
+    paths.migrations,
+    paths.version
+  ])
+
+  await mkdir(join(bundle, 'worker'), { recursive: true })
+  await mkdir(join(bundle, 'web'))
+  await mkdir(join(bundle, 'migrations'))
+  await writeFile(paths.config, '{}')
+  await writeFile(paths.main, '')
+  await writeFile(join(paths.assets, 'index.html'), '')
+
+  expect(await missingBundleParts(bundle)).toEqual([paths.version])
 })
 
 test('reads the app version from the bundle', async () => {
