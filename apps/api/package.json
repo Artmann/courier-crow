@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "check": "tsc",
-    "lint": "oxlint --config ../../.oxlintrc.json src",
+    "lint": "oxlint --config ../../.oxlintrc.json src scripts",
+    "schema:snapshot": "bun scripts/schema-snapshot.ts",
     "test": "bun test"
   },
   "dependencies": {

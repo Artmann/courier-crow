@@ -46,6 +46,7 @@ export const oldNameRules: ReadonlyArray<OldNameRule> = [
         String.raw`['">]Mailbox['"<]`,
         String.raw`\(\d+\) Mailbox\b`,
         String.raw`^#+ Mailbox\s*$`,
+        String.raw`^#+ .*\bMailbox$`,
         String.raw`^\s*Mailbox\s*$`,
         // The product written in lower case.
         String.raw`\bmailbox (?:app|CLI|command|repository)\b`,

@@ -53,7 +53,7 @@ The CLI reads both from the environment, as `CLOUDFLARE_API_TOKEN` and `CLOUDFLA
 
 ## Set up
 
-### 1. Build Mailbox
+### 1. Build Courier Crow
 
 ```bash
 git clone https://github.com/Artmann/mailbox-next mailbox
@@ -245,6 +245,21 @@ Edit `mail.config.ts`, run `bunx crow plan` to check, then `bunx crow deploy`.
 - Remove a domain: it stops receiving mail (the catch-all rule is removed) and its mailboxes are archived with their mail.
 - A domain that already has mail set up elsewhere: if it has MX records or Email Routing rules that Courier Crow did not create, plan and deploy stop and list them. Run `bunx crow deploy --take-over` to replace exactly the records and rules the plan shows; it stops if new ones appear while you confirm. Mail from the old provider is not imported.
 - Move to a new hostname: change `app.hostname` and run `bunx crow deploy --take-over`. Deploy sets up Access and the Worker on the new hostname, gives every app new credentials (`~ apps get new credentials (the app moves to <hostname>)`), and then removes what Courier Crow made for the old hostname: its Access application, its deploy service token and the `courier-crow app <name> <old hostname>` tokens. The plan lists each of them with a `-` line first. Access applications and tokens without Courier Crow's names are never touched. If a move stops halfway, the next `bunx crow deploy` finishes it: once the app answers at the new hostname, deploy also plans to remove the deploy and app tokens and the `Courier Crow` Access applications that are named for another hostname, with the same `-` lines. `--take-over` also replaces a Worker named `courier-crow` that is not a Courier Crow app.
+
+## Upgrading
+
+```bash
+bun update couriercrow
+bunx crow plan
+bunx crow deploy
+```
+
+`bun update` installs the new version of the command line, with the new app inside it. Read `CHANGELOG.md` for what changed. When the app changed, the plan shows `+ deploy the Courier Crow app to <hostname>`.
+
+Deploy applies new database migrations with Wrangler first, then deploys the new Worker. The migrations are part of the app's build id, so a version that adds one is always deployed. Upgrading never loses mail:
+
+- A migration that was released never changes. Every change to the database is a new file, `000N_<what>.sql`, applied once, in order.
+- A migration works while the previous version of the app still runs: it adds tables and columns, and drops or renames something only in a later release that no longer uses it. So a deploy that stops between the migration and the Worker leaves a working app; run deploy again to finish.
 
 ## Deleting mail
 

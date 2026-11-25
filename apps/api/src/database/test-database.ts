@@ -14,21 +14,18 @@ import type { SqlError } from 'effect/sql/SqlError'
 import { makeCompilerSqlite } from 'effect/sql/Statement'
 
 import { DirectoryRepository } from './directory-repository'
+import { readMigrations, statementsOf } from './migrations'
 
-const migrationUrl = new URL('../../migrations/0001_initial.sql', import.meta.url)
-
+// Every migration, in order, as deploy applies them.
 const migrate = Layer.effectDiscard(
   Effect.gen(function* () {
     const sql = yield* SqlClient
-    const source = yield* Effect.promise(() => Bun.file(migrationUrl).text())
+    const migrations = yield* Effect.promise(() => readMigrations())
 
-    const statements = source
-      .split('-- statement-breakpoint')
-      .map((statement) => statement.trim())
-      .filter((statement) => statement !== '')
-
-    for (const statement of statements) {
-      yield* sql.unsafe(statement)
+    for (const migration of migrations) {
+      for (const statement of statementsOf(migration.source)) {
+        yield* sql.unsafe(statement)
+      }
     }
   })
 )

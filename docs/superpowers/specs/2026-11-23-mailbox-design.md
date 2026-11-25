@@ -222,6 +222,14 @@ Domains that already have mail set up: if the domain has MX records or Email Rou
 
 Onboarding a sending domain is tried through the API. If it fails, `deploy` prints a warning with a direct link to the one dashboard step and goes on: receiving works without sending. The next `deploy` tries again. This is the only allowed exception to "no dashboard clicking".
 
+### Migrations
+
+The D1 schema lives in `apps/api/migrations`, applied by `wrangler d1 migrations apply` in the order of their names before the Worker is deployed. The migrations are part of the build id, so a version with a new one is always deployed.
+
+- `0001_initial.sql` is released and frozen (since slice 5). A test keeps its SHA-256 and fails with `0001_initial.sql is released and must not change. Add a new migration file.` when it differs.
+- Every later change is a new file, `000N_<what>.sql`, numbered without a gap. A test applies all of them in order to an empty database and compares the schema with `apps/api/src/database/schema.snapshot.sql`; `bun run --cwd apps/api schema:snapshot` writes it after a migration is added on purpose. The API tests build their database from the same files.
+- The compatibility rule: a migration must work while the previous Worker version still runs, because deploy applies it before the new Worker is live and a deploy can stop in between. Add tables and columns (with defaults where rows exist); never drop or rename a table or column in the release that stops using it. Drop or rename only in a later release, once no deployed Worker reads it.
+
 ### Error messages
 
 | Situation | Message |
