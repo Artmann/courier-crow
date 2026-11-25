@@ -50,12 +50,13 @@ await mkdir(bundle, { recursive: true })
 
 // The Worker config points at ../web/dist, so the web app is built first.
 await run(web, ['bun', 'run', 'build'])
-// Wrangler's own conditions, with "source" first: the Worker is built from
-// the sources of the workspace packages, which have no build of their own.
+// Wrangler's own conditions, with "@couriercrow/source" first: the Worker is
+// built from the sources of the workspace packages, which have no build of
+// their own.
 await run(
   api,
   ['bunx', 'wrangler', 'deploy', '--dry-run', '--outdir', join(bundle, 'worker')],
-  { WRANGLER_BUILD_CONDITIONS: 'source,workerd,worker,browser' }
+  { WRANGLER_BUILD_CONDITIONS: '@couriercrow/source,workerd,worker,browser' }
 )
 
 // The source map would double the package and shows the sources; it does not

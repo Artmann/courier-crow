@@ -19,6 +19,37 @@ function megabytes(bytes: number): string {
   return (bytes / (1024 * 1024)).toFixed(1)
 }
 
+// Export conditions only this repository may use. Inside it, the packages
+// read each other's sources through "@couriercrow/source"; a bare "source"
+// is a name other tools and other packages use too, and would point them at
+// TypeScript that is not built.
+const internalConditions = new Set(['source'])
+
+// Each condition of a manifest's exports with the subpath it is under.
+function conditionsOf(exports: unknown, subpath = '.'): { condition: string; subpath: string }[] {
+  if (typeof exports !== 'object' || exports === null || Array.isArray(exports)) {
+    return []
+  }
+
+  return Object.entries(exports).flatMap(([key, value]) =>
+    key.startsWith('.')
+      ? conditionsOf(value, key)
+      : [{ condition: key, subpath }, ...conditionsOf(value, subpath)]
+  )
+}
+
+export function exportConditionProblems(
+  tarball: string,
+  manifest: Readonly<Record<string, unknown>>
+): string[] {
+  return conditionsOf(manifest['exports'])
+    .filter(({ condition }) => internalConditions.has(condition))
+    .map(
+      ({ condition, subpath }) =>
+        `${tarball} has the export condition "${condition}" (in "${subpath}"), which another tool could match and read the TypeScript sources through.`
+    )
+}
+
 // The problems of one tarball: its name, its size in bytes and the paths in
 // it as tar lists them (under package/).
 export function packProblems(

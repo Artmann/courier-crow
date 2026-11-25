@@ -6,13 +6,13 @@
   "type": "module",
   "exports": {
     ".": {
-      "source": "./src/index.ts",
+      "@couriercrow/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "bun": "./src/index.ts",
       "default": "./dist/index.js"
     },
     "./mail-rules": {
-      "source": "./src/mail-rules.ts",
+      "@couriercrow/source": "./src/mail-rules.ts",
       "types": "./dist/mail-rules.d.ts",
       "bun": "./src/mail-rules.ts",
       "default": "./dist/mail-rules.js"

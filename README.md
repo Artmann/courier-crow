@@ -666,7 +666,7 @@ The repository is a Bun workspace:
 - `scripts/`: the check for the old product name, the version script and `pack:check`.
 - `docs/superpowers/specs/`: the design.
 
-Inside the repository the packages read each other's TypeScript sources through a `source` export condition; installed from npm, core and the client are read as built JavaScript and declarations from `dist/`.
+Inside the repository the packages read each other's TypeScript sources through the `@couriercrow/source` export condition, a name no outside tool matches; installed from npm, core and the client are read as built JavaScript and declarations from `dist/`.
 
 Commands, from the repository root:
 

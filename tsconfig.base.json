@@ -9,8 +9,9 @@
 
     "moduleResolution": "bundler",
     // Inside the repository the packages read each other's sources (the
-    // "source" export condition); installed, they read the built files.
-    "customConditions": ["source"],
+    // "@couriercrow/source" export condition, a name no outside tool
+    // matches); installed, they read the built files.
+    "customConditions": ["@couriercrow/source"],
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
     "noEmit": true,

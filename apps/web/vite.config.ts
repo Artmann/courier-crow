@@ -7,10 +7,11 @@ export default defineConfig({
     outDir: 'dist'
   },
   plugins: [react(), tailwindcss()],
-  // The workspace packages are read from their sources (the "source" export
-  // condition), so the web app needs no build of them first.
+  // The workspace packages are read from their sources (the
+  // "@couriercrow/source" export condition), so the web app needs no build
+  // of them first.
   resolve: {
-    conditions: ['source', ...defaultClientConditions]
+    conditions: ['@couriercrow/source', ...defaultClientConditions]
   },
   server: {
     proxy: {

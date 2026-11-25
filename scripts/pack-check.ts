@@ -9,11 +9,12 @@
 // Node. In a second project with only the client installed, the client's
 // base entry is bundled for the browser without React Email. Nothing is
 // published. CI runs it.
+import { realpathSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 
-import { packProblems } from './pack-rules'
+import { exportConditionProblems, packProblems } from './pack-rules'
 import { publishedPackages, readVersions } from './set-version'
 
 const root = resolve(import.meta.dir, '..')
@@ -197,6 +198,8 @@ async function useInstalled(packed: readonly Packed[], version: string, project:
   await run([tsc, '-p', 'tsconfig.json'], project)
   console.log('A mail.config.ts and a client call type-check against the installed packages.')
 
+  await esbuildReadsDist(project)
+
   const node = Bun.which('node')
 
   if (node === null) {
@@ -232,6 +235,46 @@ export const mail = createMailClient({
   url: 'https://mail.acme.dev'
 })
 `
+
+const esbuildEntry = `import { defineMail } from '@couriercrow/core'
+import { seriesLimits } from '@couriercrow/core/mail-rules'
+import { createMailClient } from '@couriercrow/client'
+
+export { createMailClient, defineMail, seriesLimits }
+`
+
+// esbuild with its default conditions, as an app's bundler would run it,
+// reads core and the client from dist/, never from src/. The esbuild that
+// wrangler installed is used, so nothing more is downloaded.
+async function esbuildReadsDist(project: string) {
+  const wrangler = realpathSync(join(project, 'node_modules', 'wrangler'))
+  const esbuild = (await import(Bun.resolveSync('esbuild', wrangler))) as {
+    build: (options: Record<string, unknown>) => Promise<{ metafile: { inputs: Record<string, unknown> } }>
+  }
+
+  await writeFile(join(project, 'esbuild-entry.ts'), esbuildEntry)
+
+  const result = await esbuild.build({
+    bundle: true,
+    entryPoints: [join(project, 'esbuild-entry.ts')],
+    external: ['effect', '@react-email/render', 'react'],
+    logLevel: 'silent',
+    metafile: true,
+    write: false
+  })
+  const ours = Object.keys(result.metafile.inputs).filter((input) =>
+    /@couriercrow[/+]/.test(input)
+  )
+  const fromSources = ours.filter((input) => /\/src\//.test(input))
+
+  if (ours.length === 0 || fromSources.length > 0) {
+    throw new Error(
+      `esbuild with its default conditions read ${fromSources.join(', ') || 'none of our packages'} instead of dist/.`
+    )
+  }
+
+  console.log('esbuild with its default conditions reads @couriercrow/core and @couriercrow/client from dist/.')
+}
 
 // An app with only the client installed, without React or React Email, can
 // bundle the base entry for the browser.
@@ -301,7 +344,8 @@ async function main(): Promise<void> {
 
     const problems = packed.flatMap((one) => [
       ...packProblems(basename(one.path), one.size, one.files),
-      ...manifestProblems(one, version)
+      ...manifestProblems(one, version),
+      ...exportConditionProblems(basename(one.path), one.manifest)
     ])
 
     for (const one of packed) {

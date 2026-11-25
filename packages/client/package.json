@@ -8,12 +8,12 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "source": "./src/index.ts",
+      "@couriercrow/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
     "./react": {
-      "source": "./src/react.ts",
+      "@couriercrow/source": "./src/react.ts",
       "types": "./dist/react.d.ts",
       "default": "./dist/react.js"
     }
@@ -22,7 +22,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "rm -rf dist && bun build ./src/index.ts ./src/react.ts --outdir dist --target browser --splitting --conditions source --external @react-email/render --external react && tsc -p tsconfig.build.json",
+    "build": "rm -rf dist && bun build ./src/index.ts ./src/react.ts --outdir dist --target browser --splitting --conditions @couriercrow/source --external @react-email/render --external react && tsc -p tsconfig.build.json",
     "check": "tsc",
     "lint": "oxlint --config ../../.oxlintrc.json src",
     "prepack": "bun run build",

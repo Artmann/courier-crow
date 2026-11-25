@@ -1,6 +1,25 @@
 import { expect, test } from 'bun:test'
 
-import { maxTarballBytes, packProblems } from './pack-rules'
+import { exportConditionProblems, maxTarballBytes, packProblems } from './pack-rules'
+
+test('a published manifest has no export condition an outside tool could match', () => {
+  expect(
+    exportConditionProblems('couriercrow-core-0.1.0.tgz', {
+      exports: {
+        '.': { source: './src/index.ts', types: './dist/index.d.ts', default: './dist/index.js' },
+        './mail-rules': {
+          '@couriercrow/source': './src/mail-rules.ts',
+          default: './dist/mail-rules.js'
+        }
+      }
+    })
+  ).toEqual([
+    'couriercrow-core-0.1.0.tgz has the export condition "source" (in "."), which another tool could match and read the TypeScript sources through.'
+  ])
+  expect(
+    exportConditionProblems('couriercrow-0.1.0.tgz', { exports: { '.': './src/index.ts' } })
+  ).toEqual([])
+})
 
 test('a tarball with only shipped files passes', () => {
   expect(
