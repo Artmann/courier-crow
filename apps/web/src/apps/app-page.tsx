@@ -34,7 +34,7 @@ export function AppPage({ name, tab }: AppPageProps) {
             className={cn(
               'inline-flex min-h-11 shrink-0 items-center border-b-2 px-3 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-accent md:min-h-9',
               item.value === tab
-                ? 'border-accent text-accent'
+                ? 'border-accent text-accent-text'
                 : 'border-transparent text-muted-foreground hover:text-foreground'
             )}
             key={item.value}

@@ -123,7 +123,7 @@ export function ThreadList({ address }: ThreadListProps) {
               className={cn(
                 'min-h-11 flex-1 rounded-md text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-accent md:min-h-8',
                 filter === item.value
-                  ? 'bg-accent-soft text-accent'
+                  ? 'bg-accent-soft text-accent-text'
                   : 'text-muted-foreground hover:bg-muted'
               )}
               key={item.value}

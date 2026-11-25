@@ -43,7 +43,7 @@ export function ThreadListItem({ address, now, thread }: ThreadListItemProps) {
           <time
             className={cn(
               'shrink-0 text-xs tabular-nums',
-              isUnread ? 'font-medium text-accent' : 'text-muted-foreground'
+              isUnread ? 'font-medium text-accent-text' : 'text-muted-foreground'
             )}
             dateTime={thread.lastMessageAt}
           >

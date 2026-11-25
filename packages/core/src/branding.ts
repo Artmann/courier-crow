@@ -119,6 +119,117 @@ export function accentColorProblem(text: string): 'dark' | 'light' | 'notAColour
   return undefined
 }
 
+// WCAG asks 4.5:1 for text. Accent-coloured text (links, a selected tab or
+// mailbox) sits on the soft tint and on the backgrounds.
+export const minimumTextContrast = 4.5
+
+// How much of the accent the soft tint of selected rows holds.
+export const accentSoftShare = 0.18
+
+export type Oklch = readonly [lightness: number, chroma: number, hue: number]
+
+function toLinear(channel: number): number {
+  const value = channel / 255
+
+  return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+}
+
+// sRGB to oklch, by way of OKLab (Björn Ottosson's matrices).
+export function rgbToOklch(color: RgbColor): Oklch {
+  const red = toLinear(color.red)
+  const green = toLinear(color.green)
+  const blue = toLinear(color.blue)
+  const long = Math.cbrt(0.4122214708 * red + 0.5363325363 * green + 0.0514459929 * blue)
+  const medium = Math.cbrt(0.2119034982 * red + 0.6806995451 * green + 0.1073969566 * blue)
+  const short = Math.cbrt(0.0883024619 * red + 0.2817188376 * green + 0.6299787005 * blue)
+  const lightness = 0.2104542553 * long + 0.793617785 * medium - 0.0040720468 * short
+  const a = 1.9779984951 * long - 2.428592205 * medium + 0.4505937099 * short
+  const b = 0.0259040371 * long + 0.7827717662 * medium - 0.808675766 * short
+  const hue = (Math.atan2(b, a) * 180) / Math.PI
+
+  return [lightness, Math.hypot(a, b), hue < 0 ? hue + 360 : hue]
+}
+
+export function hexToOklch(text: string): Oklch {
+  return rgbToOklch(parseHexColor(text) ?? white)
+}
+
+export function rgbToHex(color: RgbColor): string {
+  return `#${[color.red, color.green, color.blue]
+    .map((channel) => channel.toString(16).padStart(2, '0'))
+    .join('')}`
+}
+
+export function oklchToHex([lightness, chroma, hue]: Oklch): string {
+  return rgbToHex(oklchToRgb(lightness, chroma, hue))
+}
+
+// `share` of the first colour and the rest of the second, in oklch, with the
+// hue taking the shorter way round, as CSS color-mix(in oklch, …) mixes.
+export function mixOklch(first: Oklch, second: Oklch, share: number): Oklch {
+  const [firstHue, secondHue] =
+    second[2] - first[2] > 180
+      ? [first[2] + 360, second[2]]
+      : first[2] - second[2] > 180
+        ? [first[2], second[2] + 360]
+        : [first[2], second[2]]
+  const mix = (one: number, other: number) => one * share + other * (1 - share)
+
+  return [mix(first[0], second[0]), mix(first[1], second[1]), mix(firstHue, secondHue) % 360]
+}
+
+export interface ThemeAccent {
+  // The tint behind a selected row, tab or mailbox.
+  soft: string
+  // Accent-coloured text: the accent, made lighter on the dark theme or
+  // darker on the light one until it reads at 4.5:1 on the soft tint and
+  // on the backgrounds.
+  text: string
+}
+
+export type AccentPalette = Record<keyof typeof themeSurfaces, ThemeAccent>
+
+function themeAccent(accent: string, theme: keyof typeof themeSurfaces): ThemeAccent {
+  const [lightness, chroma, hue] = hexToOklch(accent)
+  const [background] = themeSurfaces[theme]
+  // The background has almost no chroma, so its hue counts for nothing: the
+  // tint keeps the accent's hue, not a blue that shifts it.
+  const soft = oklchToHex(
+    mixOklch([lightness, chroma, hue], [background[0], background[1], hue], accentSoftShare)
+  )
+  const behind = [
+    parseHexColor(soft) ?? white,
+    ...themeSurfaces[theme].map(([surfaceLightness, surfaceChroma, surfaceHue]) =>
+      oklchToRgb(surfaceLightness, surfaceChroma, surfaceHue)
+    )
+  ]
+  const reads = (color: RgbColor) =>
+    behind.every((background) => contrastRatio(color, background) >= minimumTextContrast)
+
+  if (reads(parseHexColor(accent) ?? white)) {
+    return { soft, text: accent.toLowerCase() }
+  }
+
+  // Lighter on the dark theme, darker on the light one, a step at a time.
+  // White and black read on every tint, so it ends.
+  const step = theme === 'dark' ? 0.01 : -0.01
+
+  for (let candidate = lightness + step; candidate > 0 && candidate < 1; candidate += step) {
+    const color = oklchToRgb(candidate, chroma, hue)
+
+    if (reads(color)) {
+      return { soft, text: rgbToHex(color) }
+    }
+  }
+
+  return { soft, text: theme === 'dark' ? '#ffffff' : '#000000' }
+}
+
+// The soft tint and the text colour of an accent, for each theme.
+export function accentPalette(accent: string): AccentPalette {
+  return { dark: themeAccent(accent, 'dark'), light: themeAccent(accent, 'light') }
+}
+
 // The text colour on the accent: white or near-black, whichever reads
 // better.
 export function accentForeground(text: string): string {

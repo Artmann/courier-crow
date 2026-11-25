@@ -104,7 +104,7 @@ export function SnippetPicker({ address, onClose, onPick }: SnippetPickerProps) 
             aria-selected={snippet === active}
             className={cn(
               'flex cursor-pointer flex-col rounded px-2 py-2 text-sm',
-              snippet === active ? 'bg-accent-soft text-accent' : 'hover:bg-muted'
+              snippet === active ? 'bg-accent-soft text-accent-text' : 'hover:bg-muted'
             )}
             id={`${optionId}-${snippet.id}`}
             key={snippet.id}
@@ -137,7 +137,7 @@ export function SnippetPicker({ address, onClose, onPick }: SnippetPickerProps) 
           <>
             This mailbox has no snippets yet.{' '}
             <Link
-              className="font-medium text-accent underline underline-offset-2"
+              className="font-medium text-accent-text underline underline-offset-2"
               to={snippetsPath(address)}
             >
               Add snippets

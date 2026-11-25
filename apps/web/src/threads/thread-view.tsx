@@ -72,7 +72,7 @@ export function ThreadView() {
 export function BackLink({ address }: { address: string }) {
   return (
     <Link
-      className="inline-flex min-h-12 items-center gap-1 px-3 text-sm font-medium text-accent outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset md:hidden"
+      className="inline-flex min-h-12 items-center gap-1 px-3 text-sm font-medium text-accent-text outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset md:hidden"
       to={mailboxPath(address)}
     >
       <ChevronLeft aria-hidden="true" className="size-4" />
@@ -419,7 +419,7 @@ function ThreadContent({
 
         {notice === null ? null : (
           <p
-            className="rounded-md bg-accent-soft px-3 py-2 text-sm text-accent"
+            className="rounded-md bg-accent-soft px-3 py-2 text-sm text-accent-text"
             role="status"
           >
             {notice}

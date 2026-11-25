@@ -123,7 +123,7 @@ export function MailboxSwitcher({
                 aria-current={isCurrent ? 'page' : undefined}
                 className={cn(
                   'flex min-h-11 items-center gap-2 px-4 text-sm outline-none hover:bg-muted focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset md:min-h-9',
-                  isCurrent && 'bg-accent-soft font-medium text-accent'
+                  isCurrent && 'bg-accent-soft font-medium text-accent-text'
                 )}
                 key={app.name}
                 onClick={onNavigate}
@@ -161,7 +161,7 @@ function MailboxPageLink({
       aria-current={isCurrent ? 'page' : undefined}
       className={cn(
         'flex min-h-11 items-center pr-4 pl-8 text-sm text-muted-foreground outline-none hover:bg-muted focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset md:min-h-8',
-        isCurrent && 'bg-accent-soft font-medium text-accent'
+        isCurrent && 'bg-accent-soft font-medium text-accent-text'
       )}
       onClick={onNavigate}
       to={to}
@@ -196,7 +196,7 @@ function MailboxLink({
       aria-label={label}
       className={cn(
         'flex min-h-11 items-center gap-2 px-4 text-sm outline-none hover:bg-muted focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset md:min-h-9',
-        isCurrent && 'bg-accent-soft font-medium text-accent',
+        isCurrent && 'bg-accent-soft font-medium text-accent-text',
         mailbox.state === 'archived' && !isCurrent && 'text-muted-foreground'
       )}
       onClick={onNavigate}

@@ -1,3 +1,4 @@
+import { accentPalette } from '@couriercrow/core/mail-rules'
 import { afterEach, describe, expect, it, jest } from 'bun:test'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen } from '@testing-library/react'
@@ -70,14 +71,24 @@ describe('AppRoutes', () => {
     expect(await screen.findByText('No mail in hello@acme.dev yet.')).not.toBeNull()
     expect(document.title).toEqual('(2) Acme Mail')
     expect(screen.getByRole('heading', { level: 1, name: 'Acme Mail' })).not.toBeNull()
+    const palette = accentPalette('#fde047')
+
     expect(
-      ['--accent', '--accent-foreground', '--accent-soft'].map((name) =>
-        document.documentElement.style.getPropertyValue(name)
-      )
+      [
+        '--accent',
+        '--accent-foreground',
+        '--accent-soft-dark',
+        '--accent-soft-light',
+        '--accent-text-dark',
+        '--accent-text-light'
+      ].map((name) => document.documentElement.style.getPropertyValue(name))
     ).toEqual([
       '#fde047',
       '#0b0f19',
-      'color-mix(in oklch, #fde047 18%, var(--background))'
+      palette.dark.soft,
+      palette.light.soft,
+      palette.dark.text,
+      palette.light.text
     ])
 
     unmount()

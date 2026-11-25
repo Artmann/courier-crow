@@ -29,7 +29,7 @@ export function ContactPage({ mailbox }: { mailbox: MailboxSummary }) {
     <div className="flex min-h-full flex-col bg-background">
       <div className="border-b border-border bg-surface">
         <Link
-          className="inline-flex min-h-12 items-center gap-1 px-3 text-sm font-medium text-accent outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset"
+          className="inline-flex min-h-12 items-center gap-1 px-3 text-sm font-medium text-accent-text outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset"
           to={contactsPath(mailbox.address)}
         >
           <ChevronLeft aria-hidden="true" className="size-4" />

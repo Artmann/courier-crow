@@ -162,7 +162,7 @@ export function MessageCard({
           {contact === undefined ? null : (
             <Link
               aria-label={`Contact page of ${sender.name}`}
-              className="inline-flex min-h-11 w-fit items-center gap-1 text-sm font-medium text-accent underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-accent md:min-h-0"
+              className="inline-flex min-h-11 w-fit items-center gap-1 text-sm font-medium text-accent-text underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-accent md:min-h-0"
               to={contactPath(mailbox, contact.address)}
             >
               <UserRound aria-hidden="true" className="size-4" />
@@ -611,7 +611,7 @@ function MessageBody({
 }) {
   const originalLink = (
     <a
-      className="text-sm font-medium text-accent underline underline-offset-2"
+      className="text-sm font-medium text-accent-text underline underline-offset-2"
       download
       href={`/api/messages/${encodeURIComponent(message.id)}/raw`}
     >

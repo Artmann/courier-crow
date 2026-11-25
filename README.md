@@ -168,7 +168,7 @@ app: {
 },
 ```
 
-The name is at most 40 characters. The colour is a hex colour that must stand out against the backgrounds of both themes (a contrast of at least 3:1); otherwise the config says so, for example `app.branding.accentColor "#fff" is hard to read on a light background. Pick a darker colour.` Without `branding` the app is called Courier Crow and keeps its own blue. A change to the branding alone deploys the app again.
+The name is at most 40 characters. The colour is a hex colour that must stand out against the backgrounds of both themes (a contrast of at least 3:1); otherwise the config says so, for example `app.branding.accentColor "#fff" is hard to read on a light background. Pick a darker colour.` Text in the accent colour (a selected mailbox or tab, links) is made a little lighter in the dark theme or darker in the light one where it needs to be, so it reads at 4.5:1 on its tinted background. Without `branding` the app is called Courier Crow and keeps its own blue. A change to the branding alone deploys the app again.
 
 ## From source
 

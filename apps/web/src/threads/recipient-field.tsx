@@ -67,7 +67,7 @@ export function RecipientField({
         <div className="flex min-h-11 min-w-0 flex-1 flex-wrap items-center gap-1.5 rounded-md border border-border bg-surface px-2 py-1.5 focus-within:ring-2 focus-within:ring-accent md:min-h-9">
           {recipients.map((recipient) => (
             <span
-              className="inline-flex max-w-full items-center gap-1 rounded-full bg-accent-soft py-0.5 pr-0.5 pl-2.5 text-sm text-accent"
+              className="inline-flex max-w-full items-center gap-1 rounded-full bg-accent-soft py-0.5 pr-0.5 pl-2.5 text-sm text-accent-text"
               key={recipient}
             >
               <span className="truncate">{recipient}</span>

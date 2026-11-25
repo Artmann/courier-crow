@@ -1,4 +1,9 @@
-import { accentForeground, defaultAppName, parseHexColor } from '@couriercrow/core/mail-rules'
+import {
+  accentForeground,
+  accentPalette,
+  defaultAppName,
+  parseHexColor
+} from '@couriercrow/core/mail-rules'
 import { useEffect } from 'react'
 
 import type { Me } from '../api/types'
@@ -11,8 +16,9 @@ export function appNameOf(me: Me | undefined): string {
 }
 
 // The accent of app.branding replaces the web app's own in both themes,
-// with a readable text colour on it and a soft tint for selected rows.
-// Without one, the colours of styles.css stay.
+// with a readable text colour on it, and per theme a soft tint for selected
+// rows and accent-coloured text that reads at 4.5:1 on that tint.
+// styles.css picks the values of the theme. Without one, its colours stay.
 export function useAccentColor(accentColor: string | null | undefined): void {
   useEffect(() => {
     if (accentColor === null || accentColor === undefined || parseHexColor(accentColor) === undefined) {
@@ -20,10 +26,14 @@ export function useAccentColor(accentColor: string | null | undefined): void {
     }
 
     const style = document.documentElement.style
+    const palette = accentPalette(accentColor)
     const properties: Record<string, string> = {
       '--accent': accentColor,
       '--accent-foreground': accentForeground(accentColor),
-      '--accent-soft': `color-mix(in oklch, ${accentColor} 18%, var(--background))`
+      '--accent-soft-dark': palette.dark.soft,
+      '--accent-soft-light': palette.light.soft,
+      '--accent-text-dark': palette.dark.text,
+      '--accent-text-light': palette.light.text
     }
 
     for (const [name, value] of Object.entries(properties)) {

@@ -33,7 +33,7 @@ function EnrollmentContent({ id, name }: { id: string; name: string }) {
     <div className="flex min-h-full flex-col bg-background">
       <div className="border-b border-border bg-surface">
         <Link
-          className="inline-flex min-h-12 items-center gap-1 px-3 text-sm font-medium text-accent outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset md:min-h-10 md:px-5"
+          className="inline-flex min-h-12 items-center gap-1 px-3 text-sm font-medium text-accent-text outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset md:min-h-10 md:px-5"
           to={appSeriesPath(name)}
         >
           <ChevronLeft aria-hidden="true" className="size-4" />
@@ -201,7 +201,7 @@ function TabButton({
       aria-selected={isSelected}
       className={cn(
         'min-h-11 rounded-md px-4 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-accent md:min-h-8',
-        isSelected ? 'bg-accent-soft text-accent' : 'text-muted-foreground hover:bg-muted'
+        isSelected ? 'bg-accent-soft text-accent-text' : 'text-muted-foreground hover:bg-muted'
       )}
       onClick={onSelect}
       role="tab"

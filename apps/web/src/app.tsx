@@ -166,7 +166,7 @@ function MailboxGate({
         </p>
 
         <Link
-          className="text-sm font-medium text-accent underline underline-offset-2"
+          className="text-sm font-medium text-accent-text underline underline-offset-2"
           to="/"
         >
           Back to your mailboxes
