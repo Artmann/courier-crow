@@ -261,6 +261,26 @@ Deploy applies new database migrations with Wrangler first, then deploys the new
 - A migration that was released never changes. Every change to the database is a new file, `000N_<what>.sql`, applied once, in order.
 - A migration works while the previous version of the app still runs: it adds tables and columns, and drops or renames something only in a later release that no longer uses it. So a deploy that stops between the migration and the Worker leaves a working app; run deploy again to finish.
 
+## Deploying from CI
+
+The same config can be deployed from your laptop and from CI. CI has no `.courier-crow/credentials.json`, so it takes the deploy credentials from two variables, which win over the file when both are set:
+
+- `COURIER_CROW_DEPLOY_CLIENT_ID`
+- `COURIER_CROW_DEPLOY_CLIENT_SECRET`
+
+1. Deploy once from a terminal, so the deploy credentials exist.
+2. Print them, once, and copy them into your CI's secrets:
+
+   ```bash
+   bunx crow credentials show
+   ```
+
+   It asks you to type `show` first, and it refuses to run without a terminal.
+3. Add `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` as secrets too, and commit `bun.lock` so CI installs the same versions.
+4. `examples/github-action/deploy.yml` is a GitHub Actions workflow that runs `crow plan` on pull requests and `crow deploy --yes` on pushes to `main`. Copy it to `.github/workflows/` in your config repository.
+
+A run without a terminal never prints a secret and never makes new deploy credentials. When the credentials are missing or no longer valid, it stops before changing anything with `Deploy credentials are missing or no longer valid. Run crow deploy once from a terminal, then copy the values with crow credentials show into your CI secrets.` A new app gets its credentials from the next deploy you run in a terminal.
+
 ## Deleting mail
 
 ```bash
@@ -310,7 +330,7 @@ App shop can now send mail. Store these in the app's environment. The secret is 
 
 Put the three values in the app's environment. The CLI does not store the secret anywhere. If a deploy stops before the app got its token, the next deploy deletes the unused token, creates a new one, says `App shop got new credentials because the previous deploy did not finish.` and prints the values. If it fails with `Could not save the credentials of shop. ...`, run deploy again; if that prints no credentials for shop, run `bunx crow rotate-app-secret shop`.
 
-Deploy prints the secret to its output. `crow deploy --yes` in CI therefore writes it into the CI log, where anyone who can read the log can use it. Run the first deploy of a new app by hand, in a terminal, and use CI only for deploys that add no app.
+Deploy prints the secret only in a terminal. Without one, for example in CI, it gives the app no token and says `App shop needs credentials. Run crow deploy from a terminal to create and see them.`; the rest of the deploy still runs. So add a new app with a deploy from your terminal.
 
 The plan also shows `- delete unused credentials of <app>` for app tokens that no app uses any more (for example after a rotate whose clean-up failed), and `~ move shop to <domain>` when an app's domain changes; deploy cleans up and moves them. When `app.hostname` changes, the new Access application lets no app token through, so the plan shows `~ give shop new credentials (the app moved to <hostname>)` for each app, and deploy prints the new values: update each app's environment.
 

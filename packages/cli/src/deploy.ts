@@ -2,7 +2,7 @@ import { desiredState, maxChangesPerRequest } from '@couriercrow/core'
 import type { Change, DomainName, MailConfig } from '@couriercrow/core'
 import { Effect, Option } from 'effect'
 
-import { applyAppCredentials, printCredentials } from './app-credentials'
+import { appNeedsTerminalMessage, applyAppCredentials, printCredentials } from './app-credentials'
 import type { AppCredentials } from './app-credentials'
 import { checkBundle, readAppVersion, writeBuildConfig } from './build-config'
 import {
@@ -21,6 +21,7 @@ import {
 } from './cloudflare/cloudflare-state'
 import type { CloudflareChange } from './cloudflare/cloudflare-state'
 import {
+  ciCredentialsMessage,
   credentialsMismatchMessage,
   credentialsMissingMessage,
   DeployFailed,
@@ -46,6 +47,8 @@ import { Wrangler, WranglerError } from './wrangler'
 // The API takes at most this many changes in one post, so a post stays within
 // D1's queries per Worker invocation.
 export const mailBatchSize = maxChangesPerRequest
+
+export { ciCredentialsMessage }
 
 export const needsYesMessage =
   'Run deploy with --yes to apply changes without a prompt.'
@@ -74,6 +77,9 @@ export interface DeployOptions {
   bundleDirectory: string
   // The folder of the config file. .courier-crow/ is created in it.
   directory: string
+  // The variables of the run. COURIER_CROW_DEPLOY_CLIENT_ID and _SECRET win
+  // over the credentials file. None when not given.
+  environment?: Readonly<Record<string, string | undefined>>
   takeOver: boolean
   // Skips the question before anything is applied.
   yes: boolean
@@ -232,6 +238,9 @@ export function deploy(
     const hostname = config.app.hostname
     const appWait = options.appWait ?? defaultAppWait
     const warnings: string[] = []
+    // A run without a terminal (CI) creates no secret it would have to
+    // print or keep.
+    const interactive = terminal.stdinIsTerminal && terminal.stdoutIsTerminal
 
     // The checks of crow doctor first: when one fails, nothing is changed and
     // deploy stops with the same lines.
@@ -397,7 +406,10 @@ export function deploy(
       yield* ensureIgnored(options.directory)
       yield* terminal.print('Setting up the database, bucket and Access.')
 
-      const setup = yield* prepareApp(config, options.directory)
+      const setup = yield* prepareApp(config, options.directory, {
+        canCreateCredentials: interactive,
+        environment: options.environment ?? {}
+      })
 
       accessPolicyApplied = setup.accessPolicyApplied
 
@@ -751,7 +763,13 @@ export function deploy(
 
       yield* terminal.print('Applying credentials for apps.')
 
-      credentials = yield* applyAppCredentials(hostname)
+      const applied = yield* applyAppCredentials(hostname, interactive)
+
+      credentials = applied.saved
+
+      for (const app of applied.needTerminal) {
+        yield* warn(appNeedsTerminalMessage(app))
+      }
     }
 
     // The app answers at its new hostname and its apps have credentials

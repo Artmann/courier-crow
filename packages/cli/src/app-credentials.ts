@@ -191,7 +191,10 @@ function deleteTokens(tokens: readonly ServiceTokenSummary[]) {
 // and those of a deploy that stopped before the API knew them. Gives the
 // credentials the API now uses. When saving one fails, the ones saved before
 // it are printed, so no working secret is lost, and the run fails.
-export function applyAppCredentials(hostname: string) {
+//
+// Without a terminal (CI) a new secret would land in a log, so no app gets
+// one: needTerminal names the apps that need a deploy from a terminal.
+export function applyAppCredentials(hostname: string, canShowSecrets = true) {
   return Effect.gen(function* () {
     const api = yield* MailboxApi
     const cloudflare = yield* Cloudflare
@@ -213,10 +216,17 @@ export function applyAppCredentials(hostname: string) {
     const kept = ours.filter((token) => inUse.has(token.clientId))
     const moved = new Set(appsMovedHostname(access.tokens, hostname, state.value.apps))
     const issued: AppCredentials[] = []
+    const needTerminal: string[] = []
 
     for (const app of state.value.apps.filter(
       (candidate) => candidate.clientId === null || moved.has(candidate.name)
     )) {
+      if (!canShowSecrets) {
+        needTerminal.push(app.name)
+
+        continue
+      }
+
       if (moved.has(app.name)) {
         yield* terminal.print(`App ${app.name} got new credentials because the app moved to ${hostname}.`)
       } else if (stale.some((token) => token.app === app.name)) {
@@ -266,8 +276,12 @@ export function applyAppCredentials(hostname: string) {
       saved.push(credentials)
     }
 
-    return saved
+    return { needTerminal, saved }
   })
+}
+
+export function appNeedsTerminalMessage(app: string): string {
+  return `App ${app} needs credentials. Run crow deploy from a terminal to create and see them.`
 }
 
 // Deploy's message, the same whether the save was refused or could not be

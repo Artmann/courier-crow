@@ -83,16 +83,17 @@ test('applies a first deploy in order and leaves nothing to plan', async () => {
     'findBucket courier-crow',
     'findAccessApplication mail.acme.dev',
     'workerExists courier-crow',
-    // First-run setup.
+    // First-run setup: whether the deploy credentials can be reused is
+    // known before anything is created.
+    'findAccessApplication mail.acme.dev',
+    'serviceTokens',
     'findDatabase courier-crow',
     'createDatabase courier-crow',
     'findBucket courier-crow',
     'createBucket courier-crow',
     'accessTeamDomain',
-    'findAccessApplication mail.acme.dev',
     'createAccessApplication mail.acme.dev',
     'accessPolicies application-1',
-    'serviceTokens',
     'createServiceToken courier-crow deploy mail.acme.dev',
     'createAccessPolicy application-1 Courier Crow deploy',
     'createAccessPolicy application-1 Courier Crow people',
@@ -603,8 +604,23 @@ test('stops without a question when stdout is not a terminal and --yes is missin
   expect(calls.some((call) => call.startsWith('create'))).toEqual(false)
 })
 
-test('applies without a terminal when --yes is given', async () => {
-  const { run } = setup({ terminal: { stdoutIsTerminal: false } })
+test('applies without a terminal when --yes is given and the deploy credentials work', async () => {
+  const { run } = setup({
+    cloudflare: {
+      accessApplications: { [hostname]: { audience: 'audience', id: 'application-0' } },
+      deployPolicyTokenId: 'token-deploy',
+      serviceTokens: [
+        { clientId: 'client-ci', id: 'token-deploy', name: `courier-crow deploy ${hostname}` }
+      ]
+    },
+    options: {
+      environment: {
+        COURIER_CROW_DEPLOY_CLIENT_ID: 'client-ci',
+        COURIER_CROW_DEPLOY_CLIENT_SECRET: 'secret-ci'
+      }
+    },
+    terminal: { stdoutIsTerminal: false }
+  })
 
   expect((await Effect.runPromise(run())).applied).toEqual(true)
 })

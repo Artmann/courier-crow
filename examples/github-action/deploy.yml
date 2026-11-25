@@ -1,0 +1,54 @@
+# Courier Crow from GitHub Actions: copy this file to .github/workflows/ in
+# your config repository (the one with mail.config.ts).
+#
+# A pull request shows what deploy would change; a push to main deploys it.
+# It needs four repository secrets (Settings > Secrets and variables >
+# Actions):
+#
+#   CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN   as in your .env
+#   COURIER_CROW_DEPLOY_CLIENT_ID,                printed by crow credentials
+#   COURIER_CROW_DEPLOY_CLIENT_SECRET             show on your machine
+#
+# Run crow deploy once from a terminal first: only a deploy in a terminal
+# creates deploy credentials, and only there are new app secrets printed.
+name: Courier Crow
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+# One deploy at a time, and a plan never runs beside a deploy.
+concurrency:
+  group: courier-crow
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bunx crow plan
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          COURIER_CROW_DEPLOY_CLIENT_ID: ${{ secrets.COURIER_CROW_DEPLOY_CLIENT_ID }}
+          COURIER_CROW_DEPLOY_CLIENT_SECRET: ${{ secrets.COURIER_CROW_DEPLOY_CLIENT_SECRET }}
+
+  deploy:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bunx crow deploy --yes
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          COURIER_CROW_DEPLOY_CLIENT_ID: ${{ secrets.COURIER_CROW_DEPLOY_CLIENT_ID }}
+          COURIER_CROW_DEPLOY_CLIENT_SECRET: ${{ secrets.COURIER_CROW_DEPLOY_CLIENT_SECRET }}

@@ -1,16 +1,17 @@
 import { DomainName, EmailAddress, planChanges } from '@couriercrow/core'
 import type { CurrentState } from '@couriercrow/core'
 import { Effect, Fiber, Layer, Option, Schema } from 'effect'
-import { HttpClient, HttpClientError, HttpClientResponse } from 'effect/http'
-import type { HttpClientRequest } from 'effect/http'
+import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from 'effect/http'
 import { TestClock } from 'effect/testing'
 import { expect, test } from 'bun:test'
 
 import {
+  ciCredentialsMessage,
   MailboxApi,
   MailboxApiError,
   MailboxApiFake,
-  MailboxApiLive
+  MailboxApiLive,
+  readMailboxApiResponse
 } from './mailbox-api'
 import type { MailboxApiFakeCalls } from './mailbox-api'
 
@@ -202,6 +203,16 @@ test('reports a 401 or 403 that is not our JSON as rejected credentials', async 
   expect(
     await fails(api(() => html(401)).layer, (service) => service.version())
   ).toEqual(rejected)
+})
+
+test('says to fix the CI secrets when rejected credentials came from the environment', async () => {
+  const response = await Effect.runPromise(
+    readMailboxApiResponse(Schema.Unknown, 'mail.acme.dev', true)(
+      HttpClientResponse.fromWeb(HttpClientRequest.get('https://mail.acme.dev/api/admin/version'), html(403))
+    ).pipe(Effect.flip)
+  )
+
+  expect(response).toEqual(new MailboxApiError({ message: ciCredentialsMessage }))
 })
 
 test('reports a 5xx page as the app not answering correctly', async () => {

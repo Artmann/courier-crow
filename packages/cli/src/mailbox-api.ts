@@ -12,6 +12,11 @@ import type { HttpClientError } from 'effect/http'
 import { printable } from './printable'
 import { credentialsPath } from './product'
 
+// For deploy credentials a run cannot use or make: CI has them from its
+// secrets, and only a deploy from a terminal makes new ones.
+export const ciCredentialsMessage =
+  'Deploy credentials are missing or no longer valid. Run crow deploy once from a terminal, then copy the values with crow credentials show into your CI secrets.'
+
 export class MailboxApiError extends Schema.TaggedError<MailboxApiError>()(
   'MailboxApiError',
   { message: Schema.String }
@@ -409,6 +414,9 @@ export interface MailboxApiSettings {
   credentials:
     | Option.Option<AccessCredentials>
     | (() => Option.Option<AccessCredentials>)
+  // The credentials come from COURIER_CROW_DEPLOY_CLIENT_ID and _SECRET, so
+  // deleting the file would not help when the app rejects them.
+  credentialsFromEnvironment?: boolean
   hostname: string
 }
 
@@ -430,7 +438,8 @@ function notAnswering(hostname: string, status: number): MailboxApiError {
 // means the app is failing. None of these mean "not deployed".
 export function readMailboxApiResponse<Value extends Schema.Constraint>(
   schema: Value,
-  hostname: string
+  hostname: string,
+  credentialsFromEnvironment = false
 ): (
   response: HttpClientResponse.HttpClientResponse
 ) => Effect.Effect<Value['Type'], MailboxApiError, Value['DecodingServices']> {
@@ -455,7 +464,9 @@ export function readMailboxApiResponse<Value extends Schema.Constraint>(
         response.status === 403
       ) {
         return yield* new MailboxApiError({
-          message: `The Courier Crow app at ${hostname} rejected the deploy credentials. Delete ${credentialsPath} and run deploy again to create new ones.`
+          message: credentialsFromEnvironment
+            ? ciCredentialsMessage
+            : `The Courier Crow app at ${hostname} rejected the deploy credentials. Delete ${credentialsPath} and run deploy again to create new ones.`
         })
       }
 
@@ -573,7 +584,8 @@ export function MailboxApiLive(
             onSuccess: (response) =>
               readMailboxApiResponse(
                 schema,
-                hostname
+                hostname,
+                settings.credentialsFromEnvironment === true
               )(response).pipe(
                 Effect.map((value) => ({ _tag: 'Reply' as const, value }))
               )

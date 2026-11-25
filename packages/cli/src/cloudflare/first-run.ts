@@ -15,7 +15,7 @@ import type { EmailAddress, MailConfig } from '@couriercrow/core'
 import { Effect, Option, Schema } from 'effect'
 
 import { readCredentials } from '../environment'
-import { MailboxApiError } from '../mailbox-api'
+import { ciCredentialsMessage, MailboxApiError } from '../mailbox-api'
 import type { AccessCredentials } from '../mailbox-api'
 import {
   credentialsPath,
@@ -207,9 +207,20 @@ function credentialsMatch(
 // never reachable without Access: the database, the bucket, the Access
 // application with its policies and the deploy credentials. Every step looks
 // for what exists and reuses it.
+export { ciCredentialsMessage }
+
+export interface PrepareOptions {
+  // False in a run without a terminal: new deploy credentials would be
+  // written to a folder nobody keeps (CI), so the deploy stops instead.
+  canCreateCredentials: boolean
+  // COURIER_CROW_DEPLOY_CLIENT_ID and _SECRET win over the file.
+  environment: Readonly<Record<string, string | undefined>>
+}
+
 export function prepareApp(
   config: MailConfig,
-  directory: string
+  directory: string,
+  options: PrepareOptions = { canCreateCredentials: true, environment: {} }
 ): Effect.Effect<
   AppSetup,
   CloudflareError | DeployFailed | MailboxApiError,
@@ -219,6 +230,26 @@ export function prepareApp(
     const cloudflare = yield* Cloudflare
     const hostname = config.app.hostname
     const emails = desiredState(config).people.map((person) => person.email)
+
+    // Whether the saved credentials can be used is known before anything is
+    // created, so a run that may not create them changes nothing.
+    const stored = yield* readCredentials(directory, options.environment)
+    const found = yield* cloudflare.findAccessApplication(hostname)
+    const foundPolicies = Option.isSome(found)
+      ? yield* cloudflare.accessPolicies(found.value.id)
+      : []
+    const tokens = yield* cloudflare.serviceTokens()
+
+    // The secret of a service token is shown once, so a token can only be
+    // reused when the file with its secret is there and the policy knows it.
+    const reuse =
+      Option.isSome(found) &&
+      Option.isSome(stored) &&
+      credentialsMatch(stored.value, tokens, foundPolicies)
+
+    if (!reuse && !options.canCreateCredentials) {
+      return yield* new DeployFailed({ message: ciCredentialsMessage })
+    }
 
     const database = yield* cloudflare.findDatabase(resourceName)
     const databaseId = Option.isSome(database)
@@ -230,20 +261,12 @@ export function prepareApp(
     }
 
     const accessTeamDomain = yield* cloudflare.accessTeamDomain()
-    const stored = yield* readCredentials(directory)
-    const found = yield* cloudflare.findAccessApplication(hostname)
     const application = Option.isSome(found)
       ? found.value
       : yield* cloudflare.createAccessApplication(hostname)
-    const policies = yield* cloudflare.accessPolicies(application.id)
-    const tokens = yield* cloudflare.serviceTokens()
-
-    // The secret of a service token is shown once, so a token can only be
-    // reused when the file with its secret is there and the policy knows it.
-    const reuse =
-      Option.isSome(found) &&
-      Option.isSome(stored) &&
-      credentialsMatch(stored.value, tokens, policies)
+    const policies = Option.isSome(found)
+      ? foundPolicies
+      : yield* cloudflare.accessPolicies(application.id)
 
     let credentials: AccessCredentials
 

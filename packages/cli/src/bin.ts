@@ -2,7 +2,7 @@
 import { dirname, resolve } from 'node:path'
 
 import { EmailAddress } from '@couriercrow/core'
-import { Effect, Layer, Option, Result, Schema } from 'effect'
+import { Effect, Layer, Result, Schema } from 'effect'
 import { FetchHttpClient } from 'effect/http'
 
 import packageJson from '../package.json'
@@ -18,7 +18,9 @@ import {
   hasFailed,
   localChecks
 } from './doctor'
+import { showCredentials } from './credentials-show'
 import {
+  credentialsFromEnvironment,
   readCloudflareSettings,
   readCredentials,
   readCredentialsSync
@@ -27,7 +29,6 @@ import { initFlagExamples, initFlagNames, initProject } from './init'
 import type { InitFlags } from './init'
 import { defaultConfigPath, loadConfig } from './load-config'
 import { MailboxApiLive } from './mailbox-api'
-import type { AccessCredentials } from './mailbox-api'
 import { buildPlan } from './plan'
 import { printable } from './printable'
 import { purgeWithConfirmation } from './purge'
@@ -54,6 +55,7 @@ Commands:
   purge <address>              Delete an archived mailbox and all its mail for good.
   rotate-app-secret <name>     Give an app a new secret. The old one stops working at once.
   set-secret RESEND_API_KEY    Store the Resend key in the app. Asks for it, or reads it from stdin.
+  credentials show             Print the deploy credentials once, to store them as CI secrets.
 
   --version                    Print the version of Courier Crow.`
 
@@ -70,6 +72,7 @@ export const setSecretNeedsName =
   'set-secret takes the name of the secret, and only RESEND_API_KEY for now: crow set-secret RESEND_API_KEY. It asks for the value, or reads it from stdin.'
 
 export type Command =
+  | { _tag: 'CredentialsShow'; configPath: string }
   | { _tag: 'Deploy'; configPath: string; takeOver: boolean; yes: boolean }
   | { _tag: 'Doctor'; configPath: string }
   | { _tag: 'Init'; flags: InitFlags }
@@ -135,6 +138,27 @@ function parseInit(rest: readonly string[]): Command {
   return { _tag: 'Init', flags }
 }
 
+// crow credentials show [--config <path>]
+function parseCredentials(rest: readonly string[]): Command {
+  if (rest[0] !== 'show' || rest.length === 2 || rest.length > 3) {
+    return rest.length === 2 && rest[1] === '--config'
+      ? { _tag: 'Usage', message: configNeedsPath }
+      : { _tag: 'Usage', message: usage }
+  }
+
+  const path = rest[2]
+
+  if (path === undefined) {
+    return { _tag: 'CredentialsShow', configPath: defaultConfigPath }
+  }
+
+  if (rest[1] !== '--config' || path.startsWith('--')) {
+    return { _tag: 'Usage', message: rest[1] === '--config' ? configNeedsPath : usage }
+  }
+
+  return { _tag: 'CredentialsShow', configPath: path }
+}
+
 export function parseArguments(argv: readonly string[]): Command {
   const [command, ...rest] = argv
 
@@ -144,6 +168,10 @@ export function parseArguments(argv: readonly string[]): Command {
 
   if (command === 'init') {
     return parseInit(rest)
+  }
+
+  if (command === 'credentials') {
+    return parseCredentials(rest)
   }
 
   if (!isCommand(command)) {
@@ -224,14 +252,25 @@ interface Outcome {
   warnings: readonly string[]
 }
 
+// The API of the app, with the deploy credentials from the two variables or
+// from the file next to the config. The file is read for every request:
+// deploy creates it while it runs.
+function apiLive(directory: string, hostname: string) {
+  return MailboxApiLive({
+    credentials: () => readCredentialsSync(directory, process.env),
+    credentialsFromEnvironment: credentialsFromEnvironment(process.env),
+    hostname
+  })
+}
+
 function runPlan(command: Extract<Command, { _tag: 'Plan' }>) {
   return Effect.gen(function* () {
     const config = yield* loadConfig(command.configPath)
     const settings = yield* readCloudflareSettings(process.env)
-    // The service token sits next to the config file.
-    const credentials = yield* readCredentials(
-      dirname(resolve(command.configPath))
-    )
+    const directory = dirname(resolve(command.configPath))
+
+    // Names a variable that is set without the other.
+    yield* readCredentials(directory, process.env)
 
     const appVersion = yield* readAppVersion(bundleDirectory, 'plan')
 
@@ -242,7 +281,7 @@ function runPlan(command: Extract<Command, { _tag: 'Plan' }>) {
       Effect.provide(
         Layer.mergeAll(
           CloudflareLive({ ...settings, hostname: config.app.hostname }),
-          MailboxApiLive({ credentials, hostname: config.app.hostname })
+          apiLive(directory, config.app.hostname)
         ).pipe(Layer.provide(FetchHttpClient.layer))
       )
     )
@@ -259,10 +298,13 @@ function runDeploy(command: Extract<Command, { _tag: 'Deploy' }>) {
     const settings = yield* readCloudflareSettings(process.env)
     const directory = dirname(resolve(command.configPath))
 
+    yield* readCredentials(directory, process.env)
+
     const result = yield* deploy(config, {
       accountId: settings.accountId,
       bundleDirectory,
       directory,
+      environment: process.env,
       takeOver: command.takeOver,
       yes: command.yes
     }).pipe(
@@ -270,11 +312,7 @@ function runDeploy(command: Extract<Command, { _tag: 'Deploy' }>) {
         Layer.mergeAll(
           Layer.mergeAll(
             CloudflareLive({ ...settings, hostname: config.app.hostname }),
-            // Deploy creates the credentials while it runs.
-            MailboxApiLive({
-              credentials: () => readCredentialsSync(directory),
-              hostname: config.app.hostname
-            })
+            apiLive(directory, config.app.hostname)
           ).pipe(Layer.provide(FetchHttpClient.layer)),
           WranglerLive(settings),
           TerminalLive
@@ -299,10 +337,7 @@ function runPurge(command: Extract<Command, { _tag: 'Purge' }>) {
     const result = yield* purgeWithConfirmation(command.address).pipe(
       Effect.provide(
         Layer.mergeAll(
-          MailboxApiLive({
-            credentials: () => readCredentialsSync(directory),
-            hostname: config.app.hostname
-          }).pipe(Layer.provide(FetchHttpClient.layer)),
+          apiLive(directory, config.app.hostname).pipe(Layer.provide(FetchHttpClient.layer)),
           TerminalLive
         )
       )
@@ -330,10 +365,7 @@ function runRotateAppSecret(
         Layer.mergeAll(
           Layer.mergeAll(
             CloudflareLive({ ...settings, hostname: config.app.hostname }),
-            MailboxApiLive({
-              credentials: () => readCredentialsSync(directory),
-              hostname: config.app.hostname
-            })
+            apiLive(directory, config.app.hostname)
           ).pipe(Layer.provide(FetchHttpClient.layer)),
           TerminalLive
         )
@@ -361,9 +393,12 @@ function runDoctor(command: Extract<Command, { _tag: 'Doctor' }>) {
 
     if (Result.isSuccess(settings)) {
       const hostname = config?.app.hostname ?? ''
-      const credentials = yield* readCredentials(dirname(resolve(command.configPath))).pipe(
-        Effect.catch(() => Effect.succeed(Option.none<AccessCredentials>()))
-      )
+      const directory = dirname(resolve(command.configPath))
+      const credentials = yield* readCredentials(directory, process.env).pipe(Effect.result)
+
+      if (Result.isFailure(credentials)) {
+        checks.push({ mark: 'fail', text: credentials.failure.message })
+      }
 
       checks.push(
         ...(yield* accountChecks(config, {
@@ -373,7 +408,7 @@ function runDoctor(command: Extract<Command, { _tag: 'Doctor' }>) {
           Effect.provide(
             Layer.mergeAll(
               CloudflareLive({ ...settings.success, hostname }),
-              MailboxApiLive({ credentials, hostname })
+              apiLive(directory, hostname)
             ).pipe(Layer.provide(FetchHttpClient.layer))
           )
         ))
@@ -440,6 +475,11 @@ function runCommand(
   command: Exclude<Command, { _tag: 'Usage' } | { _tag: 'Version' }>
 ): Effect.Effect<Outcome, { message: string }> {
   switch (command._tag) {
+    case 'CredentialsShow':
+      return showCredentials(dirname(resolve(command.configPath))).pipe(
+        Effect.provide(TerminalLive),
+        Effect.as({ text: undefined, warnings: [] })
+      )
     case 'Deploy':
       return runDeploy(command)
     case 'Doctor':
