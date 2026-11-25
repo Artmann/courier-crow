@@ -7,6 +7,10 @@ import { expect, test } from 'bun:test'
 test('the base entry bundles without React or React Email', async () => {
   const imported: string[] = []
   const result = await Bun.build({
+    // Read the workspace's sources, as the client's own build does. Without
+    // this the bundler looks for core's built files, which a fresh checkout
+    // does not have.
+    conditions: ['@couriercrow/source'],
     entrypoints: [resolve(import.meta.dir, 'index.ts')],
     plugins: [
       {
