@@ -1,0 +1,14 @@
+# The migration freeze test hashes 0001_initial.sql, and the app's build id
+# hashes the migrations, the Worker config and what the Worker and the web
+# app are built from. Every text file is checked out with LF, on every
+# platform, so those hashes are the same everywhere. Git still detects
+# binary files and leaves them alone.
+* text=auto eol=lf
+
+# Always text, whatever git would guess.
+*.sql text eol=lf
+*.jsonc text eol=lf
+
+# Raw mail fixtures keep the CRLF line endings mail has: their bytes are
+# what the tests parse.
+*.eml -text
