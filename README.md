@@ -337,7 +337,7 @@ The same config can be deployed from your laptop and from CI. CI has no `.courie
 
    It asks you to type `show` first, and it refuses to run without a terminal.
 3. Add `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` as secrets too, and commit `bun.lock` so CI installs the same versions.
-4. `examples/github-action/deploy.yml` is a GitHub Actions workflow that runs `bun run plan` on pull requests and `bun run deploy --yes` on pushes to `main`. Copy it to `.github/workflows/` in your config repository.
+4. `examples/github-action/deploy.yml` is a GitHub Actions workflow that runs `bun run plan` on pull requests and `bun run deploy --yes` on pushes to `main`. Copy it to `.github/workflows/` in your config repository. Its token can only read the repository, its actions are pinned to commit SHAs and Bun to one version, and a pull request from a fork never runs with your secrets (the file says how).
 
 A run without a terminal never prints a secret and never makes new deploy credentials. When the credentials are missing or no longer valid, it stops before changing anything with `Deploy credentials are missing or no longer valid. Run bunx couriercrow deploy once from a terminal, then copy the values with bunx couriercrow credentials show into your CI secrets.` A new app gets its credentials from the next deploy you run in a terminal.
 
