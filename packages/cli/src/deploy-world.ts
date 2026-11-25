@@ -34,6 +34,15 @@ const templatePath = resolve(
   '../../../apps/api/wrangler.jsonc'
 )
 
+// Deploy starts with the reads of crow doctor's checks, before the plan asks
+// the app for its version. Tests of what deploy does after them leave them
+// out.
+export function afterChecks(calls: readonly string[]): string[] {
+  const start = calls.indexOf('version')
+
+  return start === -1 ? [...calls] : calls.slice(start)
+}
+
 // A temporary folder for the config file and a bundle next to it.
 export async function prepareDirectory(): Promise<{
   bundleDirectory: string

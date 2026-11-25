@@ -24,6 +24,7 @@ import {
 import { mailBatchSize, needsYesMessage } from './deploy'
 import type { DeployOptions } from './deploy'
 import {
+  afterChecks,
   appVersion,
   hostname,
   prepareDirectory,
@@ -71,7 +72,7 @@ test('applies a first deploy in order and leaves nothing to plan', async () => {
 
   expect(result.applied).toEqual(true)
   expect(result.warnings).toEqual([])
-  expect(calls).toEqual([
+  expect(afterChecks(calls)).toEqual([
     'version',
     'currentState',
     'domainSetup acme.dev',
@@ -129,6 +130,26 @@ test('shows the plan before it changes anything', async () => {
   expect(lines.at(-1)).toEqual('Deploy finished.')
 })
 
+test('stops with the lines of crow doctor before any change when a check fails', async () => {
+  const { calls, run } = setup({
+    cloudflare: { forbiddenAreas: ['databases'], identityProviders: 0 }
+  })
+  const error = await Effect.runPromise(Effect.flip(run()))
+
+  expect(error).toEqual(
+    new DeployBlocked({
+      message: [
+        '✗ Account > D1 > Edit is missing. Edit the token under My Profile > API Tokens and add it.',
+        '✗ No sign-in method is set up in Zero Trust, so nobody could sign in to the app. Open https://one.dash.cloudflare.com/ and add One-time PIN.'
+      ].join('\n')
+    })
+  )
+  expect(calls.includes('version')).toEqual(false)
+  expect(calls.some((call) => /^(create|delete|set|update|enable|onboard)/.test(call))).toEqual(
+    false
+  )
+})
+
 test('does nothing for a blocked plan', async () => {
   const { calls, run } = setup({
     cloudflare: {
@@ -138,7 +159,7 @@ test('does nothing for a blocked plan', async () => {
   const error = await Effect.runPromise(Effect.flip(run()))
 
   expect(error).toBeInstanceOf(DeployBlocked)
-  expect(calls).toEqual(['version', 'currentState', 'domainSetup acme.dev'])
+  expect(afterChecks(calls)).toEqual(['version', 'currentState', 'domainSetup acme.dev'])
 })
 
 test('writes the credentials with mode 600 and ignores .courier-crow', async () => {
@@ -344,7 +365,7 @@ test('applies Cloudflare and mail changes without the app when it is current', a
 
   await Effect.runPromise(run())
 
-  expect(calls.slice(5)).toEqual([
+  expect(afterChecks(calls).slice(5)).toEqual([
     // The plan looks for app tokens that no app uses, and for what a move
     // from another hostname left behind.
     'serviceTokens',
@@ -683,7 +704,7 @@ test('sets the session cookie of an existing Access application to SameSite=Lax 
   )
 
   expect(result.applied).toEqual(true)
-  expect(calls.filter((call) => /accessapplication/i.test(call))).toEqual([
+  expect(afterChecks(calls).filter((call) => /accessapplication/i.test(call))).toEqual([
     'accessApplicationSettings mail.acme.dev',
     'updateAccessApplication application-0',
     'accessApplicationSettings mail.acme.dev'

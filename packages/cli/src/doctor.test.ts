@@ -1,0 +1,240 @@
+import { ConfigError, exampleConfig, validateMailConfig } from '@couriercrow/core'
+import type { MailConfig } from '@couriercrow/core'
+import { Effect, Layer, Option, Result } from 'effect'
+import { expect, test } from 'bun:test'
+
+import { parseArguments } from './bin'
+import { CloudflareFake } from './cloudflare/cloudflare-client'
+import type { CloudflareFakeOptions } from './cloudflare/cloudflare-client'
+import {
+  accountChecks,
+  bundleCheck,
+  configCheck,
+  doctorLines,
+  formatCheck,
+  hasFailed,
+  localChecks
+} from './doctor'
+import type { AccountCheckOptions } from './doctor'
+import { MailboxApiFake } from './mailbox-api'
+import type { MailboxApiFakeOptions } from './mailbox-api'
+import { requiredPermissions, tokenSteps } from './permissions'
+
+const config = await Effect.runPromise(validateMailConfig(exampleConfig))
+
+const environment = { CLOUDFLARE_ACCOUNT_ID: 'acct', CLOUDFLARE_API_TOKEN: 'token' }
+
+async function lines(
+  cloudflare: CloudflareFakeOptions = {},
+  api: MailboxApiFakeOptions = {},
+  options: Partial<AccountCheckOptions> & { config?: MailConfig | undefined } = {}
+): Promise<string[]> {
+  const checks = await Effect.runPromise(
+    accountChecks('config' in options ? options.config : config, {
+      appVersion: options.appVersion ?? '0.1.0-abc',
+      forDeploy: options.forDeploy ?? false
+    }).pipe(Effect.provide(Layer.mergeAll(CloudflareFake(cloudflare), MailboxApiFake(api))))
+  )
+
+  return checks.map(formatCheck)
+}
+
+const allPermissions = requiredPermissions.map((permission) => `✓ ${permission}`)
+
+const passing = [
+  '✓ Cloudflare accepts the API token',
+  ...allPermissions,
+  '✓ The account is on Workers Paid',
+  '✓ Zero Trust is set up (acme.cloudflareaccess.com)',
+  '✓ Zero Trust has a sign-in method',
+  '✓ acme.dev is a zone in this account',
+  '✓ mail.acme.dev is under acme.dev, a zone in this account'
+]
+
+test('a ready account passes every check', async () => {
+  expect(await lines({}, { version: Option.some('0.1.0-abc') })).toEqual([
+    ...passing,
+    '✓ The app at mail.acme.dev runs this version (0.1.0-abc)'
+  ])
+})
+
+test('Bun and the two variables', () => {
+  expect(localChecks('1.4.0', environment).map(formatCheck)).toEqual([
+    '✓ Bun 1.4.0',
+    '✓ CLOUDFLARE_API_TOKEN is set',
+    '✓ CLOUDFLARE_ACCOUNT_ID is set'
+  ])
+  expect(localChecks('1.3.2', {}).map(formatCheck)).toEqual([
+    '✗ Courier Crow needs Bun 1.4.0 or newer. You have 1.3.2. Run bun upgrade.',
+    '✗ CLOUDFLARE_API_TOKEN is not set. Create a token with the steps below, then put it in .env in this folder or export it.',
+    '✗ CLOUDFLARE_ACCOUNT_ID is not set. Copy it from the overview page of any domain in the Cloudflare dashboard (under API) into .env, or export it.'
+  ])
+})
+
+test('a token Cloudflare does not accept stops the other checks', async () => {
+  expect(await lines({ tokenActive: false })).toEqual([
+    '✗ Cloudflare rejected the API token. Create a new one with the steps below and put it in CLOUDFLARE_API_TOKEN.',
+    '- The other Cloudflare checks need a token Cloudflare accepts.'
+  ])
+})
+
+test('names each missing permission and what to do', async () => {
+  const result = await lines({ forbiddenAreas: ['accessServiceTokens', 'emailSending'] })
+
+  expect(result.slice(1, 11)).toEqual([
+    '✓ Account > D1 > Edit',
+    '✓ Account > Workers R2 Storage > Edit',
+    '✓ Account > Workers Scripts > Edit',
+    '✓ Account > Access: Apps and Policies > Edit',
+    '✗ Account > Access: Service Tokens > Edit is missing. Edit the token under My Profile > API Tokens and add it.',
+    '✓ Account > Access: Organizations, Identity Providers, and Groups > Edit',
+    '✓ Zone > Workers Routes > Edit',
+    '✓ Zone > DNS > Edit',
+    '✓ Zone > Email Routing Rules > Edit',
+    '✗ Zone > Email Sending > Edit is missing for acme.dev. Edit the token under My Profile > API Tokens: add the permission, and include acme.dev under Zone Resources.'
+  ])
+})
+
+test('the Workers plan: free fails, unknown warns', async () => {
+  expect((await lines({ accountPlan: 'free' }))[11]).toEqual(
+    "✗ The account is on the Workers Free plan. Courier Crow needs Workers Paid ($5 a month) for sending and for D1's query limits. Upgrade it under Workers & Pages > Plans in the Cloudflare dashboard, then run crow doctor again."
+  )
+  expect((await lines({ accountPlan: 'unknown' }))[11]).toEqual(
+    "! Could not read the account's plan: that needs the permission Account > Billing > Read, which the token does not need otherwise. Courier Crow needs Workers Paid ($5 a month); check the plan under Workers & Pages > Plans in the Cloudflare dashboard."
+  )
+})
+
+test('Zero Trust that is not set up, and one without a sign-in method', async () => {
+  expect((await lines({ accessOrganization: false })).slice(12, 13)).toEqual([
+    '✗ Cloudflare Zero Trust is not set up for this account. Open https://one.dash.cloudflare.com/, choose a team name (the free plan is enough), then run crow doctor again.'
+  ])
+  expect((await lines({ identityProviders: 0 })).slice(12, 14)).toEqual([
+    '✓ Zero Trust is set up (acme.cloudflareaccess.com)',
+    '✗ No sign-in method is set up in Zero Trust, so nobody could sign in to the app. Open https://one.dash.cloudflare.com/ and add One-time PIN.'
+  ])
+})
+
+test('a domain that is not a zone, and one with mail set up elsewhere', async () => {
+  expect(
+    (await lines({ domains: { 'acme.dev': { zoneId: null }, 'mail.acme.dev': { zoneId: null } } })).slice(
+      7,
+      11
+    )
+  ).toEqual([
+    '- Zone > Workers Routes > Edit was not checked: no domain in mail.config.ts is a zone in this account yet.',
+    '- Zone > DNS > Edit was not checked: no domain in mail.config.ts is a zone in this account yet.',
+    '- Zone > Email Routing Rules > Edit was not checked: no domain in mail.config.ts is a zone in this account yet.',
+    '- Zone > Email Sending > Edit was not checked: no domain in mail.config.ts is a zone in this account yet.'
+  ])
+  expect(
+    (await lines({ domains: { 'acme.dev': { zoneId: null }, 'mail.acme.dev': { zoneId: null } } })).slice(
+      14,
+      16
+    )
+  ).toEqual([
+    '✗ acme.dev is not a zone in this Cloudflare account. Add it to Cloudflare and point its nameservers there, then run crow doctor again.',
+    '✗ mail.acme.dev is not under a domain in this Cloudflare account. Add acme.dev to Cloudflare first, or change app.hostname.'
+  ])
+  expect(
+    (await lines({ domains: { 'acme.dev': { foreignMxHosts: ['aspmx.l.google.com'] } } }))[14]
+  ).toEqual(
+    '! acme.dev already has MX records pointing to aspmx.l.google.com. Deploying would move incoming mail to Courier Crow. Run deploy with --take-over to continue.'
+  )
+})
+
+test('the version of the deployed app', async () => {
+  expect((await lines({}, { version: Option.none() })).at(-1)).toEqual(
+    '- The app is not deployed yet. crow deploy deploys it.'
+  )
+  expect((await lines({}, { version: Option.some('0.0.9-old') })).at(-1)).toEqual(
+    '! The app at mail.acme.dev runs 0.0.9-old; this command line has 0.1.0-abc. crow deploy updates it.'
+  )
+})
+
+test('RESEND_API_KEY when an app has series', async () => {
+  const withSeries = await Effect.runPromise(
+    validateMailConfig({
+      ...exampleConfig,
+      apps: {
+        shop: {
+          domain: 'acme.dev',
+          senders: ['hello'],
+          series: { from: 'hello', postalAddress: 'Acme, 1 Main St' },
+          viewers: ['chris']
+        }
+      },
+      series: { provider: 'resend' }
+    })
+  )
+  const state = Option.some({ apps: [], domains: [], mailboxes: [], people: [], seriesProvider: null })
+
+  expect(
+    (await lines({}, { state, version: Option.some('0.1.0-abc') }, { config: withSeries })).at(-1)
+  ).toEqual('! Series will not send until you run crow set-secret RESEND_API_KEY.')
+  expect(
+    (
+      await lines(
+        {},
+        { seriesProviderKey: true, state, version: Option.some('0.1.0-abc') },
+        { config: withSeries }
+      )
+    ).at(-1)
+  ).toEqual('✓ RESEND_API_KEY is set')
+})
+
+test('deploy runs the same checks without the ones deploy itself takes care of', async () => {
+  expect(await lines({}, {}, { forDeploy: true })).toEqual(passing)
+})
+
+test('prints the token steps after the lines when a line asks for a token', () => {
+  const missing = localChecks('1.4.0', { CLOUDFLARE_ACCOUNT_ID: 'acct' })
+
+  expect(doctorLines(missing)).toEqual([
+    '✓ Bun 1.4.0',
+    '✗ CLOUDFLARE_API_TOKEN is not set. Create a token with the steps below, then put it in .env in this folder or export it.',
+    '✓ CLOUDFLARE_ACCOUNT_ID is set',
+    '',
+    ...tokenSteps
+  ])
+  expect(doctorLines(localChecks('1.4.0', environment))).toEqual([
+    '✓ Bun 1.4.0',
+    '✓ CLOUDFLARE_API_TOKEN is set',
+    '✓ CLOUDFLARE_ACCOUNT_ID is set'
+  ])
+})
+
+test('the config and the bundle', () => {
+  expect(
+    [
+      configCheck(Result.succeed(config)),
+      configCheck(Result.fail(new ConfigError({ message: 'people.chris needs an email and a name.' }))),
+      bundleCheck(Result.succeed('0.1.0-abc')),
+      bundleCheck(Result.fail({ message: 'The couriercrow package is incomplete.' }))
+    ].map(formatCheck)
+  ).toEqual([
+    '✓ mail.config.ts is valid',
+    '✗ people.chris needs an email and a name.',
+    '✓ The app bundle is built (0.1.0-abc)',
+    '✗ The couriercrow package is incomplete.'
+  ])
+})
+
+test('parses doctor', () => {
+  expect([parseArguments(['doctor']), parseArguments(['doctor', '--config', 'a/mail.ts'])]).toEqual([
+    { _tag: 'Doctor', configPath: './mail.config.ts' },
+    { _tag: 'Doctor', configPath: 'a/mail.ts' }
+  ])
+})
+
+test('fails only on a failing line', async () => {
+  const checks = await Effect.runPromise(
+    accountChecks(config, { appVersion: '0.1.0-abc', forDeploy: false }).pipe(
+      Effect.provide(
+        Layer.mergeAll(CloudflareFake({ accountPlan: 'unknown' }), MailboxApiFake({}))
+      )
+    )
+  )
+
+  expect(hasFailed(checks)).toEqual(false)
+  expect(hasFailed([...checks, { mark: 'fail', text: 'x' }])).toEqual(true)
+})

@@ -10,6 +10,7 @@ import {
   unsubscribeApplicationName,
   unsubscribePolicyName
 } from '../product'
+import type { PermissionArea } from '../permissions'
 import type { DomainSetup } from './cloudflare-state'
 
 // forbidden: the token is valid but lacks a permission (HTTP 403).
@@ -243,6 +244,9 @@ export interface CloudflareShape {
     CloudflareError
   >
   accessTeamDomain: () => Effect.Effect<string, CloudflareError>
+  // Whether the account is on Workers Paid. unknown: the token may not read
+  // the account's subscriptions.
+  accountPlan: () => Effect.Effect<AccountPlan, CloudflareError>
   createAccessApplication: (
     hostname: string
   ) => Effect.Effect<AccessApplication, CloudflareError>
@@ -295,6 +299,8 @@ export interface CloudflareShape {
   foreignMxRecords: (
     zone: Zone
   ) => Effect.Effect<readonly MxRecord[], CloudflareError>
+  // The sign-in methods (identity providers) set up in Zero Trust.
+  identityProviderCount: () => Effect.Effect<number, CloudflareError>
   // Throws alreadyExists when the sending domain is onboarded already.
   onboardSending: (zone: Zone) => Effect.Effect<void, CloudflareError>
   // The app's own Access applications deploy made, for any hostname: named
@@ -303,6 +309,12 @@ export interface CloudflareShape {
     readonly { domain: string; id: string }[],
     CloudflareError
   >
+  // One harmless read in an area, so forbidden tells that the token lacks
+  // its permission. Zone areas read in the zone given and need one.
+  probePermission: (
+    area: PermissionArea,
+    zone: Zone | undefined
+  ) => Effect.Effect<void, CloudflareError>
   // Ends the open Access sessions of one person.
   revokeAccessSessions: (email: string) => Effect.Effect<void, CloudflareError>
   // Email Routing rules, not counting the catch-all rule.
@@ -330,9 +342,15 @@ export interface CloudflareShape {
     readonly { domain: string; id: string }[],
     CloudflareError
   >
+  // Whether Cloudflare accepts the token and it is active.
+  verifyToken: () => Effect.Effect<boolean, CloudflareError>
   // Whether a Worker with this name exists in the account.
   workerExists: (name: string) => Effect.Effect<boolean, CloudflareError>
+  // The id of the zone with exactly this name in the account.
+  zoneIdOf: (name: string) => Effect.Effect<Option.Option<string>, CloudflareError>
 }
+
+export type AccountPlan = 'free' | 'paid' | 'unknown'
 
 export class Cloudflare extends Context.Service<Cloudflare, CloudflareShape>()(
   'Cloudflare'
@@ -344,6 +362,16 @@ export const workerName = resourceName
 export interface CloudflareFakeOptions {
   // Fails only the Access calls that read.
   accessFailure?: CloudflareError
+  // False: Zero Trust was never set up, so there is no Access organization.
+  accessOrganization?: boolean
+  // paid when not given.
+  accountPlan?: AccountPlan
+  // Areas the token cannot read (crow doctor's probes answer forbidden).
+  forbiddenAreas?: readonly PermissionArea[]
+  // Sign-in methods set up in Zero Trust. 1 when not given.
+  identityProviders?: number
+  // False: Cloudflare does not accept the token as active.
+  tokenActive?: boolean
   // What an application update sends. The real body when not given; tests
   // of the fake itself pass another.
   applicationUpdateBody?: (record: Readonly<Record<string, unknown>>) => Record<string, unknown>
@@ -711,9 +739,14 @@ export function CloudflareFake(
         call(
           'accessTeamDomain',
           '',
-          () => options.teamDomain ?? 'acme.cloudflareaccess.com',
+          () =>
+            options.accessOrganization === false
+              ? gone()
+              : (options.teamDomain ?? 'acme.cloudflareaccess.com'),
           accessFailure
         ),
+
+      accountPlan: () => call('accountPlan', '', () => options.accountPlan ?? 'paid'),
 
       createAccessApplication: (hostname) =>
         call('createAccessApplication', hostname, () => {
@@ -886,6 +919,9 @@ export function CloudflareFake(
           domainState(zone.domain).mxRecords.map((record) => ({ ...record }))
         ),
 
+      identityProviderCount: () =>
+        call('identityProviderCount', '', () => options.identityProviders ?? 1, accessFailure),
+
       // An application's name is "Courier Crow" unless its fields say
       // otherwise.
       mailboxApplications: () =>
@@ -908,6 +944,17 @@ export function CloudflareFake(
         call('onboardSending', zone.domain, () => {
           domainState(zone.domain).sendingOnboarded = true
         }),
+
+      probePermission: (area, zone) =>
+        call('probePermission', zone === undefined ? area : `${area} ${zone.domain}`, () =>
+          (options.forbiddenAreas ?? []).includes(area)
+            ? new CloudflareError({
+                kind: 'forbidden',
+                message:
+                  'Cloudflare refused the request (HTTP 403). The API token is missing a permission.'
+              })
+            : undefined
+        ),
 
       revokeAccessSessions: (email) =>
         call('revokeAccessSessions', email, () => {
@@ -991,8 +1038,19 @@ export function CloudflareFake(
           accessFailure
         ),
 
+      verifyToken: () => call('verifyToken', '', () => options.tokenActive ?? true),
+
       workerExists: (name) =>
-        call('workerExists', name, () => workers.has(name))
+        call('workerExists', name, () => workers.has(name)),
+
+      // A name the options give is what they say; otherwise a name of two
+      // labels (acme.dev) is a zone and a longer one (mail.acme.dev) is not.
+      zoneIdOf: (name) =>
+        call('zoneIdOf', name, () =>
+          options.domains?.[name] !== undefined || name.split('.').length === 2
+            ? Option.fromNullishOr(domainState(name).zoneId)
+            : Option.none()
+        )
     })
   )
 }

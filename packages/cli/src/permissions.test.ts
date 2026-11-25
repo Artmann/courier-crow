@@ -2,7 +2,29 @@ import { resolve } from 'node:path'
 
 import { expect, test } from 'bun:test'
 
-import { requiredPermissions } from './permissions'
+import { requiredPermissions, tokenSteps, tokenTemplateUrl } from './permissions'
+
+// Cloudflare's token template link: the documented short keys, type edit,
+// every account and zone, the name courier-crow.
+test('the token link preselects the permissions that have a documented key', () => {
+  const keys = ['d1', 'workers_r2', 'workers_scripts', 'access', 'access_acct', 'workers_routes', 'dns']
+
+  expect(tokenTemplateUrl).toEqual(
+    `https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=${encodeURIComponent(
+      JSON.stringify(keys.map((key) => ({ key, type: 'edit' })))
+    )}&accountId=%2A&zoneId=all&name=courier-crow`
+  )
+})
+
+test('the token steps give the link and still list every permission', () => {
+  expect(tokenSteps).toEqual([
+    'Create a Cloudflare API token. This link opens the form with most of the permissions chosen:',
+    tokenTemplateUrl,
+    'Check the form against this list and add what it is missing:',
+    ...requiredPermissions.map((permission) => `- ${permission}`),
+    'Include your account under Account Resources, and the zones of your domains and of the app hostname (or all zones) under Zone Resources.'
+  ])
+})
 
 // The README lists the token permissions for people to copy. This list is
 // the one source, so the README must name every entry of it, one per line.

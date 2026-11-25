@@ -28,6 +28,7 @@ import {
   prepareApp,
   setPeoplePolicy
 } from './cloudflare/first-run'
+import { accountChecks, formatCheck, hasFailed } from './doctor'
 import { MailboxApi, MailboxApiError } from './mailbox-api'
 import {
   buildPlan,
@@ -231,6 +232,19 @@ export function deploy(
     const hostname = config.app.hostname
     const appWait = options.appWait ?? defaultAppWait
     const warnings: string[] = []
+
+    // The checks of crow doctor first: when one fails, nothing is changed and
+    // deploy stops with the same lines.
+    const checks = yield* accountChecks(config, { appVersion: undefined, forDeploy: true })
+
+    if (hasFailed(checks)) {
+      return yield* new DeployBlocked({
+        message: checks
+          .filter((check) => check.mark === 'fail')
+          .map(formatCheck)
+          .join('\n')
+      })
+    }
 
     // The question needs a person: stdin and stdout are terminals.
     const confirmed = Effect.gen(function* () {

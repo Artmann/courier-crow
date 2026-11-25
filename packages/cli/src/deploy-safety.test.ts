@@ -17,7 +17,7 @@ import { DeployBlocked } from './cloudflare/cloudflare-state'
 import { DeployFailed } from './cloudflare/first-run'
 import { paidPlanMessage } from './cloudflare/cloudflare-live'
 import { deploy } from './deploy'
-import { appVersion, hostname, prepareDirectory, setup } from './deploy-world'
+import { afterChecks, appVersion, hostname, prepareDirectory, setup } from './deploy-world'
 import type { World } from './deploy-world'
 import { MailboxApi, MailboxApiError } from './mailbox-api'
 import { buildPlan, missingPermissionMessage } from './plan'
@@ -538,7 +538,7 @@ test('--yes with an empty plan changes nothing', async () => {
   const result = await Effect.runPromise(run(config, { yes: true }))
 
   expect(result.applied).toEqual(false)
-  expect(calls).toEqual([
+  expect(afterChecks(calls)).toEqual([
     'version',
     'currentState',
     'domainSetup acme.dev',

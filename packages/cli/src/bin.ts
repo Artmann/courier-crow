@@ -2,13 +2,22 @@
 import { dirname, resolve } from 'node:path'
 
 import { EmailAddress } from '@couriercrow/core'
-import { Effect, Layer, Schema } from 'effect'
+import { Effect, Layer, Option, Result, Schema } from 'effect'
 import { FetchHttpClient } from 'effect/http'
 
 import packageJson from '../package.json'
 import { readAppVersion } from './build-config'
 import { CloudflareLive } from './cloudflare/cloudflare-live'
 import { deploy } from './deploy'
+import {
+  accountChecks,
+  bundleCheck,
+  configCheck,
+  doctorFailedMessage,
+  doctorLines,
+  hasFailed,
+  localChecks
+} from './doctor'
 import {
   readCloudflareSettings,
   readCredentials,
@@ -18,6 +27,7 @@ import { initFlagExamples, initFlagNames, initProject } from './init'
 import type { InitFlags } from './init'
 import { defaultConfigPath, loadConfig } from './load-config'
 import { MailboxApiLive } from './mailbox-api'
+import type { AccessCredentials } from './mailbox-api'
 import { buildPlan } from './plan'
 import { printable } from './printable'
 import { purgeWithConfirmation } from './purge'
@@ -37,6 +47,8 @@ Commands:
   init                         Write package.json, mail.config.ts, .gitignore and .env.example here.
                                Asks for what it needs, or takes --hostname, --domain, --mailbox,
                                --name and --email.
+  doctor                       Check the token, its permissions, the plan, Zero Trust and the
+                               domains. Nothing is changed.
   plan [--take-over]           Show what deploy would change. Nothing is changed.
   deploy [--take-over] [--yes] Apply the changes. --yes skips the question.
   purge <address>              Delete an archived mailbox and all its mail for good.
@@ -59,6 +71,7 @@ export const setSecretNeedsName =
 
 export type Command =
   | { _tag: 'Deploy'; configPath: string; takeOver: boolean; yes: boolean }
+  | { _tag: 'Doctor'; configPath: string }
   | { _tag: 'Init'; flags: InitFlags }
   | { _tag: 'Plan'; configPath: string; takeOver: boolean }
   | { _tag: 'Purge'; address: EmailAddress; configPath: string }
@@ -67,7 +80,7 @@ export type Command =
   | { _tag: 'Usage'; message: string }
   | { _tag: 'Version' }
 
-const commands = ['deploy', 'plan', 'purge', 'rotate-app-secret', 'set-secret'] as const
+const commands = ['deploy', 'doctor', 'plan', 'purge', 'rotate-app-secret', 'set-secret'] as const
 
 function isSecretName(value: string | undefined): value is SecretName {
   return secretNames.some((name) => name === value)
@@ -147,7 +160,7 @@ export function parseArguments(argv: readonly string[]): Command {
   for (let index = 0; index < rest.length; index += 1) {
     const argument = rest[index] ?? ''
 
-    if (argument === '--take-over' && !takesName) {
+    if (argument === '--take-over' && !takesName && command !== 'doctor') {
       takeOver = true
     } else if (argument === '--yes' && command === 'deploy') {
       yes = true
@@ -165,6 +178,10 @@ export function parseArguments(argv: readonly string[]): Command {
     } else {
       return { _tag: 'Usage', message: usage }
     }
+  }
+
+  if (command === 'doctor') {
+    return { _tag: 'Doctor', configPath }
   }
 
   if (command === 'plan') {
@@ -330,6 +347,58 @@ function runRotateAppSecret(
   })
 }
 
+// Every check prints a line, also when an earlier one failed; the Cloudflare
+// checks run once both variables are set. Fails when a line failed.
+function runDoctor(command: Extract<Command, { _tag: 'Doctor' }>) {
+  return Effect.gen(function* () {
+    const checks = localChecks(Bun.version, process.env)
+    const loaded = yield* loadConfig(command.configPath).pipe(Effect.result)
+    const version = yield* readAppVersion(bundleDirectory, 'deploy').pipe(Effect.result)
+    const config = Result.isSuccess(loaded) ? loaded.success : undefined
+    const settings = yield* readCloudflareSettings(process.env).pipe(Effect.result)
+
+    checks.push(configCheck(loaded), bundleCheck(version))
+
+    if (Result.isSuccess(settings)) {
+      const hostname = config?.app.hostname ?? ''
+      const credentials = yield* readCredentials(dirname(resolve(command.configPath))).pipe(
+        Effect.catch(() => Effect.succeed(Option.none<AccessCredentials>()))
+      )
+
+      checks.push(
+        ...(yield* accountChecks(config, {
+          appVersion: Result.isSuccess(version) ? version.success : undefined,
+          forDeploy: false
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              CloudflareLive({ ...settings.success, hostname }),
+              MailboxApiLive({ credentials, hostname })
+            ).pipe(Layer.provide(FetchHttpClient.layer))
+          )
+        ))
+      )
+    } else {
+      checks.push({
+        mark: 'skip',
+        text: 'The Cloudflare checks need CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.'
+      })
+    }
+
+    for (const line of doctorLines(checks)) {
+      console.log(line)
+    }
+
+    if (hasFailed(checks)) {
+      return yield* Effect.fail({ message: `\n${doctorFailedMessage}` })
+    }
+
+    const outcome: Outcome = { text: undefined, warnings: [] }
+
+    return outcome
+  })
+}
+
 // Writes into the folder the command runs in. Needs no config and no
 // Cloudflare settings.
 function runInit(command: Extract<Command, { _tag: 'Init' }>) {
@@ -373,6 +442,8 @@ function runCommand(
   switch (command._tag) {
     case 'Deploy':
       return runDeploy(command)
+    case 'Doctor':
+      return runDoctor(command)
     case 'Init':
       return runInit(command)
     case 'Plan':
