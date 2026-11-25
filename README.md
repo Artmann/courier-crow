@@ -6,6 +6,8 @@ Courier Crow is a self-hosted shared inbox for your side projects, defined in Ty
 
 You list your domains, mailboxes, people and apps in one file, `mail.config.ts`, and one command sets up receiving, sending, sign-in, storage and the web app. Your people read and answer mail in the browser, and your apps send transactional mail and timed series through it. It is not a mail server, so there is no IMAP, POP or SMTP.
 
+Before you start, check "What you need before you start" below: a Cloudflare account on Workers Paid, Zero Trust, Bun and an API token.
+
 ```bash
 mkdir my-mail && cd my-mail
 bunx couriercrow init   # writes package.json, mail.config.ts, .gitignore and .env.example
@@ -233,8 +235,9 @@ How long it takes:
 Warnings do not stop the deploy:
 
 - `Sending is not set up for acme.dev yet. Receiving works. ...` Cloudflare did not accept the sending setup through the API. Open the link in the message, finish the step in the dashboard, and run deploy again.
-- `Sending mail needs the Workers Paid plan ($5 a month). ...` Upgrade the account and run deploy again. Until then mail is received, but the daily clean-up and messages with many attachments fail.
 - `Could not end <email>'s open sessions ...` A person you removed lost access to mail at once, but stays signed in until their session ends.
+
+Courier Crow needs the Workers Paid plan (see "What you need before you start"); it is not a warning to live with. On another plan, deploy says `Sending mail needs the Workers Paid plan ($5 a month). ...` when it sets up sending. Upgrade the account and run deploy again: until then mail is received, but sending, the daily clean-up and messages with many attachments fail.
 
 ### Sign in for the first time
 
