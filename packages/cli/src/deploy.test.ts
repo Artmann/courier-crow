@@ -321,10 +321,13 @@ test('reuses what exists: database, bucket, application and credentials', async 
   })
 })
 
-test('a change of the branding alone deploys the app again with it in the variables', async () => {
+test('a change of the branding and the authentication host alone deploys the app again with them in the variables', async () => {
   const branding = { accentColor: '#2563eb', name: 'Acme Mail' }
   const branded = await Effect.runPromise(
-    validateMailConfig({ ...exampleConfig, app: { branding, hostname } })
+    validateMailConfig({
+      ...exampleConfig,
+      app: { authenticationHost: 'mx.example.net', branding, hostname }
+    })
   )
 
   await mkdir(join(directory, '.courier-crow'))
@@ -352,11 +355,12 @@ test('a change of the branding alone deploys the app again with it in the variab
   )
 
   expect(calls).toContain(`wrangler deploy ${buildConfigPath()}`)
-  expect([filled.vars['BRANDING_NAME'], filled.vars['BRANDING_ACCENT_COLOR']]).toEqual([
-    'Acme Mail',
-    '#2563eb'
-  ])
-  expect(filled.vars['APP_VERSION']).toEqual(appVersionFor(appVersion, branding))
+  expect([
+    filled.vars['BRANDING_NAME'],
+    filled.vars['BRANDING_ACCENT_COLOR'],
+    filled.vars['AUTHENTICATION_HOST']
+  ]).toEqual(['Acme Mail', '#2563eb', 'mx.example.net'])
+  expect(filled.vars['APP_VERSION']).toEqual(appVersionFor(appVersion, branded.app))
 })
 
 test('creates new deploy credentials when the file is missing', async () => {

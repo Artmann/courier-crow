@@ -310,7 +310,7 @@ export function deploy(
 
     const appVersion = appVersionFor(
       yield* readAppVersion(options.bundleDirectory, 'deploy'),
-      config.app.branding
+      config.app
     )
     const planOptions = { appVersion, takeOver: options.takeOver }
     const first = yield* buildPlan(config, planOptions)
@@ -439,6 +439,7 @@ export function deploy(
           accessAudience: setup.accessAudience,
           accessTeamDomain: setup.accessTeamDomain,
           appVersion,
+          authenticationHost: config.app.authenticationHost,
           branding: config.app.branding,
           databaseId: setup.databaseId,
           deployClientId: setup.deployClientId,

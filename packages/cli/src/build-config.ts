@@ -14,6 +14,8 @@ export interface ConfigValues {
   accessAudience: string
   accessTeamDomain: string
   appVersion: string
+  // app.authenticationHost; AUTHENTICATION_HOST is empty without it.
+  authenticationHost: string | undefined
   branding: Branding
   databaseId: string
   deployClientId: string
@@ -131,20 +133,42 @@ export function readAppVersion(
 // The version the deployed app answers with: the build id of the bundle, and
 // a short hash of the branding when there is one. The branding reaches the
 // Worker as variables, so a change to it alone deploys the Worker again.
-export function appVersionFor(bundleVersion: string, branding: Branding): string {
-  const name = branding?.name
-  const accentColor = branding?.accentColor
+function shortHash(value: string): string {
+  return new Bun.CryptoHasher('sha256').update(value).digest('hex').slice(0, 8)
+}
 
-  if (name === undefined && accentColor === undefined) {
-    return bundleVersion
-  }
+const authenticationPrefix = 'auth-'
 
-  const hash = new Bun.CryptoHasher('sha256')
-    .update(JSON.stringify({ accentColor: accentColor ?? null, name: name ?? null }))
-    .digest('hex')
-    .slice(0, 8)
+// The settings of app in mail.config.ts that become Worker variables.
+interface AppSettings {
+  authenticationHost?: string | undefined
+  branding?: Branding
+}
 
-  return `${bundleVersion}+${hash}`
+// The version deploy writes and compares: the bundle's build id, plus a
+// short hash of each setting that is a Worker variable, so a change to one
+// alone deploys the Worker again. The branding is the first part, the
+// authentication host a part of its own (auth-<hash>), so the plan can tell
+// that one changed.
+export function appVersionFor(bundleVersion: string, app: AppSettings | undefined): string {
+  const name = app?.branding?.name
+  const accentColor = app?.branding?.accentColor
+  const host = app?.authenticationHost
+  const parts = [
+    ...(name === undefined && accentColor === undefined
+      ? []
+      : [shortHash(JSON.stringify({ accentColor: accentColor ?? null, name: name ?? null }))]),
+    ...(host === undefined ? [] : [`${authenticationPrefix}${shortHash(host)}`])
+  ]
+
+  return parts.length === 0 ? bundleVersion : `${bundleVersion}+${parts.join('.')}`
+}
+
+// The authentication host part of a version, if it has one.
+export function authenticationPartOf(version: string): string | undefined {
+  const build = version.split('+')[1] ?? ''
+
+  return build.split('.').find((part) => part.startsWith(authenticationPrefix))
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -197,6 +221,7 @@ export function fillConfig(
       ACCESS_TEAM_DOMAIN: values.accessTeamDomain,
       APP_HOSTNAME: values.hostname,
       APP_VERSION: values.appVersion,
+      AUTHENTICATION_HOST: values.authenticationHost ?? '',
       BRANDING_ACCENT_COLOR: values.branding?.accentColor ?? '',
       BRANDING_NAME: values.branding?.name ?? '',
       DEPLOY_CLIENT_ID: values.deployClientId

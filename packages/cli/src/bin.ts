@@ -279,7 +279,7 @@ function runPlan(command: Extract<Command, { _tag: 'Plan' }>) {
 
     const appVersion = appVersionFor(
       yield* readAppVersion(bundleDirectory, 'plan'),
-      config.app.branding
+      config.app
     )
 
     const plan = yield* buildPlan(config, {
@@ -412,7 +412,7 @@ function runDoctor(command: Extract<Command, { _tag: 'Doctor' }>) {
       checks.push(
         ...(yield* accountChecks(config, {
           appVersion: Result.isSuccess(version)
-            ? appVersionFor(version.success, config?.app.branding)
+            ? appVersionFor(version.success, config?.app)
             : undefined,
           forDeploy: false,
           hasCredentials: Result.isSuccess(credentials) && Option.isSome(credentials.success)

@@ -7,6 +7,7 @@ import { Effect } from 'effect'
 
 import {
   appVersionFor,
+  authenticationPartOf,
   bundlePaths,
   checkBundle,
   fillConfig,
@@ -44,6 +45,7 @@ test('fills the placeholders and points the paths into the bundle', () => {
         accessAudience: 'aud',
         accessTeamDomain: 'team.cloudflareaccess.com',
         appVersion: '0.0.0-0123456789ab',
+        authenticationHost: 'mx.example.net',
         branding: { accentColor: '#2563eb', name: 'Acme Mail' },
         databaseId: 'db-1',
         deployClientId: 'client',
@@ -76,8 +78,8 @@ test('fills the placeholders and points the paths into the bundle', () => {
       ACCESS_TEAM_DOMAIN: 'team.cloudflareaccess.com',
       APP_HOSTNAME: 'mail.acme.dev',
       APP_VERSION: '0.0.0-0123456789ab',
-      // The template's value is kept, so it can be set without a code change.
-      AUTHENTICATION_HOST: 'x',
+      // app.authenticationHost of the config, not the template's value.
+      AUTHENTICATION_HOST: 'mx.example.net',
       BRANDING_ACCENT_COLOR: '#2563eb',
       BRANDING_NAME: 'Acme Mail',
       DEPLOY_CLIENT_ID: 'client'
@@ -92,6 +94,7 @@ test('without branding the two variables are empty', () => {
       accessAudience: 'aud',
       accessTeamDomain: 'team.cloudflareaccess.com',
       appVersion: '0.0.0-0123456789ab',
+      authenticationHost: undefined,
       branding: undefined,
       databaseId: 'db-1',
       deployClientId: 'client',
@@ -106,7 +109,7 @@ test('without branding the two variables are empty', () => {
     ACCESS_TEAM_DOMAIN: 'team.cloudflareaccess.com',
     APP_HOSTNAME: 'mail.acme.dev',
     APP_VERSION: '0.0.0-0123456789ab',
-    AUTHENTICATION_HOST: 'x',
+    AUTHENTICATION_HOST: '',
     BRANDING_ACCENT_COLOR: '',
     BRANDING_NAME: '',
     DEPLOY_CLIENT_ID: 'client'
@@ -118,9 +121,9 @@ test('without branding the two variables are empty', () => {
 test('the version of the app includes the branding', () => {
   const versions = [
     appVersionFor('0.1.0-abc', undefined),
-    appVersionFor('0.1.0-abc', {}),
-    appVersionFor('0.1.0-abc', { name: 'Acme Mail' }),
-    appVersionFor('0.1.0-abc', { accentColor: '#2563eb', name: 'Acme Mail' })
+    appVersionFor('0.1.0-abc', { branding: {} }),
+    appVersionFor('0.1.0-abc', { branding: { name: 'Acme Mail' } }),
+    appVersionFor('0.1.0-abc', { branding: { accentColor: '#2563eb', name: 'Acme Mail' } })
   ]
 
   expect(versions.slice(0, 2)).toEqual(['0.1.0-abc', '0.1.0-abc'])
@@ -130,6 +133,27 @@ test('the version of the app includes the branding', () => {
   ])
   expect(new Set(versions).size).toEqual(3)
 })
+
+// AUTHENTICATION_HOST is a Worker variable too, and the plan tells from the
+// version whether it changed.
+test('the version of the app includes the authentication host as its own part', () => {
+  const branded = appVersionFor('0.1.0-abc', { branding: { name: 'Acme Mail' } })
+  const both = appVersionFor('0.1.0-abc', {
+    authenticationHost: 'mx.example.net',
+    branding: { name: 'Acme Mail' }
+  })
+
+  expect([
+    /^0\.1\.0-abc\+auth-[0-9a-f]{8}$/.test(
+      appVersionFor('0.1.0-abc', { authenticationHost: 'mx.example.net' })
+    ),
+    both.startsWith(`${branded}.auth-`),
+    authenticationPartOf(both) ===
+      authenticationPartOf(appVersionFor('0.1.0-abc', { authenticationHost: 'mx.example.net' })),
+    authenticationPartOf(branded)
+  ]).toEqual([true, true, true, undefined])
+})
+
 
 // A folder laid out like the repository, with an empty bundle folder.
 async function sourceCheckout(): Promise<string> {

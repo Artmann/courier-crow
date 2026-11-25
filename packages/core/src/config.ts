@@ -46,6 +46,10 @@ const badEnds = 'Start and end it with a letter or digit, and do not put two dot
 
 const mailConfigSchema = Schema.Struct({
   app: Schema.Struct({
+    // The authserv-id of the Authentication-Results header Cloudflare's
+    // receiving servers add. SPF, DKIM and DMARC are read only from that
+    // header; without it every message shows "Not checked".
+    authenticationHost: Schema.optionalKey(DomainName),
     // The name and accent colour of the web app. Courier Crow and its own
     // accent when left out.
     branding: Schema.optionalKey(
@@ -184,6 +188,10 @@ function describeIssue(path: readonly PropertyKey[], message: string): string {
     case 'app':
       if (second === 'hostname' && !isMissing) {
         return "app.hostname must be a host name in lower case, for example 'mail.acme.dev'."
+      }
+
+      if (second === 'authenticationHost') {
+        return "app.authenticationHost must be a host name in lower case, for example 'mx.example.net'."
       }
 
       if (second === 'branding') {

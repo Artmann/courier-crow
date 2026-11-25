@@ -136,7 +136,7 @@ Addresses, domain names and ids are branded types built with Effect Schema.
 3. Store the raw message in R2 first, under a key made from a hash of its content, then parse it (postal-mime) and write the message, thread and attachment rows to D1. If parsing fails, keep the raw message and store a row marked unparsed so the UI can still show it and offer the raw download. The `Reply-To` addresses (at most 20, each checked) are stored; a reply goes to the first one, or to `From` when there is none.
 4. If storing in R2 or D1 fails, the handler throws, so the sending server is told to retry. That a thrown error does this is still to be confirmed in the spike.
 
-SPF, DKIM and DMARC results are read only from the `Authentication-Results` header that Cloudflare's receiving servers add, recognised by its host name (`AUTHENTICATION_HOST` in the Worker config). That host name is not known until the spike, so the variable is empty and every message shows `Not checked`. This is a known gap; once the name is known it is set in the config, with no code change. There is no spam filter in slice 1. This is a known gap.
+SPF, DKIM and DMARC results are read only from the `Authentication-Results` header that Cloudflare's receiving servers add, recognised by its host name (`app.authenticationHost` in `mail.config.ts`, which deploy passes to the Worker as `AUTHENTICATION_HOST`; a change shows in the plan and deploys the Worker again). That host name is not known until the spike, so it is left out and every message shows `Not checked`. This is a known gap; once the name is known it is set in the config, with no code change. There is no spam filter in slice 1. This is a known gap.
 
 ### Storage without transactions
 
@@ -310,7 +310,7 @@ Collected while building, from all five designs and the build log. Each is answe
 ### Receiving
 
 1. What does the sending server see when `email()` throws, and does it retry later? Depends: `handle-email.ts` throws when R2 or D1 fails, so the sender tries again. If not: reject with a temporary error instead of throwing, or keep the raw message somewhere first.
-2. What is the real authserv-id of Email Routing's `Authentication-Results` header (the value for `AUTHENTICATION_HOST`), and does Cloudflare strip a forged header with that id or put its own above it? Send a forged one and inspect the raw message. Depends: `readAuthentication` in `parse-mail.ts` trusts only the topmost header with that id. If not: leave the variable empty, so every message shows `Not checked`.
+2. What is the real authserv-id of Email Routing's `Authentication-Results` header (the value for `app.authenticationHost`, which becomes `AUTHENTICATION_HOST`), and does Cloudflare strip a forged header with that id or put its own above it? Send a forged one and inspect the raw message. Depends: `readAuthentication` in `parse-mail.ts` trusts only the topmost header with that id. If not: leave the variable empty, so every message shows `Not checked`.
 3. Does the Workers Free CPU limit let `email()` hash and parse a 5 to 25 MiB message? Depends: `receive-mail.ts` hashes and parses in one call. Courier Crow needs Workers Paid anyway for D1's query limits (question 30), so this matters only for an account that runs without it. If not: say that large mail needs Workers Paid, or lower the receive limit.
 
 ### Sending through Cloudflare
@@ -382,7 +382,7 @@ The same list as the README's "Known gaps".
 - Unsubscribe links appear in the Cloudflare Workers logs. A link can only unsubscribe its own address.
 - Series: after `app.hostname` changes, the unsubscribe links in mail already sent point to the old hostname and stop working. Unsubscribing by mail still works.
 - Series: Resend's answers, an Access bypass application on a path, and `wrangler secret put` against the deployed Worker are not checked against the real services yet (questions 27, 17 and 24).
-- SPF, DKIM and DMARC show "Not checked" until `AUTHENTICATION_HOST` is set (question 2).
+- SPF, DKIM and DMARC show "Not checked" until `app.authenticationHost` is set (question 2).
 - One Courier Crow app per Cloudflare account, deployed by one person at a time.
 - The packages are not published to npm yet; until they are, a config folder is set up from source with `bun link` (README, "From source").
 - The token link preselects seven of the ten permissions (question 31), and doctor reads the plan only with Billing Read (question 34).

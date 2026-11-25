@@ -18,6 +18,7 @@ import {
   workerName
 } from './cloudflare/cloudflare-client'
 import { appsMovedHostname, unusedAppTokens } from './app-credentials'
+import { authenticationPartOf } from './build-config'
 import { accountPermissions, zonePermissions } from './permissions'
 import { printable } from './printable'
 import {
@@ -48,6 +49,10 @@ export interface AppResource {
 
 export interface DeployPlan {
   app: 'deploy' | 'unchanged'
+  // app.authenticationHost differs from the one the running app has (none
+  // before the first deploy). to: null when it is no longer set. Absent
+  // when it stays.
+  authenticationHost?: { to: string | null }
   // Apps with a client id while no app token is named for this hostname:
   // app.hostname changed. Deploy gives them new credentials. Absent when
   // there are none.
@@ -398,6 +403,11 @@ export function buildPlan(
 
     const deploysApp =
       Option.isNone(version) || version.value !== options.appVersion
+    // The version carries a hash of the authentication host, so a change
+    // shows without asking the app for its variables.
+    const authenticationHostChanged =
+      authenticationPartOf(Option.getOrElse(version, () => '')) !==
+      authenticationPartOf(options.appVersion)
 
     // What deploying the app would create, reuse or replace.
     const resources: AppResource[] = []
@@ -491,6 +501,9 @@ export function buildPlan(
       ...(movesFrom === undefined ? {} : { movesFrom }),
       ...(purging.length === 0 ? {} : { purgingMailboxes: purging }),
       ...(unusedTokens.length === 0 ? {} : { unusedAppTokens: unusedTokens }),
+      ...(authenticationHostChanged
+        ? { authenticationHost: { to: config.app.authenticationHost ?? null } }
+        : {}),
       app: deploysApp ? 'deploy' : 'unchanged',
       appsWithoutCredentials: current.apps
         .filter((app) => app.clientId === null && desiredApps.has(app.name))

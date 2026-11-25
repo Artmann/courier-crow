@@ -22,6 +22,36 @@ describe('defineMail', () => {
   })
 })
 
+describe('app.authenticationHost', () => {
+  const withHost = (authenticationHost: unknown) => ({
+    ...exampleConfig,
+    app: { authenticationHost, hostname: 'mail.acme.dev' }
+  })
+
+  test('takes a host name', async () => {
+    const config = await Effect.runPromise(validateMailConfig(withHost('mx.example.net')))
+
+    expect<unknown>(config.app).toEqual({
+      authenticationHost: 'mx.example.net',
+      hostname: 'mail.acme.dev'
+    })
+  })
+
+  test('refuses anything that is not a host name', async () => {
+    expect(
+      await Promise.all([
+        failureMessage(withHost('MX.Example.net')),
+        failureMessage(withHost('not a host')),
+        failureMessage(withHost(42))
+      ])
+    ).toEqual([
+      "app.authenticationHost must be a host name in lower case, for example 'mx.example.net'.",
+      "app.authenticationHost must be a host name in lower case, for example 'mx.example.net'.",
+      "app.authenticationHost must be a host name in lower case, for example 'mx.example.net'."
+    ])
+  })
+})
+
 describe('app.branding', () => {
   const branded = (branding: unknown) => ({
     ...exampleConfig,

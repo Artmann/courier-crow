@@ -45,8 +45,8 @@
   // The deploy command fills these in. The Worker refuses every request while
   // ACCESS_AUDIENCE, ACCESS_TEAM_DOMAIN or DEPLOY_CLIENT_ID is empty.
   // APP_VERSION is the build id from the bundle's version.json; empty means
-  // "dev". AUTHENTICATION_HOST may stay empty: no Authentication-Results
-  // header is stored then. Deploy passes the value written here through.
+  // "dev". AUTHENTICATION_HOST is app.authenticationHost; empty means no
+  // Authentication-Results header is stored.
   // APP_HOSTNAME is app.hostname, for the unsubscribe links of series mail;
   // series are not sent while it is empty. BRANDING_NAME and
   // BRANDING_ACCENT_COLOR are app.branding; empty means Courier Crow and its

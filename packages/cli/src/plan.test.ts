@@ -16,6 +16,7 @@ import type { CloudflareFakeOptions } from './cloudflare/cloudflare-client.fake'
 import { DeployBlocked } from './cloudflare/cloudflare-state'
 import { MailboxApiFake } from './mailbox-api.fake'
 import type { MailboxApiFakeOptions } from './mailbox-api.fake'
+import { appVersionFor } from './build-config'
 import { buildPlan } from './plan'
 
 // The build id of the bundle that plan compares with the running app.
@@ -200,6 +201,41 @@ test('deploys the app when its version differs', async () => {
   expect(
     (await plan(settledCloudflare, { ...settledApi, version: Option.some('0.0.0-old') })).app
   ).toEqual('deploy')
+})
+
+test('shows a change of app.authenticationHost, which deploys the app', async () => {
+  const withHost = await Effect.runPromise(
+    validateMailConfig({
+      ...exampleConfig,
+      app: { ...exampleConfig.app, authenticationHost: 'mx.example.net' }
+    })
+  )
+  const planFor = (target: MailConfig, running: string) =>
+    Effect.runPromise(
+      buildPlan(target, {
+        appVersion: appVersionFor(appVersion, target.app),
+        takeOver: false
+      }).pipe(
+        Effect.provide(
+          layers(settledCloudflare, { ...settledApi, version: Option.some(running) })
+        )
+      )
+    )
+  const hostVersion = appVersionFor(appVersion, withHost.app)
+
+  expect(
+    await Promise.all([
+      planFor(withHost, appVersion),
+      planFor(config, hostVersion),
+      planFor(withHost, hostVersion)
+    ]).then((plans) =>
+      plans.map((one) => ({ app: one.app, authenticationHost: one.authenticationHost }))
+    )
+  ).toEqual([
+    { app: 'deploy', authenticationHost: { to: 'mx.example.net' } },
+    { app: 'deploy', authenticationHost: { to: null } },
+    { app: 'unchanged', authenticationHost: undefined }
+  ])
 })
 
 test('adds and removes people in the access policy', async () => {

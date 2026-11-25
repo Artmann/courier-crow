@@ -373,7 +373,10 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
       plan.app === 'deploy'
         ? [
             ...plan.resources.map(resourceLine),
-            `+ deploy the Courier Crow app to ${config.app.hostname}`
+            `+ deploy the Courier Crow app to ${config.app.hostname}`,
+            ...(plan.authenticationHost === undefined
+              ? []
+              : [authenticationHostLine(plan.authenticationHost.to)])
           ]
         : []
     ),
@@ -394,4 +397,10 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
   return sections.length === 0
     ? 'No changes. Everything matches mail.config.ts.'
     : sections.join('\n\n')
+}
+
+function authenticationHostLine(to: string | null): string {
+  return to === null
+    ? '~ stop reading SPF, DKIM and DMARC: app.authenticationHost is not set, so every message shows Not checked'
+    : `~ read SPF, DKIM and DMARC from the Authentication-Results header of ${printable(to)}`
 }

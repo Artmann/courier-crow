@@ -80,6 +80,31 @@ test('renders a first deploy', () => {
   )
 })
 
+test('renders a change of app.authenticationHost in the App section', () => {
+  const plan = (to: string | null): DeployPlan => ({
+    app: 'deploy',
+    appsWithoutCredentials: [],
+    authenticationHost: { to },
+    cloudflare: [],
+    currentPeople: [],
+    mail: [],
+    resources: []
+  })
+
+  expect([renderPlan(plan('mx.example.net'), config), renderPlan(plan(null), config)]).toEqual([
+    [
+      'App',
+      '  + deploy the Courier Crow app to mail.acme.dev',
+      '  ~ read SPF, DKIM and DMARC from the Authentication-Results header of mx.example.net'
+    ].join('\n'),
+    [
+      'App',
+      '  + deploy the Courier Crow app to mail.acme.dev',
+      '  ~ stop reading SPF, DKIM and DMARC: app.authenticationHost is not set, so every message shows Not checked'
+    ].join('\n')
+  ])
+})
+
 test('renders a removed mailbox as one archive line: its people keep reading it', () => {
   const desired = desiredState(config)
   const plan: DeployPlan = {
