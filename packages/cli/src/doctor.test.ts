@@ -43,7 +43,9 @@ const reached = (area: string) =>
   `✓ The token can reach ${area} (doctor cannot tell Read from Edit; deploy needs Edit)`
 
 const allPermissions = requiredPermissions.map((permission) =>
-  reached(permission.replace(/ > Edit$/, ''))
+  reached(
+    `${permission.replace(/ > Edit$/, '')}${permission.startsWith('Zone > ') ? ' in acme.dev' : ''}`
+  )
 )
 
 test('a permission line says doctor cannot tell Read from Edit', async () => {
@@ -99,9 +101,9 @@ test('names each missing permission and what to do', async () => {
     reached('Account > Access: Apps and Policies'),
     '✗ Account > Access: Service Tokens > Edit is missing. Edit the token under My Profile > API Tokens and add it.',
     reached('Account > Access: Organizations, Identity Providers, and Groups'),
-    reached('Zone > Workers Routes'),
-    reached('Zone > DNS'),
-    reached('Zone > Email Routing Rules'),
+    reached('Zone > Workers Routes in acme.dev'),
+    reached('Zone > DNS in acme.dev'),
+    reached('Zone > Email Routing Rules in acme.dev'),
     '✗ Zone > Email Sending > Edit is missing for acme.dev. Edit the token under My Profile > API Tokens: add the permission, and include acme.dev under Zone Resources.'
   ])
 })
@@ -109,6 +111,50 @@ test('names each missing permission and what to do', async () => {
 const serverError = new CloudflareError({
   kind: 'other',
   message: 'Cloudflare answered with HTTP 500. Try again in a moment.'
+})
+
+test('probes the zone permissions in every zone the config uses', async () => {
+  const twoZones = await Effect.runPromise(
+    validateMailConfig({
+      ...exampleConfig,
+      app: { hostname: 'mail.example.org' },
+      domains: {
+        'acme.dev': { mailboxes: { hello: { people: ['chris'] } } },
+        'other.dev': { mailboxes: { hello: { people: ['chris'] } } }
+      }
+    })
+  )
+  const calls: string[] = []
+  const checks = await Effect.runPromise(
+    accountChecks(twoZones, { appVersion: undefined, forDeploy: true }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          CloudflareFake({ forbiddenZoneAreas: { 'other.dev': ['dns'] } }, calls),
+          MailboxApiFake({})
+        )
+      )
+    )
+  )
+
+  expect(checks.map(formatCheck).slice(7, 19)).toEqual([
+    reached('Zone > Workers Routes in acme.dev'),
+    reached('Zone > Workers Routes in other.dev'),
+    reached('Zone > Workers Routes in example.org'),
+    reached('Zone > DNS in acme.dev'),
+    '✗ Zone > DNS > Edit is missing for other.dev. Edit the token under My Profile > API Tokens: add the permission, and include other.dev under Zone Resources.',
+    reached('Zone > DNS in example.org'),
+    reached('Zone > Email Routing Rules in acme.dev'),
+    reached('Zone > Email Routing Rules in other.dev'),
+    reached('Zone > Email Routing Rules in example.org'),
+    reached('Zone > Email Sending in acme.dev'),
+    reached('Zone > Email Sending in other.dev'),
+    reached('Zone > Email Sending in example.org')
+  ])
+  expect(calls.filter((call) => call.startsWith('probePermission dns'))).toEqual([
+    'probePermission dns acme.dev',
+    'probePermission dns other.dev',
+    'probePermission dns example.org'
+  ])
 })
 
 test('the Workers plan: an answer it does not recognise, or cannot read, is unknown', async () => {
@@ -148,12 +194,19 @@ test('a permission probe that fails on the way is unknown', async () => {
 
 test('zone lookups that fail on the way are unknown', async () => {
   const result = await lines({ failures: { zoneIdOf: serverError } })
+  const notLookedUp = (permission: string, name: string) =>
+    `? Could not check ${permission}: the zone of ${name} could not be looked up. Cloudflare answered with HTTP 500. Try again in a moment.`
 
-  expect([...result.slice(7, 11), result[15]]).toEqual([
-    '? Could not check Zone > Workers Routes > Edit: the zone of acme.dev could not be looked up. Cloudflare answered with HTTP 500. Try again in a moment.',
-    '? Could not check Zone > DNS > Edit: the zone of acme.dev could not be looked up. Cloudflare answered with HTTP 500. Try again in a moment.',
-    '? Could not check Zone > Email Routing Rules > Edit: the zone of acme.dev could not be looked up. Cloudflare answered with HTTP 500. Try again in a moment.',
-    '? Could not check Zone > Email Sending > Edit: the zone of acme.dev could not be looked up. Cloudflare answered with HTTP 500. Try again in a moment.',
+  // The domain acme.dev and the hostname mail.acme.dev: both lookups failed.
+  expect([...result.slice(7, 15), result[19]]).toEqual([
+    notLookedUp('Zone > Workers Routes > Edit', 'acme.dev'),
+    notLookedUp('Zone > Workers Routes > Edit', 'mail.acme.dev'),
+    notLookedUp('Zone > DNS > Edit', 'acme.dev'),
+    notLookedUp('Zone > DNS > Edit', 'mail.acme.dev'),
+    notLookedUp('Zone > Email Routing Rules > Edit', 'acme.dev'),
+    notLookedUp('Zone > Email Routing Rules > Edit', 'mail.acme.dev'),
+    notLookedUp('Zone > Email Sending > Edit', 'acme.dev'),
+    notLookedUp('Zone > Email Sending > Edit', 'mail.acme.dev'),
     '? Could not check mail.acme.dev: Cloudflare answered with HTTP 500. Try again in a moment.'
   ])
 })

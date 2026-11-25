@@ -6,6 +6,7 @@ import type { Zone } from './cloudflare/cloudflare-client'
 import { existingSetupMessage, hasExistingSetup } from './cloudflare/cloudflare-state'
 import { MailboxApi } from './mailbox-api'
 import { needsEdit, permissionArea, permissions, tokenSteps } from './permissions'
+import type { Permission } from './permissions'
 import { printable } from './printable'
 import { bunVersionProblem } from './runtime'
 
@@ -111,56 +112,144 @@ function couldNotCheck(what: string, error: { message: string }): Check {
   return unknown(`Could not check ${what}: ${printable(error.message)}`)
 }
 
-// The zone the zone permissions are probed in: found, none of the config's
-// domains is a zone, or the lookup failed.
-type ProbeZone =
+// The zone of a name: found, not a zone of this account, or the lookup
+// failed.
+type ZoneLookup =
   | { _tag: 'Found'; zone: Zone }
   | { _tag: 'None' }
-  | { _tag: 'Unreadable'; domain: Zone['domain']; error: CloudflareError }
+  | { _tag: 'Unreadable'; error: CloudflareError; name: string }
 
-// The zone of the first domain in the config, for the zone permissions.
-function firstZone(config: MailConfig | undefined) {
+// The zones the zone permissions are probed in, and the names whose zone
+// could not be looked up.
+interface ProbeZones {
+  found: readonly Zone[]
+  unreadable: readonly { error: CloudflareError; name: string }[]
+}
+
+// The zone with exactly this name.
+function lookUpZone(name: string) {
   return Effect.gen(function* () {
-    const cloudflare = yield* Cloudflare
-    // The keys of config.domains are domain names.
-    const domain = (Object.keys(config?.domains ?? {}) as Zone['domain'][])[0]
-
-    if (domain === undefined || config === undefined) {
-      const none: ProbeZone = { _tag: 'None' }
-
-      return none
-    }
-
-    const id = yield* cloudflare.zoneIdOf(domain).pipe(Effect.result)
-    const zone: ProbeZone =
+    const id = yield* (yield* Cloudflare).zoneIdOf(name).pipe(Effect.result)
+    // A name that zoneIdOf found is a zone's name, so a domain name.
+    const lookup: ZoneLookup =
       id._tag === 'Failure'
-        ? { _tag: 'Unreadable', domain, error: id.failure }
+        ? { _tag: 'Unreadable', error: id.failure, name }
         : Option.isSome(id.success)
-          ? { _tag: 'Found', zone: { domain, id: id.success.value } }
+          ? { _tag: 'Found', zone: { domain: name as Zone['domain'], id: id.success.value } }
           : { _tag: 'None' }
 
-    return zone
+    return lookup
   })
 }
 
-function permissionChecks(probeZone: ProbeZone) {
+// The zone a hostname is under: the hostname itself, or the nearest name it
+// ends in, that is a zone.
+function zoneOfHostname(hostname: string) {
   return Effect.gen(function* () {
-    const cloudflare = yield* Cloudflare
+    const labels = hostname.split('.')
+
+    for (let start = 0; start <= labels.length - 2; start += 1) {
+      const lookup = yield* lookUpZone(labels.slice(start).join('.'))
+
+      if (lookup._tag === 'Unreadable') {
+        const unreadable: ZoneLookup = { ...lookup, name: hostname }
+
+        return unreadable
+      }
+
+      if (lookup._tag === 'Found') {
+        return lookup
+      }
+    }
+
+    const none: ZoneLookup = { _tag: 'None' }
+
+    return none
+  })
+}
+
+// Every zone the config uses: each mail domain's, and the app hostname's.
+function zonesOf(config: MailConfig | undefined) {
+  return Effect.gen(function* () {
+    const lookups: ZoneLookup[] = []
+
+    // The keys of config.domains are domain names.
+    for (const domain of Object.keys(config?.domains ?? {})) {
+      lookups.push(yield* lookUpZone(domain))
+    }
+
+    if (config !== undefined) {
+      lookups.push(yield* zoneOfHostname(config.app.hostname))
+    }
+
+    const found = new Map<string, Zone>()
+    const unreadable = new Map<string, { error: CloudflareError; name: string }>()
+
+    for (const lookup of lookups) {
+      if (lookup._tag === 'Found') {
+        found.set(lookup.zone.domain, lookup.zone)
+      } else if (lookup._tag === 'Unreadable') {
+        unreadable.set(lookup.name, { error: lookup.error, name: lookup.name })
+      }
+    }
+
+    const zones: ProbeZones = { found: [...found.values()], unreadable: [...unreadable.values()] }
+
+    return zones
+  })
+}
+
+function reachedLine(permission: Permission, zone: Zone | undefined): string {
+  const area =
+    zone === undefined ? permissionArea(permission) : `${permissionArea(permission)} in ${zone.domain}`
+
+  // A read answers the same for Read and Edit, so a pass says only that the
+  // token reaches the area.
+  return needsEdit(permission)
+    ? `The token can reach ${area} (doctor cannot tell Read from Edit; deploy needs Edit)`
+    : `The token can reach ${area}`
+}
+
+function probe(permission: Permission, zone: Zone | undefined) {
+  return Effect.gen(function* () {
+    const probed = yield* (yield* Cloudflare)
+      .probePermission(permission.area, zone)
+      .pipe(Effect.result)
+
+    if (probed._tag === 'Success') {
+      return pass(reachedLine(permission, zone))
+    }
+
+    if (probed.failure.kind !== 'forbidden') {
+      return couldNotCheck(
+        zone === undefined ? permission.name : `${permission.name} in ${zone.domain}`,
+        probed.failure
+      )
+    }
+
+    return zone === undefined
+      ? tokenFail(
+          `${permission.name} is missing. Edit the token under My Profile > API Tokens and add it.`
+        )
+      : tokenFail(
+          `${permission.name} is missing for ${zone.domain}. Edit the token under My Profile > API Tokens: add the permission, and include ${zone.domain} under Zone Resources.`
+        )
+  })
+}
+
+// Account permissions once; zone permissions in every zone of the config.
+function permissionChecks(zones: ProbeZones) {
+  return Effect.gen(function* () {
     const checks: Check[] = []
-    const zone = probeZone._tag === 'Found' ? probeZone.zone : undefined
 
     for (const permission of permissions) {
-      if (permission.scope === 'zone' && probeZone._tag === 'Unreadable') {
-        checks.push(
-          unknown(
-            `Could not check ${permission.name}: the zone of ${probeZone.domain} could not be looked up. ${printable(probeZone.error.message)}`
-          )
-        )
+      if (permission.scope === 'account') {
+        checks.push(yield* probe(permission, undefined))
 
         continue
       }
 
-      if (permission.scope === 'zone' && zone === undefined) {
+      if (zones.found.length === 0 && zones.unreadable.length === 0) {
         checks.push(
           skip(
             `${permission.name} was not checked: no domain in mail.config.ts is a zone in this account yet.`
@@ -170,30 +259,14 @@ function permissionChecks(probeZone: ProbeZone) {
         continue
       }
 
-      const probed = yield* cloudflare.probePermission(permission.area, zone).pipe(Effect.result)
+      for (const zone of zones.found) {
+        checks.push(yield* probe(permission, zone))
+      }
 
-      // A read answers the same for Read and Edit, so a pass says only that
-      // the token reaches the area.
-      if (probed._tag === 'Success') {
+      for (const { error, name } of zones.unreadable) {
         checks.push(
-          pass(
-            needsEdit(permission)
-              ? `The token can reach ${permissionArea(permission)} (doctor cannot tell Read from Edit; deploy needs Edit)`
-              : `The token can reach ${permissionArea(permission)}`
-          )
-        )
-      } else if (probed.failure.kind !== 'forbidden') {
-        checks.push(couldNotCheck(permission.name, probed.failure))
-      } else if (permission.scope === 'zone' && zone !== undefined) {
-        checks.push(
-          tokenFail(
-            `${permission.name} is missing for ${zone.domain}. Edit the token under My Profile > API Tokens: add the permission, and include ${zone.domain} under Zone Resources.`
-          )
-        )
-      } else {
-        checks.push(
-          tokenFail(
-            `${permission.name} is missing. Edit the token under My Profile > API Tokens and add it.`
+          unknown(
+            `Could not check ${permission.name}: the zone of ${name} could not be looked up. ${printable(error.message)}`
           )
         )
       }
@@ -290,27 +363,18 @@ function domainChecks(config: MailConfig) {
 // The hostname is under a zone when it, or a name it ends in, is a zone.
 function hostnameCheck(hostname: string) {
   return Effect.gen(function* () {
-    const cloudflare = yield* Cloudflare
-    const labels = hostname.split('.')
+    const lookup = yield* zoneOfHostname(hostname)
 
-    for (let start = 0; start <= labels.length - 2; start += 1) {
-      const name = labels.slice(start).join('.')
-      const zone = yield* cloudflare.zoneIdOf(name).pipe(Effect.result)
-
-      if (zone._tag === 'Failure') {
-        return couldNotCheck(hostname, zone.failure)
-      }
-
-      if (Option.isSome(zone.success)) {
-        return pass(`${hostname} is under ${name}, a zone in this account`)
-      }
+    switch (lookup._tag) {
+      case 'Found':
+        return pass(`${hostname} is under ${lookup.zone.domain}, a zone in this account`)
+      case 'Unreadable':
+        return couldNotCheck(hostname, lookup.error)
+      case 'None':
+        return fail(
+          `${hostname} is not under a domain in this Cloudflare account. Add ${hostname.split('.').slice(-2).join('.')} to Cloudflare first, or change app.hostname.`
+        )
     }
-
-    const parent = labels.slice(-2).join('.')
-
-    return fail(
-      `${hostname} is not under a domain in this Cloudflare account. Add ${parent} to Cloudflare first, or change app.hostname.`
-    )
   })
 }
 
@@ -388,7 +452,7 @@ export function accountChecks(config: MailConfig | undefined, options: AccountCh
         : pass('Cloudflare accepts the API token')
     ]
 
-    checks.push(...(yield* permissionChecks(yield* firstZone(config))))
+    checks.push(...(yield* permissionChecks(yield* zonesOf(config))))
     checks.push(yield* planCheck())
     checks.push(...(yield* zeroTrustChecks()))
 

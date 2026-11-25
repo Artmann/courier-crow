@@ -370,6 +370,8 @@ export interface CloudflareFakeOptions {
   accountPlan?: AccountPlan
   // Areas the token cannot read (crow doctor's probes answer forbidden).
   forbiddenAreas?: readonly PermissionArea[]
+  // Zone areas the token cannot read in one zone, by the zone's name.
+  forbiddenZoneAreas?: Readonly<Record<string, readonly PermissionArea[]>>
   // Sign-in methods set up in Zero Trust. 1 when not given.
   identityProviders?: number
   // False: Cloudflare does not accept the token as active.
@@ -949,7 +951,8 @@ export function CloudflareFake(
 
       probePermission: (area, zone) =>
         call('probePermission', zone === undefined ? area : `${area} ${zone.domain}`, () =>
-          (options.forbiddenAreas ?? []).includes(area)
+          (options.forbiddenAreas ?? []).includes(area) ||
+          (zone !== undefined && (options.forbiddenZoneAreas?.[zone.domain] ?? []).includes(area))
             ? new CloudflareError({
                 kind: 'forbidden',
                 message:
