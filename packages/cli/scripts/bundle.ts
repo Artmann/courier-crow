@@ -27,10 +27,15 @@ const api = join(root, 'apps', 'api')
 const web = join(root, 'apps', 'web')
 const bundle = resolve(import.meta.dir, '..', 'bundle')
 
-async function run(directory: string, command: string[]): Promise<void> {
+async function run(
+  directory: string,
+  command: string[],
+  environment: Record<string, string> = {}
+): Promise<void> {
   const child = Bun.spawn({
     cmd: command,
     cwd: directory,
+    env: { ...Bun.env, ...environment },
     stderr: 'inherit',
     stdout: 'inherit'
   })
@@ -45,14 +50,17 @@ await mkdir(bundle, { recursive: true })
 
 // The Worker config points at ../web/dist, so the web app is built first.
 await run(web, ['bun', 'run', 'build'])
-await run(api, [
-  'bunx',
-  'wrangler',
-  'deploy',
-  '--dry-run',
-  '--outdir',
-  join(bundle, 'worker')
-])
+// Wrangler's own conditions, with "source" first: the Worker is built from
+// the sources of the workspace packages, which have no build of their own.
+await run(
+  api,
+  ['bunx', 'wrangler', 'deploy', '--dry-run', '--outdir', join(bundle, 'worker')],
+  { WRANGLER_BUILD_CONDITIONS: 'source,workerd,worker,browser' }
+)
+
+// The source map would double the package and shows the sources; it does not
+// change what runs.
+await rm(join(bundle, 'worker', 'worker.js.map'), { force: true })
 
 await cp(join(web, 'dist'), join(bundle, 'web'), { recursive: true })
 await cp(join(api, 'migrations'), join(bundle, 'migrations'), {

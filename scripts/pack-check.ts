@@ -1,0 +1,278 @@
+// bun run pack:check
+//
+// Packs the three published packages the way publishing would (bun pm pack,
+// which builds core and the client first and writes the real version in place
+// of workspace:*), checks what each tarball holds, installs the three
+// tarballs into an empty project and uses them there: crow --version, a type
+// check of a mail.config.ts and of a client call, and the client loaded by
+// Node. Nothing is published. CI runs it.
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, join, resolve } from 'node:path'
+
+import { packProblems } from './pack-rules'
+import { publishedPackages, readVersions } from './set-version'
+
+const root = resolve(import.meta.dir, '..')
+const tsc = join(root, 'node_modules', '.bin', 'tsc')
+
+interface Packed {
+  directory: string
+  files: string[]
+  manifest: Record<string, unknown>
+  path: string
+  size: number
+}
+
+async function run(
+  command: string[],
+  directory: string,
+  { quiet = false }: { quiet?: boolean } = {}
+): Promise<string> {
+  const child = Bun.spawn({
+    cmd: command,
+    cwd: directory,
+    stderr: 'pipe',
+    stdout: 'pipe'
+  })
+  const [code, stdout, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text()
+  ])
+
+  if (code !== 0) {
+    throw new Error(`${command.join(' ')} failed in ${directory}:\n${stdout}${stderr}`)
+  }
+
+  if (!quiet && stderr.trim() !== '') {
+    console.log(stderr.trim())
+  }
+
+  return stdout
+}
+
+async function pack(directory: string, destination: string): Promise<Packed> {
+  const output = await run(
+    ['bun', 'pm', 'pack', '--destination', destination, '--quiet'],
+    join(root, directory),
+    { quiet: true }
+  )
+  const path = resolve(destination, basename(output.trim().split('\n').at(-1) ?? ''))
+  const files = (await run(['tar', '-tzf', path], root))
+    .split('\n')
+    .filter((line) => line !== '' && !line.endsWith('/'))
+  const manifest: unknown = JSON.parse(await run(['tar', '-xzOf', path, 'package/package.json'], root))
+
+  if (typeof manifest !== 'object' || manifest === null || Array.isArray(manifest)) {
+    throw new Error(`${basename(path)} has no package.json object.`)
+  }
+
+  return {
+    directory,
+    files,
+    manifest: Object.fromEntries(Object.entries(manifest)),
+    path,
+    size: Bun.file(path).size
+  }
+}
+
+// workspace:* must become the real version: a published manifest cannot
+// point into this repository.
+function manifestProblems(packed: Packed, version: string): string[] {
+  const name = basename(packed.path)
+  const dependencies = packed.manifest['dependencies']
+  const entries =
+    typeof dependencies === 'object' && dependencies !== null
+      ? Object.entries(dependencies).map(([key, value]) => [key, String(value)] as const)
+      : []
+  const problems = entries
+    .filter(([, range]) => range.startsWith('workspace:'))
+    .map(([key, range]) => `${name} depends on ${key}@${range}, which only resolves in this repository.`)
+
+  for (const [key, range] of entries.filter(([key]) => key.startsWith('@couriercrow/'))) {
+    if (range !== version) {
+      problems.push(`${name} depends on ${key}@${range}, not on ${version}.`)
+    }
+  }
+
+  if (packed.manifest['private'] === true) {
+    problems.push(`${name} is private and could not be published.`)
+  }
+
+  return problems
+}
+
+const sampleConfig = `import { defineMail } from 'couriercrow'
+
+export default defineMail({
+  app: { hostname: 'mail.acme.dev' },
+  domains: { 'acme.dev': { mailboxes: { hello: { people: ['chris'] } } } },
+  people: { chris: { email: 'chris@example.com', name: 'Chris' } }
+})
+`
+
+const sampleClient = `import { createMailClient, MailClientError } from '@couriercrow/client'
+import type { SendResult } from '@couriercrow/client'
+
+declare const environment: Record<string, string | undefined>
+
+const mail = createMailClient({
+  clientId: environment['COURIER_CROW_CLIENT_ID'],
+  clientSecret: environment['COURIER_CROW_CLIENT_SECRET'],
+  url: environment['COURIER_CROW_URL']
+})
+
+export async function sendWelcome(to: string): Promise<SendResult | undefined> {
+  try {
+    return await mail.send({
+      from: 'no-reply@acme.dev',
+      html: '<p>Welcome</p>',
+      idempotencyKey: \`welcome-\${to}\`,
+      subject: 'Welcome',
+      templateName: 'welcome',
+      text: 'Welcome',
+      to
+    })
+  } catch (error) {
+    if (error instanceof MailClientError) {
+      return undefined
+    }
+
+    throw error
+  }
+}
+`
+
+const sampleTsconfig = {
+  compilerOptions: {
+    lib: ['ESNext', 'DOM'],
+    module: 'Preserve',
+    moduleResolution: 'bundler',
+    noEmit: true,
+    skipLibCheck: true,
+    strict: true,
+    target: 'ESNext',
+    types: []
+  },
+  include: ['mail.config.ts', 'send.ts']
+}
+
+async function useInstalled(packed: readonly Packed[], version: string, project: string) {
+  const byName = Object.fromEntries(
+    packed.map((one) => [String(one.manifest['name']), `file:${one.path}`])
+  )
+
+  await writeFile(
+    join(project, 'package.json'),
+    `${JSON.stringify(
+      {
+        dependencies: byName,
+        // The CLI and the client depend on @couriercrow/core@<version>, which
+        // is not on npm: this points them at the tarball.
+        overrides: { '@couriercrow/core': byName['@couriercrow/core'] },
+        private: true,
+        type: 'module'
+      },
+      null,
+      2
+    )}\n`
+  )
+  await run(['bun', 'install'], project, { quiet: true })
+
+  const printed = (await run([join(project, 'node_modules', '.bin', 'crow'), '--version'], project)).trim()
+
+  if (printed !== version) {
+    throw new Error(`crow --version printed "${printed}", not ${version}.`)
+  }
+
+  console.log(`crow --version: ${printed}`)
+
+  await writeFile(join(project, 'mail.config.ts'), sampleConfig)
+  await writeFile(join(project, 'send.ts'), sampleClient)
+  await writeFile(join(project, 'tsconfig.json'), `${JSON.stringify(sampleTsconfig, null, 2)}\n`)
+  await run([tsc, '-p', 'tsconfig.json'], project)
+  console.log('A mail.config.ts and a client call type-check against the installed packages.')
+
+  const node = Bun.which('node')
+
+  if (node === null) {
+    console.log('Node is not installed here, so the client was not loaded with Node.')
+
+    return
+  }
+
+  const loaded = (
+    await run(
+      [
+        node,
+        '--input-type=module',
+        '-e',
+        "const client = await import('@couriercrow/client'); console.log(typeof client.createMailClient)"
+      ],
+      project
+    )
+  ).trim()
+
+  if (loaded !== 'function') {
+    throw new Error(`Node loaded @couriercrow/client without createMailClient (${loaded}).`)
+  }
+
+  console.log('Node loads @couriercrow/client.')
+}
+
+async function main(): Promise<void> {
+  const versions = Object.values(await readVersions(root))
+  const version = versions[0] ?? ''
+
+  if (new Set(versions).size !== 1) {
+    throw new Error(`The published packages have different versions: ${versions.join(', ')}. Run bun run version:set <version>.`)
+  }
+
+  console.log('Building the app bundle (bun run build).')
+  await run(['bun', 'run', 'build'], root, { quiet: true })
+
+  const workspace = await mkdtemp(join(tmpdir(), 'courier-crow-pack-'))
+
+  try {
+    const tarballs = join(workspace, 'tarballs')
+    const project = join(workspace, 'project')
+
+    await mkdir(tarballs)
+    await mkdir(project)
+
+    // Core first: the client's declarations are built against core's.
+    const packed: Packed[] = []
+
+    for (const directory of [...publishedPackages].reverse()) {
+      packed.push(await pack(directory, tarballs))
+    }
+
+    const problems = packed.flatMap((one) => [
+      ...packProblems(basename(one.path), one.size, one.files),
+      ...manifestProblems(one, version)
+    ])
+
+    for (const one of packed) {
+      console.log(
+        `${basename(one.path)}: ${(one.size / 1024).toFixed(1)} KB, ${one.files.length} files`
+      )
+    }
+
+    if (problems.length > 0) {
+      throw new Error(problems.join('\n'))
+    }
+
+    await useInstalled(packed, version, project)
+    console.log('pack:check passed. Nothing was published.')
+  } finally {
+    await rm(workspace, { force: true, recursive: true })
+  }
+}
+
+try {
+  await main()
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error))
+  process.exit(1)
+}

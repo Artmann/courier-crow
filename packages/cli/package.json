@@ -1,11 +1,25 @@
 {
   "name": "couriercrow",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
+  "description": "Courier Crow: a shared inbox for your side projects, in your own Cloudflare account. The crow command and the defineMail config.",
+  "license": "UNLICENSED",
   "type": "module",
   "bin": {
-    "couriercrow": "./src/bin.ts",
-    "crow": "./src/bin.ts"
+    "couriercrow": "./bin/crow.js",
+    "crow": "./bin/crow.js"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "bundle",
+    "!bundle/worker/worker.js.map",
+    "src",
+    "!src/**/*.test.ts",
+    "!src/deploy-world.ts"
+  ],
+  "engines": {
+    "bun": ">=1.4.0"
   },
   "scripts": {
     "bundle": "bun scripts/bundle.ts",

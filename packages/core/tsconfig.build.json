@@ -1,0 +1,13 @@
+{
+  // The declarations that ship in dist/ next to the JavaScript bun build
+  // writes there.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "noEmit": false,
+    "outDir": "dist",
+    "rootDir": "src"
+  },
+  "exclude": ["src/**/*.test.ts"]
+}

@@ -1,16 +1,26 @@
 {
   "name": "@couriercrow/client",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
+  "description": "Send transactional mail and series through Courier Crow from your app. Plain fetch: runs in Node, Bun, Workers and edge runtimes.",
+  "license": "UNLICENSED",
   "type": "module",
-  "main": "./src/index.ts",
-  "types": "./src/index.ts",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
   },
+  "files": [
+    "dist"
+  ],
   "scripts": {
+    "build": "rm -rf dist && bun build ./src/index.ts --outdir dist --target browser --packages external && tsc -p tsconfig.build.json",
     "check": "tsc",
     "lint": "oxlint --config ../../.oxlintrc.json src",
+    "prepack": "bun run build",
     "test": "bun test"
   },
   "dependencies": {

@@ -75,10 +75,10 @@
     },
     "packages/cli": {
       "name": "couriercrow",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "bin": {
-        "couriercrow": "./src/bin.ts",
-        "crow": "./src/bin.ts",
+        "couriercrow": "./bin/crow.js",
+        "crow": "./bin/crow.js",
       },
       "dependencies": {
         "@couriercrow/core": "workspace:*",
@@ -88,7 +88,7 @@
     },
     "packages/client": {
       "name": "@couriercrow/client",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "dependencies": {
         "@couriercrow/core": "workspace:*",
       },
@@ -110,7 +110,7 @@
     },
     "packages/core": {
       "name": "@couriercrow/core",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "dependencies": {
         "effect": "^4.1.5",
       },

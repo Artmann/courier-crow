@@ -55,6 +55,20 @@ jobs:
       - run: bun run test:browser
         working-directory: apps/web
 
+  # The three published packages, packed as publishing would pack them,
+  # checked, installed into an empty project and used there. Nothing is
+  # published.
+  pack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          # The version in packageManager, so CI runs the pinned Bun.
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun run pack:check
+
   # The web app, the Worker (wrangler deploy --dry-run) and the CLI bundle.
   build:
     runs-on: ubuntu-latest

@@ -51,7 +51,7 @@ function missingPart(
     (await isSourceCheckout(bundle))
       ? new DeployFailed({ message: notBuiltMessage(command) })
       : new DeployFailed({
-          message: `The couriercrow package is incomplete (missing ${path}). Reinstall it and run ${command} again.`
+          message: `The couriercrow package is incomplete (missing ${path}). Reinstall it with bun add couriercrow and run ${command} again.`
         })
   )
 }

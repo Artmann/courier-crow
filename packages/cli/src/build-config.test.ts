@@ -119,7 +119,7 @@ test('a missing bundle in an installed package asks for a reinstall', async () =
     await Effect.runPromise(Effect.flip(readAppVersion(bundle, 'plan')))
   ).toEqual(
     new DeployFailed({
-      message: `The couriercrow package is incomplete (missing ${join(bundle, 'version.json')}). Reinstall it and run plan again.`
+      message: `The couriercrow package is incomplete (missing ${join(bundle, 'version.json')}). Reinstall it with bun add couriercrow and run plan again.`
     })
   )
 })

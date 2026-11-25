@@ -238,7 +238,7 @@ Onboarding a sending domain is tried through the API. If it fails, `deploy` prin
 | A Worker named courier-crow that is not ours | `A Worker named courier-crow already exists in this account and is not a Courier Crow app. Deploying would replace it. Run deploy with --take-over to replace it, or rename that Worker.` |
 | app.hostname changed | `A Courier Crow app is already deployed at <old hostname>. Changing app.hostname moves the app; run deploy with --take-over to replace the Worker and set up <new hostname>.` |
 | App not built (source checkout) | `The Courier Crow app has not been built yet. Run bun run build in the Courier Crow repository, then run <plan or deploy> again.` (the command the person ran) |
-| App incomplete (installed package) | `The couriercrow package is incomplete (missing <path>). Reinstall it and run <plan or deploy> again.` |
+| App incomplete (installed package) | `The couriercrow package is incomplete (missing <path>). Reinstall it with bun add couriercrow and run <plan or deploy> again.` |
 | Sending not onboarded (warning) | `Sending is not set up for acme.dev yet. Receiving works. Finish the step at https://dash.cloudflare.com/<account>/acme.dev/email/sending, then run deploy again.` |
 | Not on Workers Paid (warning) | `Sending mail needs the Workers Paid plan ($5 a month). Upgrade the account in the Cloudflare dashboard, then run deploy again. Courier Crow needs that plan for D1's query limits too: without it the daily clean-up and received mail with many attachments fail.` |
 | Unknown person in mailbox | `Mailbox hello@acme.dev lists "sam", but there is no person named "sam" under people. Add them or remove the name.` |

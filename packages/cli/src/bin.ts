@@ -5,6 +5,7 @@ import { EmailAddress } from '@couriercrow/core'
 import { Effect, Layer, Schema } from 'effect'
 import { FetchHttpClient } from 'effect/http'
 
+import packageJson from '../package.json'
 import { readAppVersion } from './build-config'
 import { CloudflareLive } from './cloudflare/cloudflare-live'
 import { deploy } from './deploy'
@@ -20,10 +21,13 @@ import { printable } from './printable'
 import { purgeWithConfirmation } from './purge'
 import { renderPlan } from './render'
 import { rotateAppSecret } from './rotate-app-secret'
+import { bunVersionProblem } from './runtime'
 import { secretNames, setSecret } from './set-secret'
 import type { SecretName } from './set-secret'
 import { TerminalLive } from './terminal'
 import { WranglerLive } from './wrangler'
+
+export const cliVersion = packageJson.version
 
 export const usage = `Usage: crow <command> [--config <path>]
 
@@ -32,7 +36,9 @@ Commands:
   deploy [--take-over] [--yes] Apply the changes. --yes skips the question.
   purge <address>              Delete an archived mailbox and all its mail for good.
   rotate-app-secret <name>     Give an app a new secret. The old one stops working at once.
-  set-secret RESEND_API_KEY    Store the Resend key in the app. Asks for it, or reads it from stdin.`
+  set-secret RESEND_API_KEY    Store the Resend key in the app. Asks for it, or reads it from stdin.
+
+  --version                    Print the version of Courier Crow.`
 
 export const configNeedsPath =
   '--config needs a path, for example --config ./mail.config.ts'
@@ -53,6 +59,7 @@ export type Command =
   | { _tag: 'RotateAppSecret'; configPath: string; name: string }
   | { _tag: 'SetSecret'; configPath: string; name: SecretName }
   | { _tag: 'Usage'; message: string }
+  | { _tag: 'Version' }
 
 const commands = ['deploy', 'plan', 'purge', 'rotate-app-secret', 'set-secret'] as const
 
@@ -81,6 +88,10 @@ export function defectMessage(defect: unknown): string {
 
 export function parseArguments(argv: readonly string[]): Command {
   const [command, ...rest] = argv
+
+  if ((command === '--version' || command === '-v') && rest.length === 0) {
+    return { _tag: 'Version' }
+  }
 
   if (!isCommand(command)) {
     return { _tag: 'Usage', message: usage }
@@ -304,12 +315,26 @@ function runSetSecret(command: Extract<Command, { _tag: 'SetSecret' }>) {
   })
 }
 
-async function main(): Promise<void> {
+// bin/crow.js calls this once it knows it runs on Bun.
+export async function main(): Promise<void> {
+  const tooOld = bunVersionProblem(Bun.version)
+
+  if (tooOld !== undefined) {
+    console.error(tooOld)
+    process.exit(1)
+  }
+
   const command = parseArguments(process.argv.slice(2))
 
   if (command._tag === 'Usage') {
     console.error(command.message)
     process.exit(1)
+  }
+
+  if (command._tag === 'Version') {
+    console.log(cliVersion)
+
+    return
   }
 
   try {

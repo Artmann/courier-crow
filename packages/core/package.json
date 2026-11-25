@@ -1,15 +1,33 @@
 {
   "name": "@couriercrow/core",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
+  "description": "The config, addresses and change planner that the Courier Crow packages share.",
+  "license": "UNLICENSED",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts",
-    "./mail-rules": "./src/mail-rules.ts"
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "bun": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./mail-rules": {
+      "source": "./src/mail-rules.ts",
+      "types": "./dist/mail-rules.d.ts",
+      "bun": "./src/mail-rules.ts",
+      "default": "./dist/mail-rules.js"
+    }
   },
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.ts"
+  ],
   "scripts": {
+    "build": "rm -rf dist && bun build ./src/index.ts ./src/mail-rules.ts --outdir dist --target node --packages external && tsc -p tsconfig.build.json",
     "check": "tsc",
     "lint": "oxlint --config ../../.oxlintrc.json src",
+    "prepack": "bun run build",
     "test": "bun test"
   },
   "dependencies": {

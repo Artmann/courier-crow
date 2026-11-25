@@ -2,7 +2,9 @@ import { EmailAddress } from '@couriercrow/core'
 import { Schema } from 'effect'
 import { expect, test } from 'bun:test'
 
+import packageJson from '../package.json'
 import {
+  cliVersion,
   configNeedsPath,
   defectMessage,
   parseArguments,
@@ -120,6 +122,18 @@ test('parses set-secret with the one secret it takes', () => {
   expect(setSecretNeedsName).toEqual(
     'set-secret takes the name of the secret, and only RESEND_API_KEY for now: crow set-secret RESEND_API_KEY. It asks for the value, or reads it from stdin.'
   )
+})
+
+test('parses --version and -v', () => {
+  expect([parseArguments(['--version']), parseArguments(['-v'])]).toEqual([
+    { _tag: 'Version' },
+    { _tag: 'Version' }
+  ])
+  expect(parseArguments(['--version', 'plan'])).toEqual({ _tag: 'Usage', message: usage })
+})
+
+test('the version is the version of the package', () => {
+  expect(cliVersion).toEqual(packageJson.version)
 })
 
 test('asks for a valid address when purge has none', () => {

@@ -601,7 +601,7 @@ test('checks the bundle before any Cloudflare write', async () => {
 
   expect(error).toEqual(
     new DeployFailed({
-      message: `The couriercrow package is incomplete (missing ${join(bundleDirectory, 'worker', 'worker.js')}). Reinstall it and run deploy again.`
+      message: `The couriercrow package is incomplete (missing ${join(bundleDirectory, 'worker', 'worker.js')}). Reinstall it with bun add couriercrow and run deploy again.`
     })
   )
   expect(

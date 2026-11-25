@@ -12,7 +12,9 @@
     "build": "turbo run bundle",
     "check": "turbo run check && tsc -p scripts",
     "lint": "turbo run lint && oxlint --config .oxlintrc.json scripts",
-    "test": "turbo run test && bun test ./scripts"
+    "pack:check": "bun scripts/pack-check.ts",
+    "test": "turbo run test && bun test ./scripts",
+    "version:set": "bun scripts/set-version.ts"
   },
   "devDependencies": {
     "@types/bun": "latest",

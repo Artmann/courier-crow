@@ -1,0 +1,15 @@
+{
+  // The declarations that ship in dist/ next to the JavaScript bun build
+  // writes there. @couriercrow/core is read from its own declarations, as an
+  // installed app reads it, so its sources stay out of this output.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "customConditions": [],
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "noEmit": false,
+    "outDir": "dist",
+    "rootDir": "src"
+  },
+  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"]
+}
