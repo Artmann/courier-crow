@@ -14,6 +14,8 @@ import {
   readCredentials,
   readCredentialsSync
 } from './environment'
+import { initFlagExamples, initFlagNames, initProject } from './init'
+import type { InitFlags } from './init'
 import { defaultConfigPath, loadConfig } from './load-config'
 import { MailboxApiLive } from './mailbox-api'
 import { buildPlan } from './plan'
@@ -32,6 +34,9 @@ export const cliVersion = packageJson.version
 export const usage = `Usage: crow <command> [--config <path>]
 
 Commands:
+  init                         Write package.json, mail.config.ts, .gitignore and .env.example here.
+                               Asks for what it needs, or takes --hostname, --domain, --mailbox,
+                               --name and --email.
   plan [--take-over]           Show what deploy would change. Nothing is changed.
   deploy [--take-over] [--yes] Apply the changes. --yes skips the question.
   purge <address>              Delete an archived mailbox and all its mail for good.
@@ -54,6 +59,7 @@ export const setSecretNeedsName =
 
 export type Command =
   | { _tag: 'Deploy'; configPath: string; takeOver: boolean; yes: boolean }
+  | { _tag: 'Init'; flags: InitFlags }
   | { _tag: 'Plan'; configPath: string; takeOver: boolean }
   | { _tag: 'Purge'; address: EmailAddress; configPath: string }
   | { _tag: 'RotateAppSecret'; configPath: string; name: string }
@@ -86,11 +92,45 @@ export function defectMessage(defect: unknown): string {
   return `Something went wrong inside Courier Crow: ${printable(message)}. This is a bug.`
 }
 
+function isInitFlag(value: string): value is (typeof initFlagNames)[number] {
+  return initFlagNames.some((name) => name === value)
+}
+
+// crow init [--hostname <host>] [--domain <domain>] [--mailbox <name>]
+// [--name <name>] [--email <address>]
+function parseInit(rest: readonly string[]): Command {
+  const flags: InitFlags = {}
+
+  for (let index = 0; index < rest.length; index += 2) {
+    const name = (rest[index] ?? '').replace(/^--/, '')
+    const value = rest[index + 1]
+
+    if (!(rest[index] ?? '').startsWith('--') || !isInitFlag(name)) {
+      return { _tag: 'Usage', message: usage }
+    }
+
+    if (value === undefined || value.startsWith('--')) {
+      return {
+        _tag: 'Usage',
+        message: `--${name} needs a value, for example --${name} ${initFlagExamples[name]}`
+      }
+    }
+
+    flags[name] = value
+  }
+
+  return { _tag: 'Init', flags }
+}
+
 export function parseArguments(argv: readonly string[]): Command {
   const [command, ...rest] = argv
 
   if ((command === '--version' || command === '-v') && rest.length === 0) {
     return { _tag: 'Version' }
+  }
+
+  if (command === 'init') {
+    return parseInit(rest)
   }
 
   if (!isCommand(command)) {
@@ -290,6 +330,18 @@ function runRotateAppSecret(
   })
 }
 
+// Writes into the folder the command runs in. Needs no config and no
+// Cloudflare settings.
+function runInit(command: Extract<Command, { _tag: 'Init' }>) {
+  return Effect.gen(function* () {
+    yield* initProject(process.cwd(), command.flags).pipe(Effect.provide(TerminalLive))
+
+    const outcome: Outcome = { text: undefined, warnings: [] }
+
+    return outcome
+  })
+}
+
 // Needs only the Cloudflare settings: the Worker is found by its name. The
 // value never passes through the Outcome.
 function runSetSecret(command: Extract<Command, { _tag: 'SetSecret' }>) {
@@ -315,6 +367,25 @@ function runSetSecret(command: Extract<Command, { _tag: 'SetSecret' }>) {
   })
 }
 
+function runCommand(
+  command: Exclude<Command, { _tag: 'Usage' } | { _tag: 'Version' }>
+): Effect.Effect<Outcome, { message: string }> {
+  switch (command._tag) {
+    case 'Deploy':
+      return runDeploy(command)
+    case 'Init':
+      return runInit(command)
+    case 'Plan':
+      return runPlan(command)
+    case 'Purge':
+      return runPurge(command)
+    case 'RotateAppSecret':
+      return runRotateAppSecret(command)
+    case 'SetSecret':
+      return runSetSecret(command)
+  }
+}
+
 // bin/crow.js calls this once it knows it runs on Bun.
 export async function main(): Promise<void> {
   const tooOld = bunVersionProblem(Bun.version)
@@ -338,16 +409,7 @@ export async function main(): Promise<void> {
   }
 
   try {
-    const running: Effect.Effect<Outcome, { message: string }> =
-      command._tag === 'Plan'
-        ? runPlan(command)
-        : command._tag === 'Deploy'
-          ? runDeploy(command)
-          : command._tag === 'Purge'
-            ? runPurge(command)
-            : command._tag === 'SetSecret'
-              ? runSetSecret(command)
-              : runRotateAppSecret(command)
+    const running = runCommand(command)
 
     const result = await Effect.runPromise(
       running.pipe(

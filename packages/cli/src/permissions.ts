@@ -27,4 +27,11 @@ export const requiredPermissions: readonly string[] = [
   ...zonePermissions
 ]
 
-export const tokenInstructions = `Create a token in the Cloudflare dashboard under My Profile > API Tokens with these permissions: ${requiredPermissions.join(', ')}.`
+// How to create the token, one line per entry, for crow init and crow doctor.
+export const tokenSteps: readonly string[] = [
+  'Create a Cloudflare API token: My Profile > API Tokens > Create Token > Create Custom Token, with these permissions:',
+  ...requiredPermissions.map((permission) => `- ${permission}`),
+  'Include your account under Account Resources, and the zones of your domains and of the app hostname (or all zones) under Zone Resources.'
+]
+
+export const tokenInstructions =`Create a token in the Cloudflare dashboard under My Profile > API Tokens with these permissions: ${requiredPermissions.join(', ')}.`
