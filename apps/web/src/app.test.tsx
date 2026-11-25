@@ -115,6 +115,30 @@ describe('AppRoutes', () => {
     ).not.toBeNull()
   })
 
+  it('names the screens after app.branding once /api/me has answered, and Courier Crow before', async () => {
+    let answer: (response: Response) => void = () => {}
+
+    mockFetch((url) =>
+      url.pathname === '/api/me'
+        ? new Promise<Response>((resolve) => {
+            answer = resolve
+          })
+        : jsonResponse({ nextCursor: null, threads: [] })
+    )
+
+    renderApp('/')
+
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toEqual('Courier Crow')
+
+    await act(async () => {
+      answer(jsonResponse({ ...me([]), branding: { accentColor: null, name: 'Acme Mail' } }))
+      await Promise.resolve()
+    })
+
+    expect(await screen.findByText(/You do not have access to any mailbox yet/)).not.toBeNull()
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toEqual('Acme Mail')
+  })
+
   it('shows the log of an app at /apps/:name, and a person with only apps starts there', async () => {
     mockFetch((url) => {
       if (url.pathname === '/api/me') {

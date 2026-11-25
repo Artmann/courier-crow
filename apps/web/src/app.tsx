@@ -257,7 +257,7 @@ function Shell() {
   if (me.data === undefined) {
     if (me.isError) {
       return (
-        <StatePage>
+        <StatePage appName={appName}>
           <p className="text-sm" role="alert">
             {me.error.message}
           </p>
@@ -274,12 +274,12 @@ function Shell() {
       )
     }
 
-    return <ShellSkeleton />
+    return <ShellSkeleton appName={appName} />
   }
 
   if (me.data.mailboxes.length === 0 && (me.data.apps ?? []).length === 0) {
     return (
-      <StatePage>
+      <StatePage appName={appName}>
         <p className="text-sm" role="alert">
           You do not have access to any mailbox yet. Ask the owner to add you
           in mail.config.ts.
@@ -353,10 +353,12 @@ function mailboxPageOf(pathname: string): MailboxPage | undefined {
   return page === 'contacts' || page === 'snippets' ? page : undefined
 }
 
-function ShellSkeleton() {
+// appName: app.branding's name once /api/me has answered, Courier Crow
+// before.
+function ShellSkeleton({ appName }: { appName: string }) {
   return (
     <main className="p-4">
-      <h1 className="sr-only">Courier Crow</h1>
+      <h1 className="sr-only">{appName}</h1>
 
       <div
         aria-busy="true"
@@ -372,10 +374,10 @@ function ShellSkeleton() {
   )
 }
 
-function StatePage({ children }: { children: ReactNode }) {
+function StatePage({ appName, children }: { appName: string; children: ReactNode }) {
   return (
     <main className="flex flex-col items-start gap-3 p-6">
-      <h1 className="sr-only">Courier Crow</h1>
+      <h1 className="sr-only">{appName}</h1>
 
       {children}
     </main>

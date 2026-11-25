@@ -1,5 +1,9 @@
 import { Button } from '@couriercrow/ui'
+import { useQueryClient } from '@tanstack/react-query'
 import { Component, type ErrorInfo, type ReactNode } from 'react'
+
+import type { Me } from './api/types'
+import { appNameOf } from './branding/use-branding'
 
 type ErrorBoundaryProps = {
   children: ReactNode
@@ -29,23 +33,31 @@ export class ErrorBoundary extends Component<
       return this.props.children
     }
 
-    return (
-      <main className="flex flex-col items-start gap-3 p-6">
-        <h1 className="sr-only">Courier Crow</h1>
-
-        <p className="text-sm" role="alert">
-          Something went wrong. Reload the page.
-        </p>
-
-        <Button
-          onClick={() => {
-            window.location.reload()
-          }}
-          variant="outline"
-        >
-          Reload
-        </Button>
-      </main>
-    )
+    return <FailedPage />
   }
+}
+
+// Named after app.branding when /api/me answered before the failure,
+// Courier Crow otherwise.
+function FailedPage() {
+  const appName = appNameOf(useQueryClient().getQueryData<Me>(['me']))
+
+  return (
+    <main className="flex flex-col items-start gap-3 p-6">
+      <h1 className="sr-only">{appName}</h1>
+
+      <p className="text-sm" role="alert">
+        Something went wrong. Reload the page.
+      </p>
+
+      <Button
+        onClick={() => {
+          window.location.reload()
+        }}
+        variant="outline"
+      >
+        Reload
+      </Button>
+    </main>
+  )
 }
