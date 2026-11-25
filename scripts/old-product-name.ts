@@ -29,8 +29,9 @@ export const oldNameRules: ReadonlyArray<OldNameRule> = [
   { name: 'old local folder', pattern: /(?:^|[^\w.]|\\n)\.mailbox\b/ },
   {
     // wroteFirst is 'contact' or 'mailbox', "mailbox" in quotes in the
-    // designs, and the --mailbox flag of crow init: the domain word.
-    allow: /wroteFirst|'contact'|domain word|"mailbox" stays|[Ff]lag/,
+    // designs, and the --mailbox flag of crow init (its name in
+    // initFlagNames and its question): the domain word.
+    allow: /wroteFirst|'contact'|domain word|"mailbox" stays|\binitFlagNames = \[|^\s*flag: 'mailbox',$/,
     name: 'old resource name',
     pattern:
       /(['"])mailbox\1|\b(?:bucket|database|Worker|workerExists|findBucket|findDatabase|createBucket|createDatabase) mailbox\b|\/(?:buckets|scripts)\/mailbox\b/i

@@ -63,7 +63,8 @@ test('finds each way the old product was named', () => {
     "'dist\\n.mailbox\\n'",
     "expect(calls).toEqual(['workerExists mailbox'])",
     "'  + create database mailbox',",
-    'Set CLOUDFLARE_API_TOKEN before running mailbox.'
+    'Set CLOUDFLARE_API_TOKEN before running mailbox.',
+    "const workerName = 'mailbox' // behind a feature flag"
   ]
 
   expect(
@@ -84,7 +85,8 @@ test('finds each way the old product was named', () => {
     [13, 'old local folder'],
     [14, 'old resource name'],
     [15, 'old resource name'],
-    [16, 'old product name']
+    [16, 'old product name'],
+    [17, 'old resource name']
   ])
 })
 
@@ -101,7 +103,9 @@ test('leaves the domain word alone', () => {
     'the shared mailbox and its people',
     "reason: 'Mailbox is full'",
     "'  + add mailbox hello@acme.dev'",
-    "'  ~ restore mailbox billing@acme.dev'"
+    "'  ~ restore mailbox billing@acme.dev'",
+    "export const initFlagNames = ['domain', 'email', 'hostname', 'mailbox', 'name'] as const",
+    "    flag: 'mailbox',"
   ]
 
   expect(findOldNames('sample.ts', lines.join('\n'))).toEqual([])
