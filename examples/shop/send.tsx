@@ -1,8 +1,10 @@
-import { createMailClient } from '@couriercrow/client'
+// The /react entry takes React Email templates. An app that sends only html
+// and text imports from '@couriercrow/client' and needs no React.
+import { createMailClient } from '@couriercrow/client/react'
 
 import { Welcome } from './emails/welcome'
 
-// The three values crow deploy printed for this app.
+// The three values bunx couriercrow deploy printed for this app.
 const mail = createMailClient({
   clientId: process.env['COURIER_CROW_CLIENT_ID'],
   clientSecret: process.env['COURIER_CROW_CLIENT_SECRET'],

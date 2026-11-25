@@ -5,7 +5,9 @@
 // of workspace:*), checks what each tarball holds, installs the three
 // tarballs into an empty project and uses them there: crow --version, a type
 // check of a mail.config.ts and of a client call, and the client loaded by
-// Node. Nothing is published. CI runs it.
+// Node. In a second project with only the client installed, the client's
+// base entry is bundled for the browser without React Email. Nothing is
+// published. CI runs it.
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
@@ -221,6 +223,49 @@ async function useInstalled(packed: readonly Packed[], version: string, project:
   console.log('Node loads @couriercrow/client.')
 }
 
+const bareEntry = `import { createMailClient } from '@couriercrow/client'
+
+export const mail = createMailClient({
+  clientId: 'id',
+  clientSecret: 'secret',
+  url: 'https://mail.acme.dev'
+})
+`
+
+// An app with only the client installed, without React or React Email, can
+// bundle the base entry for the browser.
+async function bundleWithoutReactEmail(packed: readonly Packed[], project: string) {
+  const tarballOf = (name: string) =>
+    `file:${packed.find((one) => one.manifest['name'] === name)?.path ?? ''}`
+
+  await writeFile(
+    join(project, 'package.json'),
+    `${JSON.stringify(
+      {
+        dependencies: { '@couriercrow/client': tarballOf('@couriercrow/client') },
+        overrides: { '@couriercrow/core': tarballOf('@couriercrow/core') },
+        private: true,
+        type: 'module'
+      },
+      null,
+      2
+    )}\n`
+  )
+  await run(['bun', 'install'], project, { quiet: true })
+
+  for (const name of ['@react-email/render', 'react']) {
+    if (await Bun.file(join(project, 'node_modules', name, 'package.json')).exists()) {
+      throw new Error(`Installing @couriercrow/client alone installed ${name}.`)
+    }
+  }
+
+  await writeFile(join(project, 'entry.ts'), bareEntry)
+  await run(['bun', 'build', '--target', 'browser', '--outdir', 'out', 'entry.ts'], project, {
+    quiet: true
+  })
+  console.log('@couriercrow/client bundles for the browser in an app without React Email.')
+}
+
 async function main(): Promise<void> {
   const versions = Object.values(await readVersions(root))
   const version = versions[0] ?? ''
@@ -237,9 +282,11 @@ async function main(): Promise<void> {
   try {
     const tarballs = join(workspace, 'tarballs')
     const project = join(workspace, 'project')
+    const bare = join(workspace, 'bare')
 
     await mkdir(tarballs)
     await mkdir(project)
+    await mkdir(bare)
 
     // Core first: the client's declarations are built against core's.
     const packed: Packed[] = []
@@ -264,6 +311,7 @@ async function main(): Promise<void> {
     }
 
     await useInstalled(packed, version, project)
+    await bundleWithoutReactEmail(packed, bare)
     console.log('pack:check passed. Nothing was published.')
   } finally {
     await rm(workspace, { force: true, recursive: true })

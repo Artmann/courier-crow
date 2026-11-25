@@ -1,6 +1,6 @@
 # Example: shop
 
-A small app that sends a welcome mail through Courier Crow with `@couriercrow/client` and a React Email template.
+A small app that sends a welcome mail through Courier Crow with `@couriercrow/client/react` and a React Email template. An app that sends only `html` and `text` imports from `@couriercrow/client` and needs no React.
 
 1. Add the app to `mail.config.ts` and deploy:
 

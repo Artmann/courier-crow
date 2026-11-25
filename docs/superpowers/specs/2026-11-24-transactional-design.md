@@ -98,7 +98,7 @@ const result = await mail.send({
 
 - No Effect dependency. Plain `fetch`, works in Node, Bun, Workers and edge runtimes.
 - `createMailClient(options)` returns `{ send, getMessage }`.
-- `send` renders a React Email component with `@react-email/render` (optional peer dependency, imported only when `template` is given) to HTML and plain text, then posts to the API with the Access service-token headers.
+- `send` posts `html` and `text` to the API with the Access service-token headers. The base entry `@couriercrow/client` has no reference to React Email, so it bundles in any app. The entry `@couriercrow/client/react` has the same `createMailClient` and also takes a `template`, a React Email component it renders with `@react-email/render` (imported statically there; `@react-email/render` and `react` stay optional peer dependencies in the manifest, needed only by that entry).
 - Every request has a 90 second timeout, longer than the API's own bound for a send (30 seconds for the provider, 20 seconds for storing the bodies). Network failure and timeout return `{ state: 'failed', isOutcomeUncertain: true, notice }` without throwing, so the app can decide. Validation errors (bad address, missing key) throw `MailClientError` with the API's message.
 - The client never retries on its own.
 

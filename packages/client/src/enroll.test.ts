@@ -64,15 +64,11 @@ const enrollment = {
   to: 'kim@example.com'
 }
 
-function Welcome(props: { name: string }) {
-  return <p>Welcome, {props.name}</p>
-}
-
 const onboarding = {
   key: 'onboarding-kim',
   series: 'onboarding',
   steps: [
-    { after: '0 minutes', subject: 'Welcome', template: <Welcome name="Kim" /> },
+    { after: '0 minutes', html: '<p>Welcome, Kim</p>', subject: 'Welcome', text: 'Welcome, Kim' },
     { after: '3 days', html: '<p>Tips</p>', subject: 'Three tips', text: 'Tips' }
   ],
   to: 'kim@example.com'
@@ -96,11 +92,13 @@ test('enrols with every step rendered, and gives the enrolment', async () => {
     ['0 minutes', 'Welcome', 'Welcome, Kim'],
     ['3 days', 'Three tips', 'Tips']
   ])
-  expect(body.steps[0]?.html).toMatch(/<p>Welcome, (<!-- -->)?Kim<\/p>/)
   expect<unknown>(body).toEqual({
-    ...body,
     key: 'onboarding-kim',
     series: 'onboarding',
+    steps: [
+      { after: '0 minutes', html: '<p>Welcome, Kim</p>', subject: 'Welcome', text: 'Welcome, Kim' },
+      { after: '3 days', html: '<p>Tips</p>', subject: 'Three tips', text: 'Tips' }
+    ],
     to: 'kim@example.com'
   })
 })

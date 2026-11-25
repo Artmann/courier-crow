@@ -1,15 +1,18 @@
+// @couriercrow/client: send mail as html and text. For React Email templates,
+// import from @couriercrow/client/react instead.
 export { createMailClient, MailClientError } from './mail-client'
 export type {
   EnrollResult,
+  HtmlContent,
   MailClient,
   MailClientOptions,
   MailMessage,
+  MessageBase,
   SendResult,
   SeriesEnrollment,
   SeriesStep,
   StoredEnrollment,
   StoredEnrollmentStep,
   StoredMessage,
-  TemplateElement,
   UnknownOutcome
 } from './mail-client'

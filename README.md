@@ -389,10 +389,15 @@ The plan also shows `- delete unused credentials of <app>` for app tokens that n
 
 ### Send from the app
 
-Install the client in the app with `bun add @couriercrow/client` (or npm, pnpm or yarn); until it is on npm, link it as described under "From source". It uses plain `fetch`, so it runs in Node, Bun, Workers and edge runtimes. To send React Email templates, install `@react-email/render` and React in the app too.
+Install the client in the app with `bun add @couriercrow/client` (or npm, pnpm or yarn); until it is on npm, link it as described under "From source". It uses plain `fetch`, so it runs in Node, Bun, Workers and edge runtimes.
+
+The client has two entries:
+
+- `@couriercrow/client` takes `html` and `text`. It has no reference to React or React Email, so it bundles in any app.
+- `@couriercrow/client/react` has the same `createMailClient`, which also takes a React Email `template`. It imports `@react-email/render`, so install `@react-email/render` and `react` in the app to use it.
 
 ```ts
-import { createMailClient } from '@couriercrow/client'
+import { createMailClient } from '@couriercrow/client/react'
 import { ResetPassword } from './emails/reset-password'
 
 const mail = createMailClient({
@@ -412,7 +417,7 @@ const result = await mail.send({
 })
 ```
 
-Instead of `template`, pass `html` and `text`. Each message goes to one address. HTML and text are at most 500 KB each. `examples/shop` is a small working example.
+Instead of `template`, pass `html` and `text`; that is all the base entry takes. Each message goes to one address. HTML and text are at most 500 KB each. `examples/shop` is a small working example.
 
 **Idempotency keys.** Every message needs an `idempotencyKey`, unique within the app, for example the id of the thing the mail is about. Sending again with the same key never sends a second mail: a sent message gives the first result again, and a message that is being sent answers `This message is being sent. Try again in a moment.` A key used again for a different message is refused.
 
@@ -511,7 +516,7 @@ await mail.enroll({
 await mail.cancelEnrollment(`onboarding-${user.id}`)
 ```
 
-`after` is the time from the enrolment: minutes, hours or days, for example `'3 days'`. Steps go in order of time. A step takes `template` or `html` and `text`. The client renders every step when you call `enroll` and sends them all to Courier Crow, so **a step's content is fixed at enrolment**: it cannot use data that only exists later. To change it, cancel and enrol again with a new key.
+`after` is the time from the enrolment: minutes, hours or days, for example `'3 days'`. Steps go in order of time. A step takes `html` and `text`, or a `template` with `@couriercrow/client/react`. The client renders every step when you call `enroll` and sends them all to Courier Crow, so **a step's content is fixed at enrolment**: it cannot use data that only exists later. To change it, cancel and enrol again with a new key.
 
 `enroll` gives the enrolment: `{ id, key, series, state, steps, to, createdAt }`, with each step's `dueAt` and `state`. Enrolling again with the same key and content gives the same enrolment, so a retry is safe; the same key with other content is refused with `key "<key>" was already used for a different enrolment. Use a new key.` When Courier Crow does not answer, `enroll` and `cancelEnrollment` give `{ id: null, isOutcomeUncertain: true, notice, state: 'unknown' }` instead of throwing; doing it again with the same key is safe. `getEnrollment(key)` reads one back. Mistakes throw a `MailClientError` before anything is sent, with the same messages the API uses, for example `"3 weeks" is not a duration. Use minutes, hours or days, for example "3 days".`
 
@@ -650,7 +655,7 @@ The repository is a Bun workspace:
 - `apps/web`: the React web app.
 - `packages/ui`: shared React components.
 - `packages/cli` (`couriercrow`): the `crow` command (`init`, `doctor`, `plan`, `deploy`, `purge`, `rotate-app-secret`, `set-secret`, `credentials show`), with the built app in `bundle/` and `defineMail` re-exported.
-- `packages/client` (`@couriercrow/client`): the library apps send transactional mail and series with. No Effect, plain `fetch`.
+- `packages/client` (`@couriercrow/client`): the library apps send transactional mail and series with. No Effect, plain `fetch`. Two entries: `.` (html and text, no React) and `./react` (React Email templates too).
 - `examples/shop`: a small app that sends a React Email template with the client. It is type-checked with the rest, not run.
 - `examples/github-action`: a workflow that plans and deploys a config repository.
 - `scripts/`: the check for the old product name, the version script and `pack:check`.

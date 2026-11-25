@@ -32,15 +32,13 @@ export interface MailClientOptions {
   url?: string | undefined
 }
 
-// A React element, as far as the client needs to know one. Typed by shape so
-// apps without React need no React types.
-export interface TemplateElement {
-  key: unknown
-  props: unknown
-  type: unknown
+// The body of a message or a series step, as the API takes it.
+export interface HtmlContent {
+  html: string
+  text: string
 }
 
-interface MessageBase {
+export interface MessageBase {
   // Send again although the first send may have gone out. Only for a key
   // whose earlier send ended uncertain.
   allowDuplicate?: boolean
@@ -50,13 +48,15 @@ interface MessageBase {
   idempotencyKey: string
   replyTo?: string
   subject: string
-  // Shown in the log. Defaults to the template's component name.
+  // Shown in the log. Defaults to the template's component name with
+  // @couriercrow/client/react, else to "unnamed".
   templateName?: string
   to: string
 }
 
-export type MailMessage = MessageBase &
-  ({ html: string; text: string } | { template: TemplateElement })
+// A message with its body. `Content` is html and text here; the React entry
+// adds templates.
+export type MailMessage<Content = HtmlContent> = MessageBase & Content
 
 export type SendResult =
   | { id: string; state: 'sent' }
@@ -87,17 +87,14 @@ export interface StoredMessage {
 
 // One mail of a series. after is the time from the enrolment: '0 minutes',
 // '12 hours', '3 days'. Steps go in order of time.
-export type SeriesStep = { after: string; subject: string } & (
-  | { html: string; text: string }
-  | { template: TemplateElement }
-)
+export type SeriesStep<Content = HtmlContent> = { after: string; subject: string } & Content
 
-export interface SeriesEnrollment {
+export interface SeriesEnrollment<Content = HtmlContent> {
   // Unique per enrolment, for example `onboarding-${user.id}`. Enrolling
   // again with the same key and content gives the same enrolment.
   key: string
   series: string
-  steps: readonly SeriesStep[]
+  steps: readonly SeriesStep<Content>[]
   to: string
 }
 
@@ -135,13 +132,22 @@ export interface UnknownOutcome {
 
 export type EnrollResult = StoredEnrollment | UnknownOutcome
 
-export interface MailClient {
+export interface MailClient<Content = HtmlContent> {
   cancelEnrollment: (key: string) => Promise<EnrollResult>
-  enroll: (enrollment: SeriesEnrollment) => Promise<EnrollResult>
+  enroll: (enrollment: SeriesEnrollment<Content>) => Promise<EnrollResult>
   getEnrollment: (key: string) => Promise<StoredEnrollment>
   getMessage: (id: string) => Promise<StoredMessage>
-  send: (message: MailMessage) => Promise<SendResult>
+  send: (message: MailMessage<Content>) => Promise<SendResult>
 }
+
+// Turns the content of a message or a step into html and text, and the
+// name of its template when it has one.
+export type RenderContent<Content> = (
+  content: Content
+) => Promise<HtmlContent & { templateName?: string }>
+
+const htmlAndText: RenderContent<HtmlContent> = (content) =>
+  Promise.resolve({ html: content.html, text: content.text })
 
 // Longer than the API takes for a send at most (the provider's 30 seconds
 // plus 20 seconds for the stored bodies plus the database), so a slow send is
@@ -152,8 +158,6 @@ const missingSettingsMessage =
   'Set COURIER_CROW_URL, COURIER_CROW_CLIENT_ID and COURIER_CROW_CLIENT_SECRET for this app. Run bunx couriercrow deploy to get them.'
 const credentialsMessage =
   "Courier Crow rejected this app's credentials. Check COURIER_CROW_CLIENT_ID and COURIER_CROW_CLIENT_SECRET, or run bunx couriercrow rotate-app-secret <name>."
-const rendererMissingMessage =
-  'Install @react-email/render to send React templates, or pass html and text.'
 
 // What an unknown outcome means, for each kind of request.
 const sendUncertainty = 'The message may or may not have been sent.'
@@ -269,7 +273,9 @@ function isEnrollmentAnswer(value: unknown): value is StoredEnrollment {
 }
 
 // The same checks as the API's, so a mistake shows before anything is sent.
-function findEnrollmentProblem(enrollment: SeriesEnrollment): string | undefined {
+function findEnrollmentProblem<Content>(
+  enrollment: SeriesEnrollment<Content>
+): string | undefined {
   const key = enrollment.key.trim()
   const series = enrollment.series.trim()
 
@@ -292,49 +298,17 @@ function findEnrollmentProblem(enrollment: SeriesEnrollment): string | undefined
   return findStepsProblem(enrollment.steps)
 }
 
-function templateNameOf(template: TemplateElement): string {
-  const type = template.type
-
-  if (typeof type === 'function') {
-    const named = type as { displayName?: unknown; name?: unknown }
-    const name =
-      typeof named.displayName === 'string' && named.displayName !== ''
-        ? named.displayName
-        : named.name
-
-    return typeof name === 'string' && name !== '' ? name : 'unnamed'
-  }
-
-  return 'unnamed'
-}
-
-type Renderer = typeof import('@react-email/render')
-
-// The renderer is an optional peer dependency, loaded only for a template.
-// `load` is for tests.
-export async function renderTemplate(
-  template: TemplateElement,
-  load: () => Promise<Pick<Renderer, 'render'>> = () =>
-    import('@react-email/render')
-): Promise<{ html: string; text: string }> {
-  let render: Renderer['render']
-
-  try {
-    ;({ render } = await load())
-  } catch {
-    throw new MailClientError(rendererMissingMessage)
-  }
-
-  // A React element by shape; the renderer takes it as one.
-  const node = template as Parameters<typeof render>[0]
-
-  return {
-    html: await render(node),
-    text: await render(node, { plainText: true })
-  }
-}
-
+// A client that takes html and text.
 export function createMailClient(options: MailClientOptions): MailClient {
+  return createMailClientWith(options, htmlAndText)
+}
+
+// A client whose messages and steps hold `Content`, made into html and text
+// by `render`. The React entry passes one that renders templates.
+export function createMailClientWith<Content>(
+  options: MailClientOptions,
+  render: RenderContent<Content>
+): MailClient<Content> {
   const { clientId, clientSecret, url } = options
 
   if (
@@ -473,10 +447,7 @@ export function createMailClient(options: MailClientOptions): MailClient {
       // Every step is rendered now: what is sent later is fixed here.
       const steps = await Promise.all(
         enrollment.steps.map(async (step) => {
-          const content =
-            'template' in step
-              ? await renderTemplate(step.template)
-              : { html: step.html, text: step.text }
+          const content = await render(step)
 
           return { after: step.after, html: content.html, subject: step.subject, text: content.text }
         })
@@ -528,13 +499,8 @@ export function createMailClient(options: MailClientOptions): MailClient {
     },
 
     send: async (message) => {
-      const content =
-        'template' in message
-          ? await renderTemplate(message.template)
-          : { html: message.html, text: message.text }
-      const templateName =
-        message.templateName ??
-        ('template' in message ? templateNameOf(message.template) : 'unnamed')
+      const content = await render(message)
+      const templateName = message.templateName ?? content.templateName ?? 'unnamed'
 
       const answer = await request('POST', '/api/transactional/messages', {
         ...(message.allowDuplicate === undefined

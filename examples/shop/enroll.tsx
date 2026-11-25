@@ -1,10 +1,11 @@
-import { createMailClient } from '@couriercrow/client'
+import { createMailClient } from '@couriercrow/client/react'
 
 import { Welcome } from './emails/welcome'
 
-// The three values crow deploy printed for this app. The app needs
-// series: { from, postalAddress } in mail.config.ts, and the deployment
-// needs RESEND_API_KEY (crow set-secret RESEND_API_KEY).
+// The three values bunx couriercrow deploy printed for this app. The app
+// needs series: { from, postalAddress } in mail.config.ts, and the
+// deployment needs RESEND_API_KEY (bunx couriercrow set-secret
+// RESEND_API_KEY).
 const mail = createMailClient({
   clientId: process.env['COURIER_CROW_CLIENT_ID'],
   clientSecret: process.env['COURIER_CROW_CLIENT_SECRET'],

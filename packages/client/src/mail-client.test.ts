@@ -299,29 +299,13 @@ test('COURIER_CROW_URL must be https and the address of the app only', () => {
   }
 })
 
-function Welcome({ name }: { name: string }) {
-  return (
-    <html lang="en">
-      <body>
-        <h1>Welcome, {name}</h1>
-        <p>Thanks for signing up.</p>
-      </body>
-    </html>
-  )
-}
-
-test('a React template is sent as HTML and plain text, named after the component', async () => {
+test('a message without a templateName is logged as unnamed', async () => {
   const { fetch, requests } = fakeFetch([json(sent)])
-  const mail = createMailClient({ ...options, fetch })
-  const { html: _html, text: _text, templateName: _name, ...rest } = message
+  const { templateName: _name, ...rest } = message
 
-  await mail.send({ ...rest, template: <Welcome name="Kim" /> })
+  await createMailClient({ ...options, fetch }).send(rest)
 
-  const body = requests[0]?.body as { html: string; templateName: string; text: string }
-
-  expect(body.html).toContain('<h1>Welcome, <!-- -->Kim</h1>')
-  expect(body.text).toEqual('WELCOME, KIM\n\nThanks for signing up.')
-  expect(body.templateName).toEqual('Welcome')
+  expect(requests[0]?.body).toEqual({ ...rest, templateName: 'unnamed' })
 })
 
 test('reads one message of the app', async () => {
