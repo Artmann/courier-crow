@@ -55,6 +55,17 @@ export function doctorLines(checks: readonly Check[]): string[] {
   ]
 }
 
+// What deploy stops with: the failed lines, then the token steps when one
+// of them asks for a token, as doctor prints them.
+export function failedLines(checks: readonly Check[]): string[] {
+  const failed = checks.filter((check) => check.mark === 'fail')
+
+  return [
+    ...failed.map(formatCheck),
+    ...(failed.some((check) => check.tokenSteps === true) ? ['', ...tokenSteps] : [])
+  ]
+}
+
 // Whether the config loads and the app bundle is there.
 export function configCheck(loaded: Result.Result<MailConfig, ConfigError>): Check {
   return Result.isSuccess(loaded) ? pass('mail.config.ts is valid') : fail(loaded.failure.message)

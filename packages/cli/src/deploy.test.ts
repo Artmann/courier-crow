@@ -33,6 +33,7 @@ import {
 } from './deploy-world'
 import type { World } from './deploy-world'
 import { MailboxApiError } from './mailbox-api'
+import { tokenSteps } from './permissions'
 import { buildPlan, missingPermissionMessage } from './plan'
 import { WranglerError } from './wrangler'
 
@@ -142,13 +143,27 @@ test('stops with the lines of crow doctor before any change when a check fails',
     new DeployBlocked({
       message: [
         '✗ Account > D1 > Edit is missing. Edit the token under My Profile > API Tokens and add it.',
-        '✗ No sign-in method is set up in Zero Trust, so nobody could sign in to the app. Open https://one.dash.cloudflare.com/ and add One-time PIN.'
+        '✗ No sign-in method is set up in Zero Trust, so nobody could sign in to the app. Open https://one.dash.cloudflare.com/ and add One-time PIN.',
+        // The fix of the first line is the token: the steps doctor prints.
+        '',
+        ...tokenSteps
       ].join('\n')
     })
   )
   expect(calls.includes('version')).toEqual(false)
   expect(calls.some((call) => /^(create|delete|set|update|enable|onboard)/.test(call))).toEqual(
     false
+  )
+})
+
+test('a failed check whose fix is not the token stops without the token steps', async () => {
+  const { run } = setup({ cloudflare: { identityProviders: 0 } })
+
+  expect(await Effect.runPromise(Effect.flip(run()))).toEqual(
+    new DeployBlocked({
+      message:
+        '✗ No sign-in method is set up in Zero Trust, so nobody could sign in to the app. Open https://one.dash.cloudflare.com/ and add One-time PIN.'
+    })
   )
 })
 

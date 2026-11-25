@@ -29,7 +29,7 @@ import {
   prepareApp,
   setPeoplePolicy
 } from './cloudflare/first-run'
-import { accountChecks, formatCheck, hasFailed } from './doctor'
+import { accountChecks, failedLines, formatCheck, hasFailed } from './doctor'
 import { MailboxApi, MailboxApiError } from './mailbox-api'
 import {
   buildPlan,
@@ -263,12 +263,7 @@ export function deploy(
       const checks = yield* accountChecks(config, { forDeploy: true })
 
       if (hasFailed(checks)) {
-        return yield* new DeployBlocked({
-          message: checks
-            .filter((check) => check.mark === 'fail')
-            .map(formatCheck)
-            .join('\n')
-        })
+        return yield* new DeployBlocked({ message: failedLines(checks).join('\n') })
       }
 
       for (const check of checks.filter((candidate) => candidate.mark === 'unknown')) {
