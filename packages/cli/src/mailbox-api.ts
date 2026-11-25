@@ -15,7 +15,7 @@ import { credentialsPath } from './product'
 // For deploy credentials a run cannot use or make: CI has them from its
 // secrets, and only a deploy from a terminal makes new ones.
 export const ciCredentialsMessage =
-  'Deploy credentials are missing or no longer valid. Run crow deploy once from a terminal, then copy the values with crow credentials show into your CI secrets.'
+  'Deploy credentials are missing or no longer valid. Run bunx couriercrow deploy once from a terminal, then copy the values with bunx couriercrow credentials show into your CI secrets.'
 
 export class MailboxApiError extends Schema.TaggedError<MailboxApiError>()(
   'MailboxApiError',

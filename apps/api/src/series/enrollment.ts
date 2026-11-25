@@ -14,7 +14,7 @@ export function notSetUpMessage(app: string): string {
 }
 
 export const missingSecretMessage =
-  'Series are not set up yet: RESEND_API_KEY is missing. Run crow set-secret RESEND_API_KEY.'
+  'Series are not set up yet: RESEND_API_KEY is missing. Run bunx couriercrow set-secret RESEND_API_KEY.'
 
 export const enrollmentGone =
   'This app has no enrolment with that key. Check the key.'
@@ -138,7 +138,7 @@ export function stepNotice(step: StepRow, to: string): string | null {
   // A used-up quota never fails a step: series pause until it renews.
   switch (step.failureReason) {
     case missingKeyReason:
-      return `RESEND_API_KEY is missing, so this mail was not sent. Run crow set-secret RESEND_API_KEY.`
+      return `RESEND_API_KEY is missing, so this mail was not sent. Run bunx couriercrow set-secret RESEND_API_KEY.`
     case rateLimitReason:
       return `Resend was limiting how fast this account can send, ${tried}. ${goesOn}`
     default:

@@ -158,7 +158,7 @@ test('refuses series without a provider, an app without series, and a missing ke
     {
       body: {
         message:
-          "Series need a mail provider that allows them. Add series: { provider: 'resend' } to mail.config.ts, deploy, and run crow set-secret RESEND_API_KEY."
+          "Series need a mail provider that allows them. Add series: { provider: 'resend' } to mail.config.ts, deploy, and run bunx couriercrow set-secret RESEND_API_KEY."
       },
       status: 422
     },
@@ -172,7 +172,7 @@ test('refuses series without a provider, an app without series, and a missing ke
     {
       body: {
         message:
-          'Series are not set up yet: RESEND_API_KEY is missing. Run crow set-secret RESEND_API_KEY.'
+          'Series are not set up yet: RESEND_API_KEY is missing. Run bunx couriercrow set-secret RESEND_API_KEY.'
       },
       status: 422
     }
@@ -185,7 +185,7 @@ test('credentials no app uses are refused with the not-in-use message', async ()
   const refused = {
     body: {
       message:
-        'These credentials are not in use. The app was removed from mail.config.ts, or its secret was rotated. Use the latest credentials from crow deploy or crow rotate-app-secret.'
+        'These credentials are not in use. The app was removed from mail.config.ts, or its secret was rotated. Use the latest credentials from bunx couriercrow deploy or bunx couriercrow rotate-app-secret.'
     },
     status: 403
   }

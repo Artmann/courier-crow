@@ -172,7 +172,7 @@ test('--skip-checks skips the checks and says so', async () => {
 
   expect({ applied: result.applied, warnings: result.warnings }).toEqual({
     applied: true,
-    warnings: ['Skipped the checks. Run crow doctor to see them.']
+    warnings: ['Skipped the checks. Run bunx couriercrow doctor to see them.']
   })
   expect(calls.slice(0, 1)).toEqual(['version'])
 })

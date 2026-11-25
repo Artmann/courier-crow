@@ -10,16 +10,18 @@ You list your domains, mailboxes, people and apps in one file, `mail.config.ts`,
 mkdir my-mail && cd my-mail
 bunx couriercrow init   # writes package.json, mail.config.ts, .gitignore and .env.example
 bun install
-bunx crow doctor        # checks the token, its permissions, the plan, Zero Trust and your domains
-bunx crow plan          # shows what deploy would change
-bunx crow deploy
+bun run doctor          # checks the token, its permissions, the plan, Zero Trust and your domains
+bun run plan            # shows what deploy would change
+bun run deploy
 ```
+
+The package installs a short command, `crow`, next to `couriercrow`. This README writes commands as `bunx couriercrow <command>` or as the package scripts (`bun run doctor`, `bun run plan`, `bun run deploy`), because `bunx crow` in a folder where Courier Crow is not installed downloads and runs an unrelated npm package named `crow`.
 
 ## Project status
 
 Courier Crow is built and tested locally and in CI. It has never been deployed to a real Cloudflare account yet, so parts of it rest on Cloudflare's and Resend's documentation only. The open questions are listed in `docs/superpowers/specs/2026-11-23-mailbox-design.md`, under "Open questions for the Cloudflare spike".
 
-**The packages are not on npm yet.** `bunx couriercrow init` and `bun add couriercrow` start working once `couriercrow`, `@couriercrow/client` and `@couriercrow/core` are published. Until then, use the steps under "From source", which work today; everything after setup (`crow doctor`, `crow plan`, `crow deploy`) is the same.
+**The packages are not on npm yet.** `bunx couriercrow init` and `bun add couriercrow` start working once `couriercrow`, `@couriercrow/client` and `@couriercrow/core` are published. Until then, use the steps under "From source", which work today; everything after setup (`bun run doctor`, `bun run plan`, `bun run deploy`) is the same.
 
 ## What you need before you start
 
@@ -82,7 +84,7 @@ bun install
 
 `crow init` asks for a domain, a mailbox on it, the app's hostname (`mail.<domain>` when you press Enter), your name and your email. Without a terminal, pass them as `--domain`, `--mailbox`, `--hostname`, `--name` and `--email`. It writes four files and never overwrites one:
 
-- `package.json`, with `couriercrow` as a dependency and the scripts `plan` and `deploy`;
+- `package.json`, with `couriercrow` as a dependency and the scripts `doctor`, `plan` and `deploy`;
 - `mail.config.ts`, a commented config with your answers;
 - `.gitignore`, which keeps `node_modules`, the deploy credentials (`.courier-crow/`) and your token (`.env`) out of git;
 - `.env.example`, the two Cloudflare variables.
@@ -105,12 +107,12 @@ Exporting the two variables in your shell works too.
 ### 3. Check the setup
 
 ```bash
-bunx crow doctor
+bun run doctor   # or: bunx couriercrow doctor
 ```
 
 Doctor changes nothing. It prints one line per check, `✓` for a pass, `✗` for a problem it knows about with what to do about it, `?` for something it could not tell (Cloudflare did not answer, or answered in a way doctor does not recognise) with what to check by hand, `!` for something to look at and `-` for what it could not check yet: Bun, the two variables, `mail.config.ts`, the app bundle, the token, each permission of the token (one harmless read per area), the Workers Paid plan, Zero Trust and a sign-in method, each domain (a zone in this account, mail set up elsewhere), the app's hostname, the version of the deployed app and `RESEND_API_KEY` when an app has series. It exits with 1 when a line is `✗`; a `?` line never does. Reading the plan needs the permission `Account > Billing > Read`, and Cloudflare documents no answer that proves an account is on the Free plan, so the plan line is a `✓` or a `?`, never a `✗`.
 
-`crow deploy` runs the same Cloudflare checks first and stops, before it changes anything, with the `✗` lines. It prints the `?` lines as warnings and goes on. `crow deploy --skip-checks` leaves the checks out and says `Skipped the checks. Run crow doctor to see them.`
+`crow deploy` runs the same Cloudflare checks first and stops, before it changes anything, with the `✗` lines. It prints the `?` lines as warnings and goes on. `crow deploy --skip-checks` leaves the checks out and says `Skipped the checks. Run bunx couriercrow doctor to see them.`
 
 ### 4. Write mail.config.ts
 
@@ -180,7 +182,7 @@ mkdir my-mail && cd my-mail
 git init
 bun ../courier-crow/packages/cli/bin/crow.js init
 bun link --save couriercrow
-bunx crow --version
+bunx couriercrow --version
 ```
 
 - `bun run build` builds the web app, the API Worker and the bundle that `deploy` uploads (`packages/cli/bundle`). `bun run build` in `packages/core` writes the type declarations editors read. Run both again after you pull changes.
@@ -192,7 +194,7 @@ bunx crow --version
 ### See the plan
 
 ```bash
-bunx crow plan
+bun run plan   # or: bunx couriercrow plan
 ```
 
 `plan` reads your config, your Cloudflare account and the running app, and prints what `deploy` would change. Nothing is changed. Lines start with:
@@ -208,7 +210,7 @@ The CLI looks for `mail.config.ts` in the current folder. Pass `--config <path>`
 ### Deploy
 
 ```bash
-bunx crow deploy
+bun run deploy   # or: bunx couriercrow deploy
 ```
 
 Deploy shows the plan, asks `Apply these changes? (yes/no)` and applies it. `--yes` skips the question; without a terminal it is required. Every step can be run again after a failure: steps that are done are found and skipped.
@@ -286,7 +288,7 @@ A mailbox you remove from the config is archived: its mail stays and its people 
 
 ## Changing things
 
-Edit `mail.config.ts`, run `bunx crow plan` to check, then `bunx crow deploy`.
+Edit `mail.config.ts`, run `bun run plan` to check, then `bun run deploy`.
 
 - Add a mailbox: add it under its domain with its people.
 - Add a person: add them under `people` and to the mailboxes they should read. Deploy adds their email to the Access policy.
@@ -294,15 +296,15 @@ Edit `mail.config.ts`, run `bunx crow plan` to check, then `bunx crow deploy`.
 - Add a domain: add the zone to Cloudflare first, then add the domain and its mailboxes to the config. Deploy sets up receiving and sending for it.
 - Remove a mailbox: remove it from the config. It is archived, never deleted. Its mail stays readable for its people. Put it back in the config to restore it.
 - Remove a domain: it stops receiving mail (the catch-all rule is removed) and its mailboxes are archived with their mail.
-- A domain that already has mail set up elsewhere: if it has MX records or Email Routing rules that Courier Crow did not create, plan and deploy stop and list them. Run `bunx crow deploy --take-over` to replace exactly the records and rules the plan shows; it stops if new ones appear while you confirm. Mail from the old provider is not imported.
-- Move to a new hostname: change `app.hostname` and run `bunx crow deploy --take-over`. Deploy sets up Access and the Worker on the new hostname, gives every app new credentials (`~ apps get new credentials (the app moves to <hostname>)`), and then removes what Courier Crow made for the old hostname: its Access application, its deploy service token and the `courier-crow app <name> <old hostname>` tokens. The plan lists each of them with a `-` line first. Access applications and tokens without Courier Crow's names are never touched. If a move stops halfway, the next `bunx crow deploy` finishes it: once the app answers at the new hostname, deploy also plans to remove the deploy and app tokens and the `Courier Crow` Access applications that are named for another hostname, with the same `-` lines. `--take-over` also replaces a Worker named `courier-crow` that is not a Courier Crow app.
+- A domain that already has mail set up elsewhere: if it has MX records or Email Routing rules that Courier Crow did not create, plan and deploy stop and list them. Run `bunx couriercrow deploy --take-over` to replace exactly the records and rules the plan shows; it stops if new ones appear while you confirm. Mail from the old provider is not imported.
+- Move to a new hostname: change `app.hostname` and run `bunx couriercrow deploy --take-over`. Deploy sets up Access and the Worker on the new hostname, gives every app new credentials (`~ apps get new credentials (the app moves to <hostname>)`), and then removes what Courier Crow made for the old hostname: its Access application, its deploy service token and the `courier-crow app <name> <old hostname>` tokens. The plan lists each of them with a `-` line first. Access applications and tokens without Courier Crow's names are never touched. If a move stops halfway, the next `bunx couriercrow deploy` finishes it: once the app answers at the new hostname, deploy also plans to remove the deploy and app tokens and the `Courier Crow` Access applications that are named for another hostname, with the same `-` lines. `--take-over` also replaces a Worker named `courier-crow` that is not a Courier Crow app.
 
 ## Upgrading
 
 ```bash
 bun update couriercrow
-bunx crow plan
-bunx crow deploy
+bun run plan
+bun run deploy
 ```
 
 `bun update` installs the new version of the command line, with the new app inside it. Read `CHANGELOG.md` for what changed. When the app changed, the plan shows `+ deploy the Courier Crow app to <hostname>`.
@@ -323,19 +325,19 @@ The same config can be deployed from your laptop and from CI. CI has no `.courie
 2. Print them, once, and copy them into your CI's secrets:
 
    ```bash
-   bunx crow credentials show
+   bunx couriercrow credentials show
    ```
 
    It asks you to type `show` first, and it refuses to run without a terminal.
 3. Add `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` as secrets too, and commit `bun.lock` so CI installs the same versions.
-4. `examples/github-action/deploy.yml` is a GitHub Actions workflow that runs `crow plan` on pull requests and `crow deploy --yes` on pushes to `main`. Copy it to `.github/workflows/` in your config repository.
+4. `examples/github-action/deploy.yml` is a GitHub Actions workflow that runs `bun run plan` on pull requests and `bun run deploy --yes` on pushes to `main`. Copy it to `.github/workflows/` in your config repository.
 
-A run without a terminal never prints a secret and never makes new deploy credentials. When the credentials are missing or no longer valid, it stops before changing anything with `Deploy credentials are missing or no longer valid. Run crow deploy once from a terminal, then copy the values with crow credentials show into your CI secrets.` A new app gets its credentials from the next deploy you run in a terminal.
+A run without a terminal never prints a secret and never makes new deploy credentials. When the credentials are missing or no longer valid, it stops before changing anything with `Deploy credentials are missing or no longer valid. Run bunx couriercrow deploy once from a terminal, then copy the values with bunx couriercrow credentials show into your CI secrets.` A new app gets its credentials from the next deploy you run in a terminal.
 
 ## Deleting mail
 
 ```bash
-bunx crow purge hello@acme.dev
+bunx couriercrow purge hello@acme.dev
 ```
 
 Purge deletes an archived mailbox and all its mail for good: every message, attachment and draft, the stored files, and the mailbox itself. It cannot be undone. It works only on an archived mailbox (remove it from the config and deploy first), only in a terminal, and only after you type the address again. A large mailbox is deleted in parts and purge shows the progress. If purge stops halfway, run it again: it goes on where it stopped. While a purge is not finished, the mailbox cannot be restored. Deploy never deletes mail.
@@ -379,9 +381,9 @@ App shop can now send mail. Store these in the app's environment. The secret is 
   COURIER_CROW_CLIENT_SECRET=…
 ```
 
-Put the three values in the app's environment. The CLI does not store the secret anywhere. If a deploy stops before the app got its token, the next deploy deletes the unused token, creates a new one, says `App shop got new credentials because the previous deploy did not finish.` and prints the values. If it fails with `Could not save the credentials of shop. ...`, run deploy again; if that prints no credentials for shop, run `bunx crow rotate-app-secret shop`.
+Put the three values in the app's environment. The CLI does not store the secret anywhere. If a deploy stops before the app got its token, the next deploy deletes the unused token, creates a new one, says `App shop got new credentials because the previous deploy did not finish.` and prints the values. If it fails with `Could not save the credentials of shop. ...`, run deploy again; if that prints no credentials for shop, run `bunx couriercrow rotate-app-secret shop`.
 
-Deploy prints the secret only in a terminal. Without one, for example in CI, it gives the app no token and says `App shop needs credentials. Run crow deploy from a terminal to create and see them.`; the rest of the deploy still runs. So add a new app with a deploy from your terminal.
+Deploy prints the secret only in a terminal. Without one, for example in CI, it gives the app no token and says `App shop needs credentials. Run bunx couriercrow deploy from a terminal to create and see them.`; the rest of the deploy still runs. So add a new app with a deploy from your terminal.
 
 The plan also shows `- delete unused credentials of <app>` for app tokens that no app uses any more (for example after a rotate whose clean-up failed), and `~ move shop to <domain>` when an app's domain changes; deploy cleans up and moves them. When `app.hostname` changes, the new Access application lets no app token through, so the plan shows `~ give shop new credentials (the app moved to <hostname>)` for each app, and deploy prints the new values: update each app's environment.
 
@@ -452,7 +454,7 @@ Removing an app from the config deletes its token, so it can no longer send. Its
 ### Rotate a secret
 
 ```bash
-bunx crow rotate-app-secret shop
+bunx couriercrow rotate-app-secret shop
 ```
 
 It asks `Rotate the secret of shop? The current secret stops working at once. (yes/no)`, then creates a new token, switches the app to it, prints the new values and then deletes the old token. Update the app's environment right away. It needs a terminal. If it says `Could not save the new secret of shop. The current secret still works. ...`, nothing changed for the app. If it says `Could not confirm that the new credentials of shop were saved. ...`, Courier Crow did not answer, so the app may already need the new secret, which was not printed: if the app can no longer send, run the rotate again. If only deleting the old token fails, it says so, the old secret no longer sends, and the next deploy cleans it up.
@@ -487,10 +489,10 @@ A series is a few mails that go out over days to one person, for example a welco
 4. Store the key once:
 
    ```bash
-   bunx crow set-secret RESEND_API_KEY
+   bunx couriercrow set-secret RESEND_API_KEY
    ```
 
-   It asks for the value without showing it, or reads it from stdin when you pipe it in (`bunx crow set-secret RESEND_API_KEY < key.txt`). It runs `wrangler secret put` against the deployed Worker and passes the value on wrangler's stdin only: it is never printed, logged or written to disk. Deploy the app first. Until the key is set, deploy ends with `Series for shop will not send until you run crow set-secret RESEND_API_KEY.` and enrolling is refused with `Series are not set up yet: RESEND_API_KEY is missing. Run crow set-secret RESEND_API_KEY.`
+   It asks for the value without showing it, or reads it from stdin when you pipe it in (`bunx couriercrow set-secret RESEND_API_KEY < key.txt`). It runs `wrangler secret put` against the deployed Worker and passes the value on wrangler's stdin only: it is never printed, logged or written to disk. Deploy the app first. Until the key is set, deploy ends with `Series for shop will not send until you run bunx couriercrow set-secret RESEND_API_KEY.` and enrolling is refused with `Series are not set up yet: RESEND_API_KEY is missing. Run bunx couriercrow set-secret RESEND_API_KEY.`
 
 ### Enrol and cancel
 
@@ -517,7 +519,7 @@ await mail.cancelEnrollment(`onboarding-${user.id}`)
 
 ### What recipients see
 
-Steps go out every 5 minutes: a step is at most about 5 minutes late. The steps of one enrolment go out in order, one per run, so a step that is held back holds the later ones too. A step more than 7 days late (after a long outage) is skipped with `too late to send`; a later step still goes out on its own time. Time series spend paused (no key, a refused key, a used-up quota, a 429 that Courier Crow cannot read) does not count toward the 7 days: a step due during the pause is late only from the moment the pause ended, and a step due before it is late by the time before the pause plus the time since. So a step that was already more than 7 days late when the pause began is still skipped. A missing-key pause ends on the first run after `crow set-secret RESEND_API_KEY`; the others end with the first mail that goes out. Any pause also ends at the start of a run when no active enrolment has a step left to send. While series are paused, the app's Series tab says `Series are paused: <reason>. Nothing is lost; steps go out when this is fixed.` Every mail has a footer with your postal address and an `Unsubscribe` link, and the headers `List-Unsubscribe` (the page and an `unsubscribe+…@acme.dev` address) and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`, so mail programs show their own unsubscribe button.
+Steps go out every 5 minutes: a step is at most about 5 minutes late. The steps of one enrolment go out in order, one per run, so a step that is held back holds the later ones too. A step more than 7 days late (after a long outage) is skipped with `too late to send`; a later step still goes out on its own time. Time series spend paused (no key, a refused key, a used-up quota, a 429 that Courier Crow cannot read) does not count toward the 7 days: a step due during the pause is late only from the moment the pause ended, and a step due before it is late by the time before the pause plus the time since. So a step that was already more than 7 days late when the pause began is still skipped. A missing-key pause ends on the first run after `bunx couriercrow set-secret RESEND_API_KEY`; the others end with the first mail that goes out. Any pause also ends at the start of a run when no active enrolment has a step left to send. While series are paused, the app's Series tab says `Series are paused: <reason>. Nothing is lost; steps go out when this is fixed.` Every mail has a footer with your postal address and an `Unsubscribe` link, and the headers `List-Unsubscribe` (the page and an `unsubscribe+…@acme.dev` address) and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`, so mail programs show their own unsubscribe button.
 
 The link opens a small page on `mail.acme.dev/u/…` that asks `Unsubscribe kim@example.com from shop mail?` with one button. After the button, or a one-click unsubscribe from the mail program, or a mail to the unsubscribe address, it says `You are unsubscribed. You will still get mail about your account.` An unsubscribe stops every series of that app for that address. It does not stop transactional mail: a password reset still arrives. Enrolling an address that unsubscribed is accepted, but the enrolment is `unsubscribed` and nothing is sent, so your app does not need to know.
 
@@ -604,16 +606,16 @@ When a mailbox has written to 20 or more new addresses today (UTC), compose show
 | `The couriercrow package is incomplete (missing <path>). ...` | Reinstall it with `bun add couriercrow`. |
 | `Courier Crow needs Bun 1.4.0 or newer. You have <version>. Run bun upgrade.` | Run `bun upgrade`. |
 | `Courier Crow's command line needs Bun. ...` | Install Bun from https://bun.sh and run the command with `bunx`. |
-| `Cloudflare Zero Trust is not set up for this account. ...` | Open the Zero Trust dashboard, choose a team name (the free plan is enough), then run `crow doctor` again. |
+| `Cloudflare Zero Trust is not set up for this account. ...` | Open the Zero Trust dashboard, choose a team name (the free plan is enough), then run `bunx couriercrow doctor` again. |
 | `No sign-in method is set up in Zero Trust, ...` | Add One-time PIN under Zero Trust > Integrations > Identity providers. |
 | `mail.acme.dev is not under a domain in this Cloudflare account. ...` | Add the domain of the hostname to Cloudflare, or change `app.hostname`. |
-| `Deploy credentials are missing or no longer valid. ...` | A run without a terminal (CI) cannot make deploy credentials. Deploy once from a terminal, then copy the values with `crow credentials show` into your CI secrets. |
-| `App shop needs credentials. Run crow deploy from a terminal to create and see them.` | Run deploy in a terminal; it prints the app's values once. |
+| `Deploy credentials are missing or no longer valid. ...` | A run without a terminal (CI) cannot make deploy credentials. Deploy once from a terminal, then copy the values with `bunx couriercrow credentials show` into your CI secrets. |
+| `App shop needs credentials. Run bunx couriercrow deploy from a terminal to create and see them.` | Run deploy in a terminal; it prints the app's values once. |
 | `Set both COURIER_CROW_DEPLOY_CLIENT_ID and COURIER_CROW_DEPLOY_CLIENT_SECRET, or neither: ...` | Set the missing one, or remove the other. |
 | `mail.config.ts already exists here. Nothing was changed.` | `crow init` only starts a new folder. Edit the config you have. |
 | A config message such as `people.chris needs an email and a name.` | Fix the entry it names. Each line names one entry. |
-| `Series need a mail provider that allows them. ...` | Add `series: { provider: 'resend' }` to the config, deploy, and run `crow set-secret RESEND_API_KEY`. |
-| `Series for shop will not send until you run crow set-secret RESEND_API_KEY.` | Run `bunx crow set-secret RESEND_API_KEY` and paste the Resend key. |
+| `Series need a mail provider that allows them. ...` | Add `series: { provider: 'resend' }` to the config, deploy, and run `bunx couriercrow set-secret RESEND_API_KEY`. |
+| `Series for shop will not send until you run bunx couriercrow set-secret RESEND_API_KEY.` | Run `bunx couriercrow set-secret RESEND_API_KEY` and paste the Resend key. |
 | `shop is not set up for series. ...` | Add `series: { from, postalAddress }` to the app and deploy. |
 | `The Courier Crow app is not deployed yet, so it has nowhere to keep the key. ...` | Run deploy first, then set-secret. |
 | A series step `failed` with Resend's message, for example that the domain is not verified | Fix it in Resend. The failed step is not sent again; later steps go out. |
@@ -633,7 +635,7 @@ When a mailbox has written to 20 or more new addresses today (UTC), compose show
 - Unsubscribe links appear in your Cloudflare Workers logs. A link can only unsubscribe its own address.
 - Series: after you change `app.hostname`, the unsubscribe links in mail already sent point to the old hostname and stop working. Unsubscribing by mail (the `unsubscribe+…` address in the `List-Unsubscribe` header) still works.
 - Series: Resend's answers, an Access bypass application on a path, and `wrangler secret put` against the deployed Worker are not checked against the real services yet. They are on the spike list.
-- SPF, DKIM and DMARC show "Not checked" until `AUTHENTICATION_HOST` is set in the Worker config (`apps/api/wrangler.jsonc`), which needs a value only the spike can tell. After editing that file, run `bun run build` in this repository, then `bunx crow deploy`: deploy uploads the built bundle, not the file.
+- SPF, DKIM and DMARC show "Not checked" until `AUTHENTICATION_HOST` is set in the Worker config (`apps/api/wrangler.jsonc`), which needs a value only the spike can tell. After editing that file, run `bun run build` in this repository, then `bunx couriercrow deploy`: deploy uploads the built bundle, not the file.
 - One Courier Crow app per Cloudflare account, deployed by one person at a time.
 - The packages are not published to npm yet; set up from source as above until they are.
 - The token link preselects seven of the ten permissions: Cloudflare documents no link key for Access: Service Tokens, Email Routing Rules and Email Sending. Add those by hand.

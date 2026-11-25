@@ -87,7 +87,7 @@ test('reads the value from stdin when it is piped', async () => {
 })
 
 test.each([
-  ['no value', '   ', 'No value was given, so nothing was changed. Paste the key when asked, or pipe it in: crow set-secret RESEND_API_KEY < key.txt'],
+  ['no value', '   ', 'No value was given, so nothing was changed. Paste the key when asked, or pipe it in: bunx couriercrow set-secret RESEND_API_KEY < key.txt'],
   ['a value on two lines', 're_one\nre_two', 'The value must be one line, so nothing was changed. Check what you pasted and try again.'],
   ['a value that is too long', 'x'.repeat(10_001), 'That value is too long for an API key, so nothing was changed. Check what you pasted and try again.']
 ])('refuses %s and changes nothing', async (_situation, value, message) => {
@@ -107,7 +107,7 @@ test('refuses before asking when the app is not deployed', async () => {
     _tag: 'Failure',
     failure: new SetSecretRefused({
       message:
-        'The Courier Crow app is not deployed yet, so it has nowhere to keep the key. Run crow deploy first, then run crow set-secret RESEND_API_KEY again.'
+        'The Courier Crow app is not deployed yet, so it has nowhere to keep the key. Run bunx couriercrow deploy first, then run bunx couriercrow set-secret RESEND_API_KEY again.'
     })
   } as never)
   expect(lines).toEqual([])

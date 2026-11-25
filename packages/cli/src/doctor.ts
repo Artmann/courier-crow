@@ -43,7 +43,7 @@ export function hasFailed(checks: readonly Check[]): boolean {
 }
 
 export const doctorFailedMessage =
-  'Some checks failed. Fix what the ✗ lines say, then run crow doctor again.'
+  'Some checks failed. Fix what the ✗ lines say, then run bunx couriercrow doctor again.'
 
 // What crow doctor prints: a line per check, then how to create a token
 // when a line asks for one.
@@ -227,7 +227,7 @@ function zeroTrustChecks() {
       return [
         team.failure.kind === 'notFound'
           ? fail(
-              `Cloudflare Zero Trust is not set up for this account. Open ${zeroTrustLink}, choose a team name (the free plan is enough), then run crow doctor again.`
+              `Cloudflare Zero Trust is not set up for this account. Open ${zeroTrustLink}, choose a team name (the free plan is enough), then run bunx couriercrow doctor again.`
             )
           : couldNotCheck('Zero Trust', team.failure)
       ]
@@ -265,7 +265,7 @@ function domainChecks(config: MailConfig) {
       } else if (setup.success.zoneId === null) {
         checks.push(
           fail(
-            `${domain} is not a zone in this Cloudflare account. Add it to Cloudflare and point its nameservers there, then run crow doctor again.`
+            `${domain} is not a zone in this Cloudflare account. Add it to Cloudflare and point its nameservers there, then run bunx couriercrow doctor again.`
           )
         )
       } else if (!setup.success.catchAllPointsToWorker && hasExistingSetup(setup.success)) {
@@ -318,13 +318,13 @@ function appChecks(config: MailConfig, appVersion: string | undefined) {
         unknown(`Could not read the version of the app at ${hostname}: ${running.failure.message}`)
       )
     } else if (Option.isNone(running.success)) {
-      checks.push(skip('The app is not deployed yet. crow deploy deploys it.'))
+      checks.push(skip('The app is not deployed yet. bunx couriercrow deploy deploys it.'))
     } else if (appVersion !== undefined && running.success.value === appVersion) {
       checks.push(pass(`The app at ${hostname} runs this version (${appVersion})`))
     } else if (appVersion !== undefined) {
       checks.push(
         warn(
-          `The app at ${hostname} runs ${printable(running.success.value)}; this command line has ${appVersion}. crow deploy updates it.`
+          `The app at ${hostname} runs ${printable(running.success.value)}; this command line has ${appVersion}. bunx couriercrow deploy updates it.`
         )
       )
     }
@@ -339,11 +339,15 @@ function appChecks(config: MailConfig, appVersion: string | undefined) {
       } else if (Option.isSome(key.success) && key.success.value) {
         checks.push(pass('RESEND_API_KEY is set'))
       } else {
-        checks.push(warn('Series will not send until you run crow set-secret RESEND_API_KEY.'))
+        checks.push(
+          warn('Series will not send until you run bunx couriercrow set-secret RESEND_API_KEY.')
+        )
       }
     } else if (hasSeries) {
       checks.push(
-        skip('RESEND_API_KEY was not checked: after the first deploy, run crow set-secret RESEND_API_KEY.')
+        skip(
+          'RESEND_API_KEY was not checked: after the first deploy, run bunx couriercrow set-secret RESEND_API_KEY.'
+        )
       )
     }
 

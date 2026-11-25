@@ -1086,7 +1086,7 @@ test('shows a mailbox that is being purged and plans nothing for it', async () =
 
   expect(result.plan.mail).toEqual([])
   expect(calls.find((line) => line.startsWith('acme.dev'))).toEqual(
-    'acme.dev\n  ! old@acme.dev is being purged. Run crow purge old@acme.dev again to finish.'
+    'acme.dev\n  ! old@acme.dev is being purged. Run bunx couriercrow purge old@acme.dev again to finish.'
   )
   expect(calls.some((line) => line.startsWith('applyChanges'))).toEqual(false)
 })
@@ -1108,7 +1108,7 @@ test('blocks a deploy before any change when a mailbox in the config is being pu
   expect(error).toEqual(
     new DeployBlocked({
       message:
-        'hello@acme.dev is in mail.config.ts but is being purged. Finish the purge with crow purge hello@acme.dev, or remove it from the config.'
+        'hello@acme.dev is in mail.config.ts but is being purged. Finish the purge with bunx couriercrow purge hello@acme.dev, or remove it from the config.'
     })
   )
   expect(

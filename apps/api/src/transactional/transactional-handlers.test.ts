@@ -696,7 +696,7 @@ test('a service token that no app uses is refused everywhere with the app-remove
   const refused = {
     body: {
       message:
-        'These credentials are not in use. The app was removed from mail.config.ts, or its secret was rotated. Use the latest credentials from crow deploy or crow rotate-app-secret.'
+        'These credentials are not in use. The app was removed from mail.config.ts, or its secret was rotated. Use the latest credentials from bunx couriercrow deploy or bunx couriercrow rotate-app-secret.'
     },
     status: 403
   }
@@ -726,7 +726,7 @@ test('an app whose row is gone while it calls cannot send', async () => {
   expect(await send(welcome, { _tag: 'SendingApp', name: 'gone' })).toEqual({
     body: {
       message:
-        'These credentials are not in use. The app was removed from mail.config.ts, or its secret was rotated. Use the latest credentials from crow deploy or crow rotate-app-secret.'
+        'These credentials are not in use. The app was removed from mail.config.ts, or its secret was rotated. Use the latest credentials from bunx couriercrow deploy or bunx couriercrow rotate-app-secret.'
     },
     status: 403
   })

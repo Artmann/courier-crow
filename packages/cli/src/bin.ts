@@ -65,13 +65,13 @@ export const configNeedsPath =
   '--config needs a path, for example --config ./mail.config.ts'
 
 export const purgeNeedsAddress =
-  'purge needs the address of an archived mailbox, for example: crow purge hello@acme.dev'
+  'purge needs the address of an archived mailbox, for example: bunx couriercrow purge hello@acme.dev'
 
 export const rotateNeedsName =
-  'rotate-app-secret needs the name of an app in mail.config.ts, for example: crow rotate-app-secret shop'
+  'rotate-app-secret needs the name of an app in mail.config.ts, for example: bunx couriercrow rotate-app-secret shop'
 
 export const setSecretNeedsName =
-  'set-secret takes the name of the secret, and only RESEND_API_KEY for now: crow set-secret RESEND_API_KEY. It asks for the value, or reads it from stdin.'
+  'set-secret takes the name of the secret, and only RESEND_API_KEY for now: bunx couriercrow set-secret RESEND_API_KEY. It asks for the value, or reads it from stdin.'
 
 export type Command =
   | { _tag: 'CredentialsShow'; configPath: string }

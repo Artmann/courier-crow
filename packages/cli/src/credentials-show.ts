@@ -11,7 +11,7 @@ import { Terminal } from './terminal'
 // and only after the person types "show".
 
 export const credentialsShowNeedsTerminalMessage =
-  'crow credentials show prints secrets, so it runs only in a terminal.'
+  'bunx couriercrow credentials show prints secrets, so it runs only in a terminal.'
 
 export function showCredentials(directory: string) {
   return Effect.gen(function* () {
@@ -28,7 +28,7 @@ export function showCredentials(directory: string) {
 
     if (Option.isNone(stored)) {
       return yield* new DeployFailed({
-        message: `There are no deploy credentials in ${credentialsPath}. Run crow deploy from a terminal first.`
+        message: `There are no deploy credentials in ${credentialsPath}. Run bunx couriercrow deploy from a terminal first.`
       })
     }
 

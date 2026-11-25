@@ -59,6 +59,7 @@ const packageJson = `{
   "type": "module",
   "scripts": {
     "deploy": "crow deploy",
+    "doctor": "crow doctor",
     "plan": "crow plan"
   },
   "dependencies": {
@@ -127,9 +128,11 @@ const nextSteps = [
   '  1. Install the command line: bun install',
   ...tokenSteps.map((line, index) => (index === 0 ? `  2. ${line}` : `     ${line}`)),
   '  3. Copy .env.example to .env and fill in CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.',
-  '  4. Check the setup: bunx crow doctor',
-  '  5. See what deploy would change: bunx crow plan',
-  '  6. Deploy: bunx crow deploy'
+  '  4. Check the setup: bun run doctor',
+  '  5. See what deploy would change: bun run plan',
+  '  6. Deploy: bun run deploy',
+  '',
+  'The package scripts run the crow command installed in this folder. Elsewhere, type bunx couriercrow <command>.'
 ]
 
 test('with every flag, writes the four files and prints the next steps', async () => {
@@ -224,7 +227,7 @@ test('without a terminal, needs every flag', async () => {
     expect.objectContaining({
       failure: new InitRefused({
         message:
-          'Run crow init in a terminal, or pass --hostname, --domain, --mailbox, --name and --email.'
+          'Run bunx couriercrow init in a terminal, or pass --hostname, --domain, --mailbox, --name and --email.'
       })
     })
   )
@@ -246,7 +249,7 @@ test('keeps files that exist and says what to add to them', async () => {
   })
   expect(lines.slice(0, 3)).toEqual([
     'Created mail.config.ts and .env.example.',
-    'package.json exists already and was left as it is. Add the command line to it: bun add couriercrow',
+    'package.json exists already and was left as it is. Add the command line to it with bun add couriercrow, and the scripts "doctor": "crow doctor", "plan": "crow plan" and "deploy": "crow deploy".',
     '.gitignore exists already and was left as it is. Make sure it lists node_modules, .courier-crow and .env.'
   ])
 })
@@ -258,7 +261,7 @@ test('refuses answers that do not make a valid config and writes nothing', async
     expect.objectContaining({
       failure: new InitRefused({
         message:
-          'app.hostname cannot be the same as a mail domain (acme.dev). Use a subdomain such as mail.acme.dev.\nNothing was changed. Run crow init again.'
+          'app.hostname cannot be the same as a mail domain (acme.dev). Use a subdomain such as mail.acme.dev.\nNothing was changed. Run bunx couriercrow init again.'
       })
     })
   )
@@ -271,7 +274,7 @@ test('refuses an empty answer and writes nothing', async () => {
   expect(await result).toEqual(
     expect.objectContaining({
       failure: new InitRefused({
-        message: 'crow init needs a domain to receive mail for. Nothing was changed. Run it again.'
+        message: 'crow init needs a domain to receive mail for. Nothing was changed. Run bunx couriercrow init again.'
       })
     })
   )

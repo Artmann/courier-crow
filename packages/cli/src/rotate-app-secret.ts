@@ -28,13 +28,13 @@ export function rotateAppSecret(name: string, hostname: string) {
 
     if (Option.isNone(state)) {
       return yield* new MailboxApiError({
-        message: `The Courier Crow app at ${hostname} did not answer. Run crow deploy first.`
+        message: `The Courier Crow app at ${hostname} did not answer. Run bunx couriercrow deploy first.`
       })
     }
 
     if (!state.value.apps.some((app) => app.name === name)) {
       return yield* new RotateRefused({
-        message: `There is no app named ${printable(name)} in the deployed app. Add it to apps in mail.config.ts and run crow deploy.`
+        message: `There is no app named ${printable(name)} in the deployed app. Add it to apps in mail.config.ts and run bunx couriercrow deploy.`
       })
     }
 

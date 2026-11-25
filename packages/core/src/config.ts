@@ -129,7 +129,7 @@ const exampleSeries = "{ from: 'hello', postalAddress: 'Acme, 1 Main St, Dublin'
 const maxPostalAddressLength = 300
 
 export const seriesProviderMessage =
-  "Series need a mail provider that allows them. Add series: { provider: 'resend' } to mail.config.ts, deploy, and run crow set-secret RESEND_API_KEY."
+  "Series need a mail provider that allows them. Add series: { provider: 'resend' } to mail.config.ts, deploy, and run bunx couriercrow set-secret RESEND_API_KEY."
 
 export function postalAddressMessage(app: string): string {
   return `Series for ${app} need a postalAddress. It is shown in the footer of every mail.`

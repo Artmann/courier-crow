@@ -58,7 +58,7 @@ test('a first deploy without a terminal stops before it changes anything', async
 
   expect(error).toEqual(new DeployFailed({ message: ciCredentialsMessage }))
   expect(ciCredentialsMessage).toEqual(
-    'Deploy credentials are missing or no longer valid. Run crow deploy once from a terminal, then copy the values with crow credentials show into your CI secrets.'
+    'Deploy credentials are missing or no longer valid. Run bunx couriercrow deploy once from a terminal, then copy the values with bunx couriercrow credentials show into your CI secrets.'
   )
   expect(calls.some((call) => /^(create|delete|update|set|enable|onboard)/.test(call))).toEqual(
     false
@@ -105,7 +105,7 @@ test('from CI: deploys with the credentials from the environment, and prints no 
   expect(result.applied).toEqual(true)
   expect(result.warnings).toEqual([appNeedsTerminalMessage('shop')])
   expect(appNeedsTerminalMessage('shop')).toEqual(
-    'App shop needs credentials. Run crow deploy from a terminal to create and see them.'
+    'App shop needs credentials. Run bunx couriercrow deploy from a terminal to create and see them.'
   )
   expect(calls.filter((call) => call.startsWith('createServiceToken'))).toEqual([])
   expect(output.includes('secret-')).toEqual(false)
@@ -180,7 +180,7 @@ test('credentials show refuses without a terminal, and without credentials', asy
     expect.objectContaining({ failure: new DeployFailed({ message: credentialsShowNeedsTerminalMessage }) })
   )
   expect(credentialsShowNeedsTerminalMessage).toEqual(
-    'crow credentials show prints secrets, so it runs only in a terminal.'
+    'bunx couriercrow credentials show prints secrets, so it runs only in a terminal.'
   )
   expect(piped.lines).toEqual([])
 
@@ -190,7 +190,7 @@ test('credentials show refuses without a terminal, and without credentials', asy
     expect.objectContaining({
       failure: new DeployFailed({
         message:
-          'There are no deploy credentials in .courier-crow/credentials.json. Run crow deploy from a terminal first.'
+          'There are no deploy credentials in .courier-crow/credentials.json. Run bunx couriercrow deploy from a terminal first.'
       })
     })
   )

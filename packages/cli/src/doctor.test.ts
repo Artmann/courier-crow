@@ -174,7 +174,7 @@ test('the running app that cannot be read is unknown', async () => {
 
 test('Zero Trust that is not set up, and one without a sign-in method', async () => {
   expect((await lines({ accessOrganization: false })).slice(12, 13)).toEqual([
-    '✗ Cloudflare Zero Trust is not set up for this account. Open https://one.dash.cloudflare.com/, choose a team name (the free plan is enough), then run crow doctor again.'
+    '✗ Cloudflare Zero Trust is not set up for this account. Open https://one.dash.cloudflare.com/, choose a team name (the free plan is enough), then run bunx couriercrow doctor again.'
   ])
   expect((await lines({ identityProviders: 0 })).slice(12, 14)).toEqual([
     '✓ Zero Trust is set up (acme.cloudflareaccess.com)',
@@ -200,7 +200,7 @@ test('a domain that is not a zone, and one with mail set up elsewhere', async ()
       16
     )
   ).toEqual([
-    '✗ acme.dev is not a zone in this Cloudflare account. Add it to Cloudflare and point its nameservers there, then run crow doctor again.',
+    '✗ acme.dev is not a zone in this Cloudflare account. Add it to Cloudflare and point its nameservers there, then run bunx couriercrow doctor again.',
     '✗ mail.acme.dev is not under a domain in this Cloudflare account. Add acme.dev to Cloudflare first, or change app.hostname.'
   ])
   expect(
@@ -212,10 +212,10 @@ test('a domain that is not a zone, and one with mail set up elsewhere', async ()
 
 test('the version of the deployed app', async () => {
   expect((await lines({}, { version: Option.none() })).at(-1)).toEqual(
-    '- The app is not deployed yet. crow deploy deploys it.'
+    '- The app is not deployed yet. bunx couriercrow deploy deploys it.'
   )
   expect((await lines({}, { version: Option.some('0.0.9-old') })).at(-1)).toEqual(
-    '! The app at mail.acme.dev runs 0.0.9-old; this command line has 0.1.0-abc. crow deploy updates it.'
+    '! The app at mail.acme.dev runs 0.0.9-old; this command line has 0.1.0-abc. bunx couriercrow deploy updates it.'
   )
 })
 
@@ -238,7 +238,7 @@ test('RESEND_API_KEY when an app has series', async () => {
 
   expect(
     (await lines({}, { state, version: Option.some('0.1.0-abc') }, { config: withSeries })).at(-1)
-  ).toEqual('! Series will not send until you run crow set-secret RESEND_API_KEY.')
+  ).toEqual('! Series will not send until you run bunx couriercrow set-secret RESEND_API_KEY.')
   expect(
     (
       await lines(

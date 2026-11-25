@@ -123,7 +123,7 @@ test('parses set-secret with the one secret it takes', () => {
   expect(parseArguments(['set-secret', 'OTHER_KEY'])).toEqual(expected)
   expect(parseArguments(['set-secret', 'RESEND_API_KEY', 're_value'])).toEqual(expected)
   expect(setSecretNeedsName).toEqual(
-    'set-secret takes the name of the secret, and only RESEND_API_KEY for now: crow set-secret RESEND_API_KEY. It asks for the value, or reads it from stdin.'
+    'set-secret takes the name of the secret, and only RESEND_API_KEY for now: bunx couriercrow set-secret RESEND_API_KEY. It asks for the value, or reads it from stdin.'
   )
 })
 

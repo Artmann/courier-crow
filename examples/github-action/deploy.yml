@@ -6,10 +6,10 @@
 # Actions):
 #
 #   CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN   as in your .env
-#   COURIER_CROW_DEPLOY_CLIENT_ID,                printed by crow credentials
-#   COURIER_CROW_DEPLOY_CLIENT_SECRET             show on your machine
+#   COURIER_CROW_DEPLOY_CLIENT_ID,                printed by bunx couriercrow
+#   COURIER_CROW_DEPLOY_CLIENT_SECRET             credentials show on your machine
 #
-# Run crow deploy once from a terminal first: only a deploy in a terminal
+# Run bunx couriercrow deploy once from a terminal first: only a deploy in a terminal
 # creates deploy credentials, and only there are new app secrets printed.
 name: Courier Crow
 
@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
-      - run: bunx crow plan
+      - run: bun run plan
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -46,7 +46,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
-      - run: bunx crow deploy --yes
+      - run: bun run deploy --yes
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

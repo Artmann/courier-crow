@@ -141,11 +141,11 @@ const result = await mail.send({
 | Key reused with different content | `idempotencyKey "<key>" was already used for a different message. Use a new key for a new message.` |
 | Uncertain outcome on retry | `This message may already have been sent. Pass allowDuplicate to send it again.` |
 | Caller is a person or the deploy client | `Only apps declared in mail.config.ts can send through this endpoint.` |
-| App removed, a rotated-away secret, or any service token that is neither the deploy command's nor an app's (403 on every endpoint) | `These credentials are not in use. The app was removed from mail.config.ts, or its secret was rotated. Use the latest credentials from crow deploy or crow rotate-app-secret.` |
+| App removed, a rotated-away secret, or any service token that is neither the deploy command's nor an app's (403 on every endpoint) | `These credentials are not in use. The app was removed from mail.config.ts, or its secret was rotated. Use the latest credentials from bunx couriercrow deploy or bunx couriercrow rotate-app-secret.` |
 | Viewer without access | `You cannot view the log of shop. Ask the owner to add you to its viewers in mail.config.ts.` |
 | Body too large | `The message is too large (<n> KB of HTML). Keep each of HTML and text under 500 KB.` |
 | Client cannot reach the app | `Could not reach Courier Crow at <url>. The message may or may not have been sent.` |
-| Client credentials rejected | `Courier Crow rejected this app's credentials. Check COURIER_CROW_CLIENT_ID and COURIER_CROW_CLIENT_SECRET, or run crow rotate-app-secret <name>.` |
+| Client credentials rejected | `Courier Crow rejected this app's credentials. Check COURIER_CROW_CLIENT_ID and COURIER_CROW_CLIENT_SECRET, or run bunx couriercrow rotate-app-secret <name>.` |
 
 ## Verification
 
@@ -162,7 +162,7 @@ const result = await mail.send({
 - When saving an app's client id fails, deploy reads the state again and prints the credentials if the save did land: a lost answer otherwise left the app on a token whose secret was never shown.
 - Rotate adds the new token before it removes the old one and deletes the old token last, as a warning on failure: a failure at any step left the app without a working secret.
 - Rotate says `Could not confirm that the new credentials of <app> were saved. ...` when neither the save nor the check answered, and keeps `The current secret still works.` for a definite failure: the old message could be false.
-- Deploy's message for a lost save names the app: `Could not save the credentials of <app>. Run deploy again. If it prints no credentials for <app>, run crow rotate-app-secret <app>.`
+- Deploy's message for a lost save names the app: `Could not save the credentials of <app>. Run deploy again. If it prints no credentials for <app>, run bunx couriercrow rotate-app-secret <app>.`
 - The daily jobs run each in its own error boundary and the run fails at the end: one failed job skipped the rest.
 - The client returns an uncertain result when reading the answer fails, and throws for a 2xx that is not Courier Crow's JSON: it threw on a network failure.
 - Outcome writes are bound to their claim (`queued_at`), for app mail and for mailbox mail: a stalled attempt could overwrite a later one.

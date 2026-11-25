@@ -35,7 +35,7 @@ const withSeries: MailConfig = await Effect.runPromise(
 
 const unsubscribeDomain = `${hostname}/u/*`
 const secretWarning =
-  'Series for shop will not send until you run crow set-secret RESEND_API_KEY.'
+  'Series for shop will not send until you run bunx couriercrow set-secret RESEND_API_KEY.'
 
 let directory = ''
 let bundleDirectory = ''

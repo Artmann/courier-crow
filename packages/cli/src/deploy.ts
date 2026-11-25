@@ -55,10 +55,10 @@ export const needsYesMessage =
 
 export const nothingChangedMessage = 'Nothing was changed.'
 
-export const skippedChecksMessage = 'Skipped the checks. Run crow doctor to see them.'
+export const skippedChecksMessage = 'Skipped the checks. Run bunx couriercrow doctor to see them.'
 
 export function seriesKeyMissingMessage(app: string): string {
-  return `Series for ${app} will not send until you run crow set-secret RESEND_API_KEY.`
+  return `Series for ${app} will not send until you run bunx couriercrow set-secret RESEND_API_KEY.`
 }
 
 export const unsubscribeApplicationRemovedMessage =

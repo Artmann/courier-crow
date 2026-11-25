@@ -49,9 +49,9 @@ Nothing in this slice publishes to npm or renames the GitHub repository. Those a
 mkdir my-mail && cd my-mail
 bunx couriercrow init          # writes package.json, mail.config.ts, .gitignore, .env.example
 bun install
-crow doctor                    # checks token, permissions, domain, plan, Zero Trust
-crow plan
-crow deploy
+bun run doctor                 # checks token, permissions, domain, plan, Zero Trust
+bun run plan
+bun run deploy
 ```
 
 ## Design
@@ -84,9 +84,9 @@ Read-only. Checks, in order, and prints one line per check with a mark, what was
 ### Deploy credentials for CI
 - `readCredentials` first looks at `COURIER_CROW_DEPLOY_CLIENT_ID` and `COURIER_CROW_DEPLOY_CLIENT_SECRET`; if both are set they win over the file.
 - `crow credentials show` prints the two values from the local file, once, after a typed confirmation in a terminal (refuses when not a terminal), so they can be copied into a CI secret store.
-- When deploy has to create new credentials in a non-interactive run it does not print the secret into the log: it fails with `Deploy credentials are missing or no longer valid. Run crow deploy once from a terminal, then copy the values with crow credentials show into your CI secrets.`
-- New app credentials are never printed in a non-interactive run either; the same rule and a matching message apply (`App <name> needs credentials. Run crow deploy from a terminal to create and see them.`), and the rest of the deploy still completes.
-- `examples/github-action/deploy.yml`: a workflow that runs `crow plan` on pull requests and `crow deploy --yes` on pushes to main, with the four secrets.
+- When deploy has to create new credentials in a non-interactive run it does not print the secret into the log: it fails with `Deploy credentials are missing or no longer valid. Run bunx couriercrow deploy once from a terminal, then copy the values with bunx couriercrow credentials show into your CI secrets.`
+- New app credentials are never printed in a non-interactive run either; the same rule and a matching message apply (`App <name> needs credentials. Run bunx couriercrow deploy from a terminal to create and see them.`), and the rest of the deploy still completes.
+- `examples/github-action/deploy.yml`: a workflow that runs `bun run plan` on pull requests and `bun run deploy --yes` on pushes to main, with the four secrets.
 
 ### Branding
 `app.branding?: { accentColor?: string (a hex colour); name?: string (at most 40 characters) }`. Deploy passes it to the Worker as variables; `GET /api/me` returns it; the web app uses the name in the title, the header and the unread-count title, and the colour as its accent in light and dark themes. Defaults: `Courier Crow` and the current accent. A colour with too little contrast against the background in either theme is refused at validation with a message.
@@ -96,14 +96,14 @@ Read-only. Checks, in order, and prints one line per check with a mark, what was
 | Situation | Message |
 |---|---|
 | `init` in a folder that has a config | `mail.config.ts already exists here. Nothing was changed.` |
-| `init` without a terminal and without flags | `Run crow init in a terminal, or pass --hostname, --domain, --mailbox, --name and --email.` |
+| `init` without a terminal and without flags | `Run bunx couriercrow init in a terminal, or pass --hostname, --domain, --mailbox, --name and --email.` |
 | Bun too old | `Courier Crow needs Bun <version> or newer. You have <version>. Run bun upgrade.` |
 | Run with Node | `Courier Crow's command line needs Bun. Install it from https://bun.sh, then run bunx couriercrow.` |
-| Doctor: no Zero Trust | `Cloudflare Zero Trust is not set up for this account. Open <link>, choose a team name (the free plan is enough), then run crow doctor again.` |
+| Doctor: no Zero Trust | `Cloudflare Zero Trust is not set up for this account. Open <link>, choose a team name (the free plan is enough), then run bunx couriercrow doctor again.` |
 | Doctor: no sign-in method | `No sign-in method is set up in Zero Trust, so nobody could sign in to the app. Open <link> and add One-time PIN.` |
 | Doctor: hostname not under a zone | `mail.acme.dev is not under a domain in this Cloudflare account. Add acme.dev to Cloudflare first, or change app.hostname.` |
 | Migration file changed | `0001_initial.sql is released and must not change. Add a new migration file.` |
-| CI without credentials | `Deploy credentials are missing or no longer valid. Run crow deploy once from a terminal, then copy the values with crow credentials show into your CI secrets.` |
+| CI without credentials | `Deploy credentials are missing or no longer valid. Run bunx couriercrow deploy once from a terminal, then copy the values with bunx couriercrow credentials show into your CI secrets.` |
 | Bad accent colour | `app.branding.accentColor "#fff" is hard to read on a light background. Pick a darker colour.` (and the matching text for dark) |
 
 ## Later work, not in this slice
@@ -122,8 +122,8 @@ Read-only. Checks, in order, and prints one line per check with a mark, what was
 
 - The token link carries only the seven permissions whose keys Cloudflare documents, and the list is printed with it: a user-token link drops unknown keys without a word (spike question 31).
 - Doctor reads the plan through the account's subscriptions, which needs Billing Read; without it the plan line is a warning, not a failure (spike question 34).
-- Every check has three results: pass, fail (positively known to be wrong) and unknown (`?`: an HTTP or decode problem, or an answer it does not recognise). Unknown says what could not be checked and why, and never blocks doctor or deploy. The plan check passes on Workers Paid and is otherwise unknown (`Could not tell whether this account is on Workers Paid. Courier Crow needs it. Check under Workers & Pages > Plans.`): Cloudflare documents no marker of Workers Free. `crow deploy --skip-checks` skips the checks and prints `Skipped the checks. Run crow doctor to see them.`
+- Every check has three results: pass, fail (positively known to be wrong) and unknown (`?`: an HTTP or decode problem, or an answer it does not recognise). Unknown says what could not be checked and why, and never blocks doctor or deploy. The plan check passes on Workers Paid and is otherwise unknown (`Could not tell whether this account is on Workers Paid. Courier Crow needs it. Check under Workers & Pages > Plans.`): Cloudflare documents no marker of Workers Free. `crow deploy --skip-checks` skips the checks and prints `Skipped the checks. Run bunx couriercrow doctor to see them.`
 - Core and the client ship built JavaScript and declarations; in the repository every tool reads the sources through a `source` export condition, because `bun pm pack` ignores `publishConfig`. `bun run version:set` also updates `bun.lock`, because `bun pm pack` takes the version of a workspace dependency from there.
 - `deploy` decides whether the deploy credentials can be reused before it creates anything, so a run without a terminal changes nothing when it must stop.
 - The branding is part of the app version deploy compares, so a change to it alone deploys the Worker again.
-- The next steps say `bunx crow …`: after `bun install` the command is in `node_modules/.bin`, not on the PATH.
+- What a person is told to type is `bunx couriercrow <command>` or a package script (`bun run doctor`, `bun run plan`, `bun run deploy`; `init` writes all three). `bunx crow` with a space after it appears nowhere: where Courier Crow is not installed, bunx would download and run an unrelated npm package named `crow`. A test in `scripts/` fails on it. The `crow` binary stays as a convenience.

@@ -68,7 +68,7 @@ const message = {
 const sent = { id: 'message-1', isOutcomeUncertain: false, notice: null, state: 'sent' }
 
 const credentialsMessage =
-  "Courier Crow rejected this app's credentials. Check COURIER_CROW_CLIENT_ID and COURIER_CROW_CLIENT_SECRET, or run crow rotate-app-secret <name>."
+  "Courier Crow rejected this app's credentials. Check COURIER_CROW_CLIENT_ID and COURIER_CROW_CLIENT_SECRET, or run bunx couriercrow rotate-app-secret <name>."
 
 test('sends with the service token headers and gives the result', async () => {
   const { fetch, requests } = fakeFetch([json(sent)])
@@ -264,7 +264,7 @@ test('a redirect or an Access refusal means the credentials are wrong', async ()
 
 test('a client without its settings cannot be made', () => {
   const missing = new MailClientError(
-    'Set COURIER_CROW_URL, COURIER_CROW_CLIENT_ID and COURIER_CROW_CLIENT_SECRET for this app. Run crow deploy to get them.'
+    'Set COURIER_CROW_URL, COURIER_CROW_CLIENT_ID and COURIER_CROW_CLIENT_SECRET for this app. Run bunx couriercrow deploy to get them.'
   )
 
   expect(() => createMailClient({ ...options, clientId: undefined })).toThrow(missing)

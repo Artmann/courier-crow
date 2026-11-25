@@ -20,7 +20,7 @@ export type Caller =
 // Both causes in one message: a removed app, and the old token of an app
 // whose secret was rotated.
 export const unknownClientMessage =
-  'These credentials are not in use. The app was removed from mail.config.ts, or its secret was rotated. Use the latest credentials from crow deploy or crow rotate-app-secret.'
+  'These credentials are not in use. The app was removed from mail.config.ts, or its secret was rotated. Use the latest credentials from bunx couriercrow deploy or bunx couriercrow rotate-app-secret.'
 
 interface IdentityShape {
   caller: (

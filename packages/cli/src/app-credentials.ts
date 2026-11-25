@@ -111,7 +111,7 @@ function loadAccess(hostname: string) {
 
     if (Option.isNone(application)) {
       return yield* new DeployFailed({
-        message: `The Access application for ${hostname} was not found. Run crow deploy to create it.`
+        message: `The Access application for ${hostname} was not found. Run bunx couriercrow deploy to create it.`
       })
     }
 
@@ -281,13 +281,13 @@ export function applyAppCredentials(hostname: string, canShowSecrets = true) {
 }
 
 export function appNeedsTerminalMessage(app: string): string {
-  return `App ${app} needs credentials. Run crow deploy from a terminal to create and see them.`
+  return `App ${app} needs credentials. Run bunx couriercrow deploy from a terminal to create and see them.`
 }
 
 // Deploy's message, the same whether the save was refused or could not be
 // checked: the next deploy shows which.
 export function notSavedMessage(app: string): string {
-  return `Could not save the credentials of ${app}. Run deploy again. If it prints no credentials for ${app}, run crow rotate-app-secret ${app}.`
+  return `Could not save the credentials of ${app}. Run deploy again. If it prints no credentials for ${app}, run bunx couriercrow rotate-app-secret ${app}.`
 }
 
 // notSaved: the API answered and does not use the new token.
@@ -382,8 +382,8 @@ export function rotateAppToken(
           new MailboxApiError({
             message:
               failure._tag === 'NotSaved'
-                ? `Could not save the new secret of ${name}. The current secret still works. Run crow rotate-app-secret ${name} again.`
-                : `Could not confirm that the new credentials of ${name} were saved. If ${name} can no longer send, run crow rotate-app-secret ${name} again.`
+                ? `Could not save the new secret of ${name}. The current secret still works. Run bunx couriercrow rotate-app-secret ${name} again.`
+                : `Could not confirm that the new credentials of ${name} were saved. If ${name} can no longer send, run bunx couriercrow rotate-app-secret ${name} again.`
           })
       )
     )

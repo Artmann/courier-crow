@@ -100,7 +100,7 @@ await mail.cancelEnrollment(`onboarding-${user.id}`)
 - Plan and deploy learn `SetAppSeries` and the series provider.
 - `crow set-secret <NAME>`: only `RESEND_API_KEY` is accepted for now; reads the value from a hidden prompt (or stdin when piped) and runs `wrangler secret put` against the deployed Worker. Never echoes or stores it.
 - Deploy creates a second Access application for `<app.hostname>/u/*` with a bypass policy when any app has `series`. When none has, it keeps the application while mail already sent links to it (30 days after the last enrolment ended, or until the last step still to go out is due), shown as `~ keep the unsubscribe page open until <date> (mail already sent links to it)`, and removes it after that. Shown in the plan as `+ open the unsubscribe page at mail.acme.dev/u/ to everyone`. The bypass goes only on an application that covers exactly `<app.hostname>/u/*` (its domain, and its destinations and self-hosted domains when it has them), checked when it is created and again on every deploy; an open page whose application covers more loses its bypass, shown as `- remove the open-to-everyone rule of the unsubscribe page at <hostname>/u/ (its application covers <what>)`, and deploy fails with `The unsubscribe page application covered more than /u/. Its open-to-everyone rule was removed. Run deploy again to recreate it.`
-- If an app has `series` and the secret is not set, deploy finishes and warns: `Series for shop will not send until you run crow set-secret RESEND_API_KEY.`
+- If an app has `series` and the secret is not set, deploy finishes and warns: `Series for shop will not send until you run bunx couriercrow set-secret RESEND_API_KEY.`
 
 ### Client
 - `mail.enroll({ key, series, steps, to })`, `mail.cancelEnrollment(key)`, `mail.getEnrollment(key)`. Steps take `template` or `html` and `text`, rendered at call time.
@@ -114,8 +114,8 @@ await mail.cancelEnrollment(`onboarding-${user.id}`)
 
 | Situation | Message |
 |---|---|
-| No provider configured | `Series need a mail provider that allows them. Add series: { provider: 'resend' } to mail.config.ts, deploy, and run crow set-secret RESEND_API_KEY.` |
-| Secret missing at enrol time | `Series are not set up yet: RESEND_API_KEY is missing. Run crow set-secret RESEND_API_KEY.` |
+| No provider configured | `Series need a mail provider that allows them. Add series: { provider: 'resend' } to mail.config.ts, deploy, and run bunx couriercrow set-secret RESEND_API_KEY.` |
+| Secret missing at enrol time | `Series are not set up yet: RESEND_API_KEY is missing. Run bunx couriercrow set-secret RESEND_API_KEY.` |
 | App has no series settings | `shop is not set up for series. Add series: { from, postalAddress } to the app in mail.config.ts and deploy.` |
 | Too many steps | `A series can have at most 10 steps. This one has 12.` |
 | Step too far out | `The last step is 120 days after enrolment. The limit is 90 days.` |

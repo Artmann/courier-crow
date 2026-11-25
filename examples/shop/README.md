@@ -10,7 +10,7 @@ A small app that sends a welcome mail through Courier Crow with `@couriercrow/cl
    }
    ```
 
-2. `crow deploy` prints `COURIER_CROW_URL`, `COURIER_CROW_CLIENT_ID` and `COURIER_CROW_CLIENT_SECRET` once. Put them in `.env` in this folder.
+2. `bunx couriercrow deploy`, run in the config folder, prints `COURIER_CROW_URL`, `COURIER_CROW_CLIENT_ID` and `COURIER_CROW_CLIENT_SECRET` once. Put them in `.env` in this folder.
 
 3. Send:
 
@@ -40,7 +40,7 @@ The mail shows up in the web app under **Sent by apps → shop** for the people 
    series: { provider: 'resend' }
    ```
 
-2. Store the Resend API key once: `crow set-secret RESEND_API_KEY`.
+2. Store the Resend API key once, from the config folder: `bunx couriercrow set-secret RESEND_API_KEY`.
 
 3. Enrol, and cancel:
 

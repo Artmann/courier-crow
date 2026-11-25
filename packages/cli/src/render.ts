@@ -300,7 +300,7 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
   for (const address of plan.purgingMailboxes ?? []) {
     addLine(
       domainOf(address),
-      `! ${address} is being purged. Run crow purge ${address} again to finish.`
+      `! ${address} is being purged. Run bunx couriercrow purge ${address} again to finish.`
     )
   }
 

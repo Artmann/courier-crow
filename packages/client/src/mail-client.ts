@@ -149,9 +149,9 @@ export interface MailClient {
 const timeoutInMilliseconds = 90_000
 
 const missingSettingsMessage =
-  'Set COURIER_CROW_URL, COURIER_CROW_CLIENT_ID and COURIER_CROW_CLIENT_SECRET for this app. Run crow deploy to get them.'
+  'Set COURIER_CROW_URL, COURIER_CROW_CLIENT_ID and COURIER_CROW_CLIENT_SECRET for this app. Run bunx couriercrow deploy to get them.'
 const credentialsMessage =
-  "Courier Crow rejected this app's credentials. Check COURIER_CROW_CLIENT_ID and COURIER_CROW_CLIENT_SECRET, or run crow rotate-app-secret <name>."
+  "Courier Crow rejected this app's credentials. Check COURIER_CROW_CLIENT_ID and COURIER_CROW_CLIENT_SECRET, or run bunx couriercrow rotate-app-secret <name>."
 const rendererMissingMessage =
   'Install @react-email/render to send React templates, or pass html and text.'
 

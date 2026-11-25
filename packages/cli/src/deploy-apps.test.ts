@@ -308,7 +308,7 @@ test('a token whose app never got it is replaced on the next deploy, which says 
   expect(error).toEqual(
     new MailboxApiError({
       message:
-        'Could not save the credentials of shop. Run deploy again. If it prints no credentials for shop, run crow rotate-app-secret shop.'
+        'Could not save the credentials of shop. Run deploy again. If it prints no credentials for shop, run bunx couriercrow rotate-app-secret shop.'
     })
   )
   expect(first.calls.some((line) => line.startsWith('  COURIER_CROW_CLIENT_SECRET'))).toEqual(
@@ -526,7 +526,7 @@ test('a rotate that fails before the API uses the new token leaves the old secre
   )
 
   expect((await Effect.runPromise(Effect.flip(unsaved.run('shop')))).message).toEqual(
-    'Could not save the new secret of shop. The current secret still works. Run crow rotate-app-secret shop again.'
+    'Could not save the new secret of shop. The current secret still works. Run bunx couriercrow rotate-app-secret shop again.'
   )
 })
 
@@ -547,7 +547,7 @@ test('a rotate whose save cannot be confirmed says so instead of saying the old 
     const error = await Effect.runPromise(Effect.flip(world.run('shop')))
 
     expect(error.message).toEqual(
-      'Could not confirm that the new credentials of shop were saved. If shop can no longer send, run crow rotate-app-secret shop again.'
+      'Could not confirm that the new credentials of shop were saved. If shop can no longer send, run bunx couriercrow rotate-app-secret shop again.'
     )
     expect(world.calls.some((line) => line.startsWith('  COURIER_CROW_CLIENT_SECRET'))).toEqual(false)
   }
@@ -645,6 +645,6 @@ test('rotate-app-secret names an app that is not deployed', async () => {
   const error = await Effect.runPromise(Effect.flip(run('blog')))
 
   expect(error.message).toEqual(
-    'There is no app named blog in the deployed app. Add it to apps in mail.config.ts and run crow deploy.'
+    'There is no app named blog in the deployed app. Add it to apps in mail.config.ts and run bunx couriercrow deploy.'
   )
 })

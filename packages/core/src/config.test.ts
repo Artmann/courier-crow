@@ -394,7 +394,7 @@ describe('validateMailConfig', () => {
       shop: { domain: 'acme.dev', senders: ['no-reply', 'hello'], series, viewers: [] }
     })
     const providerMessage =
-      "Series need a mail provider that allows them. Add series: { provider: 'resend' } to mail.config.ts, deploy, and run crow set-secret RESEND_API_KEY."
+      "Series need a mail provider that allows them. Add series: { provider: 'resend' } to mail.config.ts, deploy, and run bunx couriercrow set-secret RESEND_API_KEY."
     const postalMessage =
       'Series for shop need a postalAddress. It is shown in the footer of every mail.'
 

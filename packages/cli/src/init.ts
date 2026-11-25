@@ -39,7 +39,7 @@ export const initFlagExamples: Record<keyof InitAnswers, string> = {
 export const configExistsMessage = 'mail.config.ts already exists here. Nothing was changed.'
 
 export const initNeedsTerminalMessage =
-  'Run crow init in a terminal, or pass --hostname, --domain, --mailbox, --name and --email.'
+  'Run bunx couriercrow init in a terminal, or pass --hostname, --domain, --mailbox, --name and --email.'
 
 // A string in a single-quoted TypeScript literal.
 function quoted(value: string): string {
@@ -99,7 +99,7 @@ const packageFile = `${JSON.stringify(
   {
     private: true,
     type: 'module',
-    scripts: { deploy: 'crow deploy', plan: 'crow plan' },
+    scripts: { deploy: 'crow deploy', doctor: 'crow doctor', plan: 'crow plan' },
     dependencies: { couriercrow: `^${packageJson.version}` }
   },
   null,
@@ -188,7 +188,7 @@ function askAnswers(flags: InitFlags) {
 
       if (answer === '') {
         return yield* new InitRefused({
-          message: `crow init needs ${label}. Nothing was changed. Run it again.`
+          message: `crow init needs ${label}. Nothing was changed. Run bunx couriercrow init again.`
         })
       }
 
@@ -210,7 +210,7 @@ const keptMessages: Record<string, string> = {
   '.gitignore':
     '.gitignore exists already and was left as it is. Make sure it lists node_modules, .courier-crow and .env.',
   'package.json':
-    'package.json exists already and was left as it is. Add the command line to it: bun add couriercrow'
+    'package.json exists already and was left as it is. Add the command line to it with bun add couriercrow, and the scripts "doctor": "crow doctor", "plan": "crow plan" and "deploy": "crow deploy".'
 }
 
 export function initProject(directory: string, flags: InitFlags) {
@@ -233,7 +233,7 @@ export function initProject(directory: string, flags: InitFlags) {
     }).pipe(
       Effect.mapError(
         (error) =>
-          new InitRefused({ message: `${error.message}\nNothing was changed. Run crow init again.` })
+          new InitRefused({ message: `${error.message}\nNothing was changed. Run bunx couriercrow init again.` })
       )
     )
 
@@ -257,7 +257,7 @@ export function initProject(directory: string, flags: InitFlags) {
         try: () => writeFile(join(directory, name), content, { flag: 'wx' }),
         catch: (reason) =>
           new InitRefused({
-            message: `Could not write ${name}: ${reason instanceof Error ? reason.message : String(reason)}. Check the folder and run crow init again.`
+            message: `Could not write ${name}: ${reason instanceof Error ? reason.message : String(reason)}. Check the folder and run bunx couriercrow init again.`
           })
       })
       created.push(name)
@@ -275,9 +275,11 @@ export function initProject(directory: string, flags: InitFlags) {
       '  1. Install the command line: bun install',
       ...tokenSteps.map((line, index) => (index === 0 ? `  2. ${line}` : `     ${line}`)),
       '  3. Copy .env.example to .env and fill in CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.',
-      '  4. Check the setup: bunx crow doctor',
-      '  5. See what deploy would change: bunx crow plan',
-      '  6. Deploy: bunx crow deploy'
+      '  4. Check the setup: bun run doctor',
+      '  5. See what deploy would change: bun run plan',
+      '  6. Deploy: bun run deploy',
+      '',
+      'The package scripts run the crow command installed in this folder. Elsewhere, type bunx couriercrow <command>.'
     ]) {
       yield* terminal.print(line)
     }

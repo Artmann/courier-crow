@@ -87,7 +87,7 @@ export interface DeployPlan {
 }
 
 export function purgingInConfigMessage(address: EmailAddress): string {
-  return `${address} is in mail.config.ts but is being purged. Finish the purge with crow purge ${address}, or remove it from the config.`
+  return `${address} is in mail.config.ts but is being purged. Finish the purge with bunx couriercrow purge ${address}, or remove it from the config.`
 }
 
 const emptyState: CurrentState = {
