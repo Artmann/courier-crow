@@ -5,7 +5,7 @@ import type { CurrentState, MailConfig } from '@couriercrow/core'
 import { Effect, Option, Schema } from 'effect'
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 
-import type { CloudflareFakeOptions } from './cloudflare/cloudflare-client'
+import type { CloudflareFakeOptions } from './cloudflare/cloudflare-client.fake'
 import {
   appVersion,
   hostname,

@@ -2,16 +2,17 @@ import { EmailAddress } from '@couriercrow/core'
 import { Effect, Layer, Schema } from 'effect'
 import { expect, test } from 'bun:test'
 
-import { MailboxApiError, MailboxApiFake } from './mailbox-api'
-import type { MailboxApiFakeOptions } from './mailbox-api'
+import { MailboxApiError } from './mailbox-api'
+import { MailboxApiFake } from './mailbox-api.fake'
+import type { MailboxApiFakeOptions } from './mailbox-api.fake'
 import {
   purge,
   PurgeRefused,
   purgeNeedsTerminalMessage,
   purgeWithConfirmation
 } from './purge'
-import { TerminalFake } from './terminal'
-import type { TerminalFakeOptions } from './terminal'
+import { TerminalFake } from './terminal.fake'
+import type { TerminalFakeOptions } from './terminal.fake'
 
 const hello = Schema.decodeUnknownSync(EmailAddress)('hello@acme.dev')
 

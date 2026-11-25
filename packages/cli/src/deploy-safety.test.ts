@@ -12,7 +12,8 @@ import type { CurrentState, MailConfig } from '@couriercrow/core'
 import { Effect, Layer, Option, Schema } from 'effect'
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 
-import { CloudflareError, CloudflareFake } from './cloudflare/cloudflare-client'
+import { CloudflareError } from './cloudflare/cloudflare-client'
+import { CloudflareFake } from './cloudflare/cloudflare-client.fake'
 import { DeployBlocked } from './cloudflare/cloudflare-state'
 import { DeployFailed } from './cloudflare/first-run'
 import { paidPlanMessage } from './cloudflare/cloudflare-live'
@@ -21,8 +22,8 @@ import { afterChecks, appVersion, hostname, prepareDirectory, setup } from './de
 import type { World } from './deploy-world'
 import { MailboxApi, MailboxApiError } from './mailbox-api'
 import { buildPlan, missingPermissionMessage } from './plan'
-import { TerminalFake } from './terminal'
-import { WranglerFake } from './wrangler'
+import { TerminalFake } from './terminal.fake'
+import { WranglerFake } from './wrangler.fake'
 
 const config: MailConfig = await Effect.runPromise(
   validateMailConfig(exampleConfig)

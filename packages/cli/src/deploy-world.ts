@@ -8,23 +8,24 @@ import { join, resolve } from 'node:path'
 import { Effect, Layer, Option } from 'effect'
 import type { MailConfig } from '@couriercrow/core'
 
-import { CloudflareFake, workerName } from './cloudflare/cloudflare-client'
+import { workerName } from './cloudflare/cloudflare-client'
+import { CloudflareFake } from './cloudflare/cloudflare-client.fake'
 import type {
   CloudflareFakeInspect,
   CloudflareFakeOptions
-} from './cloudflare/cloudflare-client'
+} from './cloudflare/cloudflare-client.fake'
 import { deploy } from './deploy'
 import type { DeployOptions } from './deploy'
-import { MailboxApiFake } from './mailbox-api'
+import { MailboxApiFake } from './mailbox-api.fake'
 import { localFolder } from './product'
 import type {
   MailboxApiFakeCalls,
   MailboxApiFakeOptions
-} from './mailbox-api'
-import { TerminalFake } from './terminal'
-import type { TerminalEntry, TerminalFakeOptions } from './terminal'
-import { WranglerFake } from './wrangler'
+} from './mailbox-api.fake'
+import { TerminalFake } from './terminal.fake'
+import type { TerminalEntry, TerminalFakeOptions } from './terminal.fake'
 import type { WranglerError } from './wrangler'
+import { WranglerFake } from './wrangler.fake'
 
 export const hostname = 'mail.acme.dev'
 

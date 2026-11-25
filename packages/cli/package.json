@@ -5,7 +5,7 @@
   "license": "UNLICENSED",
   "type": "module",
   "bin": {
-    "couriercrow": "./bin/crow.js",
+    "couriercrow": "./bin/couriercrow.js",
     "crow": "./bin/crow.js"
   },
   "exports": {
@@ -16,6 +16,7 @@
     "!bundle/worker/worker.js.map",
     "src",
     "!src/**/*.test.ts",
+    "!src/**/*.fake.ts",
     "!src/deploy-world.ts"
   ],
   "engines": {

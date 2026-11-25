@@ -12,11 +12,12 @@ import { Effect, Layer, Option, Schema } from 'effect'
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 
 import { appsPolicyName, appTokenName } from './app-credentials'
-import { CloudflareError, CloudflareFake } from './cloudflare/cloudflare-client'
+import { CloudflareError } from './cloudflare/cloudflare-client'
+import { CloudflareFake } from './cloudflare/cloudflare-client.fake'
 import type {
   CloudflareFakeInspect,
   CloudflareFakeOptions
-} from './cloudflare/cloudflare-client'
+} from './cloudflare/cloudflare-client.fake'
 import type { DeployOptions } from './deploy'
 import {
   appVersion,
@@ -25,13 +26,14 @@ import {
   setup as worldSetup
 } from './deploy-world'
 import type { World } from './deploy-world'
-import { MailboxApi, MailboxApiError, MailboxApiFake } from './mailbox-api'
-import type { MailboxApiFakeCalls, MailboxApiFakeOptions } from './mailbox-api'
+import { MailboxApi, MailboxApiError } from './mailbox-api'
+import { MailboxApiFake } from './mailbox-api.fake'
+import type { MailboxApiFakeCalls, MailboxApiFakeOptions } from './mailbox-api.fake'
 import { buildPlan } from './plan'
 import { renderPlan } from './render'
 import { rotateAppSecret, rotateNeedsTerminalMessage } from './rotate-app-secret'
-import { TerminalFake } from './terminal'
-import type { TerminalFakeOptions } from './terminal'
+import { TerminalFake } from './terminal.fake'
+import type { TerminalFakeOptions } from './terminal.fake'
 
 const email = Schema.decodeUnknownSync(EmailAddress)
 const chris = email('chris@example.com')

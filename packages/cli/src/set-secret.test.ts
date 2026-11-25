@@ -3,16 +3,13 @@ import { PassThrough } from 'node:stream'
 import { Effect, Layer } from 'effect'
 import { expect, test } from 'bun:test'
 
-import { CloudflareFake } from './cloudflare/cloudflare-client'
+import { CloudflareFake } from './cloudflare/cloudflare-client.fake'
 import { setSecret, SetSecretRefused } from './set-secret'
-import { askHiddenLine, TerminalFake } from './terminal'
-import type { TerminalEntry, TerminalFakeOptions } from './terminal'
-import {
-  secretArguments,
-  wranglerEnvironment,
-  WranglerError,
-  WranglerFake
-} from './wrangler'
+import { askHiddenLine } from './terminal'
+import { TerminalFake } from './terminal.fake'
+import type { TerminalEntry, TerminalFakeOptions } from './terminal.fake'
+import { secretArguments, wranglerEnvironment, WranglerError } from './wrangler'
+import { WranglerFake } from './wrangler.fake'
 
 const key = 're_live_0123456789abcdef'
 

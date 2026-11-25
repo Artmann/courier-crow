@@ -2,8 +2,9 @@ import { EmailAddress } from '@couriercrow/core'
 import { Effect, Schema } from 'effect'
 import { expect, test } from 'bun:test'
 
-import { Cloudflare, CloudflareFake } from './cloudflare-client'
-import type { CloudflareFakeInspect } from './cloudflare-client'
+import { Cloudflare } from './cloudflare-client'
+import { CloudflareFake } from './cloudflare-client.fake'
+import type { CloudflareFakeInspect } from './cloudflare-client.fake'
 
 const chris = Schema.decodeUnknownSync(EmailAddress)('chris@example.com')
 

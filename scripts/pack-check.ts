@@ -14,7 +14,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 
-import { exportConditionProblems, packProblems } from './pack-rules'
+import { exportConditionProblems, packProblems, readmeProblems } from './pack-rules'
 import { publishedPackages, readVersions } from './set-version'
 
 const root = resolve(import.meta.dir, '..')
@@ -184,13 +184,18 @@ async function useInstalled(packed: readonly Packed[], version: string, project:
   )
   await run(['bun', 'install'], project, { quiet: true })
 
-  const printed = (await run([join(project, 'node_modules', '.bin', 'crow'), '--version'], project)).trim()
+  // Both names of the command, each its own file in the package.
+  for (const command of ['crow', 'couriercrow']) {
+    const printed = (
+      await run([join(project, 'node_modules', '.bin', command), '--version'], project)
+    ).trim()
 
-  if (printed !== version) {
-    throw new Error(`crow --version printed "${printed}", not ${version}.`)
+    if (printed !== version) {
+      throw new Error(`${command} --version printed "${printed}", not ${version}.`)
+    }
+
+    console.log(`${command} --version: ${printed}`)
   }
-
-  console.log(`crow --version: ${printed}`)
 
   await writeFile(join(project, 'mail.config.ts'), sampleConfig)
   await writeFile(join(project, 'send.ts'), sampleClient)
@@ -345,7 +350,8 @@ async function main(): Promise<void> {
     const problems = packed.flatMap((one) => [
       ...packProblems(basename(one.path), one.size, one.files),
       ...manifestProblems(one, version),
-      ...exportConditionProblems(basename(one.path), one.manifest)
+      ...exportConditionProblems(basename(one.path), one.manifest),
+      ...(one.manifest['name'] === 'couriercrow' ? readmeProblems(basename(one.path), one.files) : [])
     ])
 
     for (const one of packed) {

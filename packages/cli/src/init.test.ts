@@ -10,8 +10,8 @@ import { initProject, InitRefused } from './init'
 import type { InitFlags } from './init'
 import { loadConfig } from './load-config'
 import { tokenSteps } from './permissions'
-import { TerminalFake } from './terminal'
-import type { TerminalFakeOptions } from './terminal'
+import { TerminalFake } from './terminal.fake'
+import type { TerminalFakeOptions } from './terminal.fake'
 
 let directory = ''
 

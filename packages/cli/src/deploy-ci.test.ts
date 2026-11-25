@@ -12,7 +12,7 @@ import { DeployFailed } from './cloudflare/first-run'
 import { credentialsShowNeedsTerminalMessage, showCredentials } from './credentials-show'
 import { ciCredentialsMessage } from './deploy'
 import { hostname, prepareDirectory, setup } from './deploy-world'
-import { TerminalFake } from './terminal'
+import { TerminalFake } from './terminal.fake'
 
 const withShop: MailConfig = await Effect.runPromise(
   validateMailConfig({

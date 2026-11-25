@@ -10,11 +10,12 @@ import type { CurrentState, MailConfig } from '@couriercrow/core'
 import { Effect, Layer, Option, Schema } from 'effect'
 import { expect, test } from 'bun:test'
 
-import { CloudflareError, CloudflareFake } from './cloudflare/cloudflare-client'
-import type { CloudflareFakeOptions } from './cloudflare/cloudflare-client'
+import { CloudflareError } from './cloudflare/cloudflare-client'
+import { CloudflareFake } from './cloudflare/cloudflare-client.fake'
+import type { CloudflareFakeOptions } from './cloudflare/cloudflare-client.fake'
 import { DeployBlocked } from './cloudflare/cloudflare-state'
-import { MailboxApiFake } from './mailbox-api'
-import type { MailboxApiFakeOptions } from './mailbox-api'
+import { MailboxApiFake } from './mailbox-api.fake'
+import type { MailboxApiFakeOptions } from './mailbox-api.fake'
 import { buildPlan } from './plan'
 
 // The build id of the bundle that plan compares with the running app.

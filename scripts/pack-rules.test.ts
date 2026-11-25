@@ -1,6 +1,11 @@
 import { expect, test } from 'bun:test'
 
-import { exportConditionProblems, maxTarballBytes, packProblems } from './pack-rules'
+import {
+  exportConditionProblems,
+  maxTarballBytes,
+  packProblems,
+  readmeProblems
+} from './pack-rules'
 
 test('a published manifest has no export condition an outside tool could match', () => {
   expect(
@@ -44,7 +49,10 @@ test('names every file that must not ship, and a tarball that is too large', () 
       'package/.env.local',
       'package/.courier-crow/credentials.json',
       'package/examples/.courier-crow/build/wrangler.json',
-      'package/src/bin.ts'
+      'package/src/bin.ts',
+      'package/src/terminal.fake.ts',
+      'package/bin/crow.js',
+      'package/bin/crow.js'
     ])
   ).toEqual([
     'couriercrow-0.1.0.tgz contains a source map: bundle/worker/worker.js.map',
@@ -55,6 +63,15 @@ test('names every file that must not ship, and a tarball that is too large', () 
     'couriercrow-0.1.0.tgz contains a .env file: .env.local',
     'couriercrow-0.1.0.tgz contains a file from .courier-crow/: .courier-crow/credentials.json',
     'couriercrow-0.1.0.tgz contains a file from .courier-crow/: examples/.courier-crow/build/wrangler.json',
+    'couriercrow-0.1.0.tgz contains a test double: src/terminal.fake.ts',
+    'couriercrow-0.1.0.tgz lists bin/crow.js 2 times.',
     'couriercrow-0.1.0.tgz is 5.0 MB. The limit is 5 MB.'
   ])
+})
+
+test('the command line ships a README', () => {
+  expect([
+    readmeProblems('couriercrow-0.1.0.tgz', ['package/package.json', 'package/bin/crow.js']),
+    readmeProblems('couriercrow-0.1.0.tgz', ['package/package.json', 'package/README.md'])
+  ]).toEqual([['couriercrow-0.1.0.tgz has no README.md.'], []])
 })

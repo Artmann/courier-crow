@@ -5,11 +5,11 @@ import {
   commandTimeoutMilliseconds,
   Wrangler,
   WranglerError,
-  WranglerFake,
   wranglerArguments,
   wranglerEnvironment,
   wranglerFailedMessage
 } from './wrangler'
+import { WranglerFake } from './wrangler.fake'
 
 test('runs deploy with an argument array and the config path', () => {
   expect(wranglerArguments('deploy', '/work/.courier-crow/build/wrangler.json')).toEqual([

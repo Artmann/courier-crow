@@ -9,11 +9,11 @@ import {
   ciCredentialsMessage,
   MailboxApi,
   MailboxApiError,
-  MailboxApiFake,
   MailboxApiLive,
   readMailboxApiResponse
 } from './mailbox-api'
-import type { MailboxApiFakeCalls } from './mailbox-api'
+import { MailboxApiFake } from './mailbox-api.fake'
+import type { MailboxApiFakeCalls } from './mailbox-api.fake'
 
 type Answer = Response | { cause: unknown } | 'never'
 

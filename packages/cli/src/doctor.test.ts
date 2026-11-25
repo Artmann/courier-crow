@@ -4,8 +4,9 @@ import { Effect, Layer, Option, Result } from 'effect'
 import { expect, test } from 'bun:test'
 
 import { parseArguments } from './bin'
-import { CloudflareError, CloudflareFake } from './cloudflare/cloudflare-client'
-import type { CloudflareFakeOptions } from './cloudflare/cloudflare-client'
+import { CloudflareError } from './cloudflare/cloudflare-client'
+import { CloudflareFake } from './cloudflare/cloudflare-client.fake'
+import type { CloudflareFakeOptions } from './cloudflare/cloudflare-client.fake'
 import {
   accountChecks,
   bundleCheck,
@@ -16,8 +17,9 @@ import {
   localChecks
 } from './doctor'
 import type { AccountCheckOptions } from './doctor'
-import { MailboxApiError, MailboxApiFake } from './mailbox-api'
-import type { MailboxApiFakeOptions } from './mailbox-api'
+import { MailboxApiError } from './mailbox-api'
+import { MailboxApiFake } from './mailbox-api.fake'
+import type { MailboxApiFakeOptions } from './mailbox-api.fake'
 import { requiredPermissions, tokenSteps } from './permissions'
 
 const config = await Effect.runPromise(validateMailConfig(exampleConfig))

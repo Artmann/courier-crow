@@ -12,8 +12,14 @@ const rules: ReadonlyArray<{ problem: string; test: (path: string) => boolean }>
   {
     problem: 'a file from .courier-crow/',
     test: (path) => /(?:^|\/)\.courier-crow\//.test(path)
-  }
+  },
+  { problem: 'a test double', test: (path) => /\.fake\.tsx?$/.test(path) }
 ]
+
+// The command line is what people install first: npm shows its README.
+export function readmeProblems(tarball: string, paths: readonly string[]): string[] {
+  return paths.includes('package/README.md') ? [] : [`${tarball} has no README.md.`]
+}
 
 function megabytes(bytes: number): string {
   return (bytes / (1024 * 1024)).toFixed(1)
@@ -63,6 +69,20 @@ export function packProblems(
   for (const rule of rules) {
     for (const file of files.filter(rule.test)) {
       problems.push(`${tarball} contains ${rule.problem}: ${file}`)
+    }
+  }
+
+  // A tar with one path twice unpacks the last one only; it means two
+  // entries of the manifest point at one file.
+  const counts = new Map<string, number>()
+
+  for (const file of files) {
+    counts.set(file, (counts.get(file) ?? 0) + 1)
+  }
+
+  for (const [file, count] of counts) {
+    if (count > 1) {
+      problems.push(`${tarball} lists ${file} ${count} times.`)
     }
   }
 
