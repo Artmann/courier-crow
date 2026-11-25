@@ -260,7 +260,7 @@ export function deploy(
     if (options.skipChecks === true) {
       yield* warn(skippedChecksMessage)
     } else {
-      const checks = yield* accountChecks(config, { appVersion: undefined, forDeploy: true })
+      const checks = yield* accountChecks(config, { forDeploy: true })
 
       if (hasFailed(checks)) {
         return yield* new DeployBlocked({

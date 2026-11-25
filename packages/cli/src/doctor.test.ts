@@ -27,13 +27,23 @@ const environment = { CLOUDFLARE_ACCOUNT_ID: 'acct', CLOUDFLARE_API_TOKEN: 'toke
 async function lines(
   cloudflare: CloudflareFakeOptions = {},
   api: MailboxApiFakeOptions = {},
-  options: Partial<AccountCheckOptions> & { config?: MailConfig | undefined } = {}
+  options: {
+    appVersion?: string
+    config?: MailConfig | undefined
+    forDeploy?: boolean
+    hasCredentials?: boolean
+  } = {}
 ): Promise<string[]> {
+  const checkOptions: AccountCheckOptions =
+    options.forDeploy === true
+      ? { forDeploy: true }
+      : {
+          appVersion: options.appVersion ?? '0.1.0-abc',
+          forDeploy: false,
+          hasCredentials: options.hasCredentials ?? true
+        }
   const checks = await Effect.runPromise(
-    accountChecks('config' in options ? options.config : config, {
-      appVersion: options.appVersion ?? '0.1.0-abc',
-      forDeploy: options.forDeploy ?? false
-    }).pipe(Effect.provide(Layer.mergeAll(CloudflareFake(cloudflare), MailboxApiFake(api))))
+    accountChecks('config' in options ? options.config : config, checkOptions).pipe(Effect.provide(Layer.mergeAll(CloudflareFake(cloudflare), MailboxApiFake(api))))
   )
 
   return checks.map(formatCheck)
@@ -126,7 +136,7 @@ test('probes the zone permissions in every zone the config uses', async () => {
   )
   const calls: string[] = []
   const checks = await Effect.runPromise(
-    accountChecks(twoZones, { appVersion: undefined, forDeploy: true }).pipe(
+    accountChecks(twoZones, { forDeploy: true }).pipe(
       Effect.provide(
         Layer.mergeAll(
           CloudflareFake({ forbiddenZoneAreas: { 'other.dev': ['dns'] } }, calls),
@@ -283,6 +293,12 @@ test('the version of the deployed app', async () => {
   )
 })
 
+test('without deploy credentials the app cannot be read, which is not the same as not deployed', async () => {
+  expect(
+    (await lines({}, { version: Option.none() }, { hasCredentials: false })).at(-1)
+  ).toEqual('? Could not read the app: there are no deploy credentials in this folder.')
+})
+
 test('RESEND_API_KEY when an app has series', async () => {
   const withSeries = await Effect.runPromise(
     validateMailConfig({
@@ -360,7 +376,7 @@ test('parses doctor', () => {
 
 test('fails only on a failing line', async () => {
   const checks = await Effect.runPromise(
-    accountChecks(config, { appVersion: '0.1.0-abc', forDeploy: false }).pipe(
+    accountChecks(config, { appVersion: '0.1.0-abc', forDeploy: false, hasCredentials: true }).pipe(
       Effect.provide(
         Layer.mergeAll(CloudflareFake({ accountPlan: 'unrecognised' }), MailboxApiFake({}))
       )

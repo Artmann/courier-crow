@@ -2,7 +2,7 @@
 import { dirname, resolve } from 'node:path'
 
 import { EmailAddress } from '@couriercrow/core'
-import { Effect, Layer, Result, Schema } from 'effect'
+import { Effect, Layer, Option, Result, Schema } from 'effect'
 import { FetchHttpClient } from 'effect/http'
 
 import packageJson from '../package.json'
@@ -414,7 +414,8 @@ function runDoctor(command: Extract<Command, { _tag: 'Doctor' }>) {
           appVersion: Result.isSuccess(version)
             ? appVersionFor(version.success, config?.app.branding)
             : undefined,
-          forDeploy: false
+          forDeploy: false,
+          hasCredentials: Result.isSuccess(credentials) && Option.isSome(credentials.success)
         }).pipe(
           Effect.provide(
             Layer.mergeAll(

@@ -98,14 +98,22 @@ export function localChecks(
   ]
 }
 
-export interface AccountCheckOptions {
-  // The build id of the bundle this command line carries, compared with the
-  // running app's. Undefined when the bundle could not be read.
-  appVersion: string | undefined
-  // Deploy deploys the app and checks RESEND_API_KEY itself, so it leaves
-  // those two out.
-  forDeploy: boolean
-}
+// Deploy deploys the app and checks RESEND_API_KEY itself, so it leaves
+// those two out. Doctor reads the running app.
+export type AccountCheckOptions =
+  | { forDeploy: true }
+  | {
+      // The build id of the bundle this command line carries, compared with
+      // the running app's. Undefined when the bundle could not be read.
+      appVersion: string | undefined
+      forDeploy: false
+      // Whether this folder has deploy credentials (the file or the two
+      // variables). Without them the app cannot be read at all.
+      hasCredentials: boolean
+    }
+
+export const noCredentialsMessage =
+  'Could not read the app: there are no deploy credentials in this folder.'
 
 // An HTTP or decode problem: the check could not tell.
 function couldNotCheck(what: string, error: { message: string }): Check {
@@ -461,7 +469,11 @@ export function accountChecks(config: MailConfig | undefined, options: AccountCh
       checks.push(yield* hostnameCheck(config.app.hostname))
 
       if (!options.forDeploy) {
-        checks.push(...(yield* appChecks(config, options.appVersion)))
+        checks.push(
+          ...(options.hasCredentials
+            ? yield* appChecks(config, options.appVersion)
+            : [unknown(noCredentialsMessage)])
+        )
       }
     }
 
