@@ -1,4 +1,4 @@
-import { AdminState } from '@mailbox/core'
+import { AdminState } from '@couriercrow/core'
 import { Schema } from 'effect'
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from 'effect/http-api'
 

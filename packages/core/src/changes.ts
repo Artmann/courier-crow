@@ -53,7 +53,7 @@ export const CurrentState = Schema.Struct({
       address: StoredEmailAddress,
       domain: DomainName,
       people: Schema.Array(StoredEmailAddress),
-      // purging: `mailbox purge` started deleting it and has not finished.
+      // purging: `crow purge` started deleting it and has not finished.
       state: Schema.Literals(['active', 'archived', 'purging'])
     })
   ),

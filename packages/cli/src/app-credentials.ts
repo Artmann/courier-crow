@@ -1,4 +1,4 @@
-import type { CurrentState } from '@mailbox/core'
+import type { CurrentState } from '@couriercrow/core'
 import { Effect, Option } from 'effect'
 
 import { Cloudflare, CloudflareError } from './cloudflare/cloudflare-client'
@@ -9,20 +9,16 @@ import type {
 import { DeployFailed, savePolicy } from './cloudflare/first-run'
 import { MailboxApi, MailboxApiError } from './mailbox-api'
 import { printable } from './printable'
+import { appOfAppToken, appsPolicyName, appTokenName } from './product'
 import { Terminal } from './terminal'
 
 // Every app sends with its own Access service token. The tokens of all apps
 // are in one non-identity policy, apart from the deploy token's policy. The
 // secret of a token is shown once, when it is made, and never written to
-// disk.
+// disk. A token is named for the app and the hostname, so the tokens of one
+// deployment are told from everything else in the account.
 
-export const appsPolicyName = 'Mailbox apps'
-
-// Named for the app and the hostname, so the tokens of one deployment are
-// told from everything else in the account.
-export function appTokenName(app: string, hostname: string): string {
-  return `mailbox app ${app} ${hostname}`
-}
+export { appsPolicyName, appTokenName }
 
 export interface AppCredentials {
   clientId: string
@@ -70,16 +66,11 @@ function appTokens(
   tokens: readonly ServiceTokenSummary[],
   hostname: string
 ): AppToken[] {
-  const prefix = 'mailbox app '
-  const suffix = ` ${hostname}`
+  return tokens.flatMap((token) => {
+    const named = appOfAppToken(token.name)
 
-  return tokens.flatMap((token) =>
-    token.name.startsWith(prefix) &&
-    token.name.endsWith(suffix) &&
-    token.name.length > prefix.length + suffix.length
-      ? [{ ...token, app: token.name.slice(prefix.length, -suffix.length) }]
-      : []
-  )
+    return named?.hostname === hostname ? [{ ...token, app: named.app }] : []
+  })
 }
 
 // The block that tells the person what to put in the app's environment.
@@ -91,9 +82,9 @@ export function credentialLines(
   return [
     '',
     `App ${credentials.name} can now send mail. Store these in the app's environment. The secret is shown only once.`,
-    `  MAILBOX_URL=https://${hostname}`,
-    `  MAILBOX_CLIENT_ID=${printable(credentials.clientId)}`,
-    `  MAILBOX_CLIENT_SECRET=${printable(credentials.clientSecret)}`
+    `  COURIER_CROW_URL=https://${hostname}`,
+    `  COURIER_CROW_CLIENT_ID=${printable(credentials.clientId)}`,
+    `  COURIER_CROW_CLIENT_SECRET=${printable(credentials.clientSecret)}`
   ]
 }
 
@@ -120,7 +111,7 @@ function loadAccess(hostname: string) {
 
     if (Option.isNone(application)) {
       return yield* new DeployFailed({
-        message: `The Access application for ${hostname} was not found. Run mailbox deploy to create it.`
+        message: `The Access application for ${hostname} was not found. Run crow deploy to create it.`
       })
     }
 
@@ -209,7 +200,7 @@ export function applyAppCredentials(hostname: string) {
 
     if (Option.isNone(state)) {
       return yield* new MailboxApiError({
-        message: `The mailbox app at ${hostname} did not answer, so no app got credentials. Run deploy again.`
+        message: `The Courier Crow app at ${hostname} did not answer, so no app got credentials. Run deploy again.`
       })
     }
 
@@ -282,7 +273,7 @@ export function applyAppCredentials(hostname: string) {
 // Deploy's message, the same whether the save was refused or could not be
 // checked: the next deploy shows which.
 export function notSavedMessage(app: string): string {
-  return `Could not save the credentials of ${app}. Run deploy again. If it prints no credentials for ${app}, run mailbox rotate-app-secret ${app}.`
+  return `Could not save the credentials of ${app}. Run deploy again. If it prints no credentials for ${app}, run crow rotate-app-secret ${app}.`
 }
 
 // notSaved: the API answered and does not use the new token.
@@ -377,8 +368,8 @@ export function rotateAppToken(
           new MailboxApiError({
             message:
               failure._tag === 'NotSaved'
-                ? `Could not save the new secret of ${name}. The current secret still works. Run mailbox rotate-app-secret ${name} again.`
-                : `Could not confirm that the new credentials of ${name} were saved. If ${name} can no longer send, run mailbox rotate-app-secret ${name} again.`
+                ? `Could not save the new secret of ${name}. The current secret still works. Run crow rotate-app-secret ${name} again.`
+                : `Could not confirm that the new credentials of ${name} were saved. If ${name} can no longer send, run crow rotate-app-secret ${name} again.`
           })
       )
     )

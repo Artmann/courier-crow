@@ -1,4 +1,4 @@
-import { Button, cn, Input, Skeleton } from '@mailbox/ui'
+import { Button, cn, Input, Skeleton } from '@couriercrow/ui'
 import { Search } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'

@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { dirname, resolve } from 'node:path'
 
-import { EmailAddress } from '@mailbox/core'
+import { EmailAddress } from '@couriercrow/core'
 import { Effect, Layer, Schema } from 'effect'
 import { FetchHttpClient } from 'effect/http'
 
@@ -25,7 +25,7 @@ import type { SecretName } from './set-secret'
 import { TerminalLive } from './terminal'
 import { WranglerLive } from './wrangler'
 
-export const usage = `Usage: mailbox <command> [--config <path>]
+export const usage = `Usage: crow <command> [--config <path>]
 
 Commands:
   plan [--take-over]           Show what deploy would change. Nothing is changed.
@@ -38,13 +38,13 @@ export const configNeedsPath =
   '--config needs a path, for example --config ./mail.config.ts'
 
 export const purgeNeedsAddress =
-  'purge needs the address of an archived mailbox, for example: mailbox purge hello@acme.dev'
+  'purge needs the address of an archived mailbox, for example: crow purge hello@acme.dev'
 
 export const rotateNeedsName =
-  'rotate-app-secret needs the name of an app in mail.config.ts, for example: mailbox rotate-app-secret shop'
+  'rotate-app-secret needs the name of an app in mail.config.ts, for example: crow rotate-app-secret shop'
 
 export const setSecretNeedsName =
-  'set-secret takes the name of the secret, and only RESEND_API_KEY for now: mailbox set-secret RESEND_API_KEY. It asks for the value, or reads it from stdin.'
+  'set-secret takes the name of the secret, and only RESEND_API_KEY for now: crow set-secret RESEND_API_KEY. It asks for the value, or reads it from stdin.'
 
 export type Command =
   | { _tag: 'Deploy'; configPath: string; takeOver: boolean; yes: boolean }
@@ -76,7 +76,7 @@ const bundleDirectory = resolve(import.meta.dir, '..', 'bundle')
 export function defectMessage(defect: unknown): string {
   const message = defect instanceof Error ? defect.message : String(defect)
 
-  return `Something went wrong inside mailbox: ${printable(message)}. This is a bug.`
+  return `Something went wrong inside Courier Crow: ${printable(message)}. This is a bug.`
 }
 
 export function parseArguments(argv: readonly string[]): Command {
@@ -349,7 +349,7 @@ async function main(): Promise<void> {
     // Only a bug gets here: every expected failure is an Effect error above.
     console.error(defectMessage(defect))
 
-    if (process.env['MAILBOX_DEBUG'] === '1' && defect instanceof Error) {
+    if (process.env['COURIER_CROW_DEBUG'] === '1' && defect instanceof Error) {
       console.error(defect.stack)
     }
 

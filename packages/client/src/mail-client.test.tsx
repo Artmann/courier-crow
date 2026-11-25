@@ -68,7 +68,7 @@ const message = {
 const sent = { id: 'message-1', isOutcomeUncertain: false, notice: null, state: 'sent' }
 
 const credentialsMessage =
-  "Mailbox rejected this app's credentials. Check MAILBOX_CLIENT_ID and MAILBOX_CLIENT_SECRET, or run mailbox rotate-app-secret <name>."
+  "Courier Crow rejected this app's credentials. Check COURIER_CROW_CLIENT_ID and COURIER_CROW_CLIENT_SECRET, or run crow rotate-app-secret <name>."
 
 test('sends with the service token headers and gives the result', async () => {
   const { fetch, requests } = fakeFetch([json(sent)])
@@ -164,14 +164,14 @@ test('a timeout or a network failure is an uncertain result', async () => {
     id: null,
     isOutcomeUncertain: true,
     notice:
-      'Mailbox at https://mail.acme.dev did not answer within 90 seconds. The message may or may not have been sent.',
+      'Courier Crow at https://mail.acme.dev did not answer within 90 seconds. The message may or may not have been sent.',
     state: 'failed'
   })
   expect(await mail.send(message)).toEqual({
     id: null,
     isOutcomeUncertain: true,
     notice:
-      'Could not reach Mailbox at https://mail.acme.dev. The message may or may not have been sent.',
+      'Could not reach Courier Crow at https://mail.acme.dev. The message may or may not have been sent.',
     state: 'failed'
   })
 })
@@ -191,14 +191,14 @@ test('a body that breaks off while it is read is an uncertain result', async () 
     id: null,
     isOutcomeUncertain: true,
     notice:
-      'Could not reach Mailbox at https://mail.acme.dev. The message may or may not have been sent.',
+      'Could not reach Courier Crow at https://mail.acme.dev. The message may or may not have been sent.',
     state: 'failed'
   })
 })
 
 test('a 2xx that is not our answer throws', async () => {
   const notOurs = new MailClientError(
-    'Mailbox answered with status 200 but not in the expected form. Check MAILBOX_URL.',
+    'Courier Crow answered with status 200 but not in the expected form. Check COURIER_CROW_URL.',
     200
   )
   const { fetch } = fakeFetch([
@@ -264,7 +264,7 @@ test('a redirect or an Access refusal means the credentials are wrong', async ()
 
 test('a client without its settings cannot be made', () => {
   const missing = new MailClientError(
-    'Set MAILBOX_URL, MAILBOX_CLIENT_ID and MAILBOX_CLIENT_SECRET for this app. Run mailbox deploy to get them.'
+    'Set COURIER_CROW_URL, COURIER_CROW_CLIENT_ID and COURIER_CROW_CLIENT_SECRET for this app. Run crow deploy to get them.'
   )
 
   expect(() => createMailClient({ ...options, clientId: undefined })).toThrow(missing)
@@ -272,10 +272,10 @@ test('a client without its settings cannot be made', () => {
   expect(() => createMailClient({ ...options, url: undefined })).toThrow(missing)
 })
 
-test('MAILBOX_URL must be https and the address of the app only', () => {
-  const insecure = new MailClientError('MAILBOX_URL must start with https://.')
+test('COURIER_CROW_URL must be https and the address of the app only', () => {
+  const insecure = new MailClientError('COURIER_CROW_URL must start with https://.')
   const withPath = new MailClientError(
-    'MAILBOX_URL must be the address of the app only, for example https://mail.acme.dev.'
+    'COURIER_CROW_URL must be the address of the app only, for example https://mail.acme.dev.'
   )
 
   expect(() => createMailClient({ ...options, url: 'http://mail.acme.dev' })).toThrow(

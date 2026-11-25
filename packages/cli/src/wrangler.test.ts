@@ -12,13 +12,13 @@ import {
 } from './wrangler'
 
 test('runs deploy with an argument array and the config path', () => {
-  expect(wranglerArguments('deploy', '/work/.mailbox/build/wrangler.json')).toEqual([
+  expect(wranglerArguments('deploy', '/work/.courier-crow/build/wrangler.json')).toEqual([
     'deploy',
     '--config',
-    '/work/.mailbox/build/wrangler.json'
+    '/work/.courier-crow/build/wrangler.json'
   ])
   expect(
-    wranglerArguments('d1 migrations apply', '/work/.mailbox/build/wrangler.json')
+    wranglerArguments('d1 migrations apply', '/work/.courier-crow/build/wrangler.json')
   ).toEqual([
     'd1',
     'migrations',
@@ -26,7 +26,7 @@ test('runs deploy with an argument array and the config path', () => {
     'DATABASE',
     '--remote',
     '--config',
-    '/work/.mailbox/build/wrangler.json'
+    '/work/.courier-crow/build/wrangler.json'
   ])
 })
 

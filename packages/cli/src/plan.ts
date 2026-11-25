@@ -1,11 +1,11 @@
-import { desiredState, planChanges } from '@mailbox/core'
+import { desiredState, planChanges } from '@couriercrow/core'
 import type {
   Change,
   CurrentState,
   DomainName,
   EmailAddress,
   MailConfig
-} from '@mailbox/core'
+} from '@couriercrow/core'
 import { Effect, Option } from 'effect'
 
 import {
@@ -18,9 +18,14 @@ import {
   workerName
 } from './cloudflare/cloudflare-client'
 import { appsMovedHostname, unusedAppTokens } from './app-credentials'
-import { resourceName } from './cloudflare/first-run'
 import { accountPermissions, zonePermissions } from './permissions'
 import { printable } from './printable'
+import {
+  appOfAppToken,
+  hostnameOfDeployToken,
+  productName,
+  resourceName
+} from './product'
 import {
   accessPolicyChange,
   DeployBlocked,
@@ -61,7 +66,7 @@ export interface DeployPlan {
   // Apps the plan adds again because their domain changed: they keep their
   // log and credentials, so the plan says "move". Absent when there are none.
   movedApps?: readonly string[]
-  // app.hostname changed: deploy removes what Mailbox made for the old
+  // app.hostname changed: deploy removes what Courier Crow made for the old
   // hostnames, found by its names. While the app does not answer at the new
   // one yet, apps get new credentials too. When it answers there already
   // (isFinishing), a move that stopped halfway is finished. Absent
@@ -71,7 +76,7 @@ export interface DeployPlan {
     isFinishing: boolean
     tokens: readonly { id: string; name: string }[]
   }
-  // Mailboxes that `mailbox purge` started deleting and has not finished.
+  // Mailboxes that `crow purge` started deleting and has not finished.
   // Absent when there are none.
   purgingMailboxes?: readonly EmailAddress[]
   // Service tokens named for an app of this deployment that no app uses.
@@ -82,7 +87,7 @@ export interface DeployPlan {
 }
 
 export function purgingInConfigMessage(address: EmailAddress): string {
-  return `${address} is in mail.config.ts but is being purged. Finish the purge with mailbox purge ${address}, or remove it from the config.`
+  return `${address} is in mail.config.ts but is being purged. Finish the purge with crow purge ${address}, or remove it from the config.`
 }
 
 const emptyState: CurrentState = {
@@ -97,7 +102,7 @@ export function missingPermissionMessage(domain: DomainName): string {
   return `The Cloudflare API token is missing a permission for ${domain}. It needs ${zonePermissions.slice(1, 4).join(', ')} and ${zonePermissions[0]}. Update the token and run again.`
 }
 
-export const foreignWorkerMessage = `A Worker named ${workerName} already exists in this account and is not a Mailbox app. Deploying would replace it. Run deploy with --take-over to replace it, or rename that Worker.`
+export const foreignWorkerMessage = `A Worker named ${workerName} already exists in this account and is not a ${productName} app. Deploying would replace it. Run deploy with --take-over to replace it, or rename that Worker.`
 
 const accessPermissionMessage = `The Cloudflare API token cannot manage Access applications in this account. Add the permission ${accountPermissions.accessApplications} to the token and run deploy again.`
 
@@ -196,20 +201,20 @@ export function buildPlan(
         : error
     )
 
-    // What Mailbox made for hostnames other than this one, found by its
-    // names only: deploy tokens ("mailbox deploy <hostname>"), app tokens
-    // ("mailbox app <app> <hostname>") and Access applications named
-    // Mailbox. While the app moves (it does not answer here yet), the old
-    // hostnames are those of the deploy tokens. Once it answers here
-    // (isFinishing), any of the three names one. None: undefined.
+    // What Courier Crow made for hostnames other than this one, found by
+    // its names only (see product.ts): deploy tokens, app tokens and Access
+    // applications named Courier Crow. While the app moves (it does not
+    // answer here yet), the old hostnames are those of the deploy tokens.
+    // Once it answers here (isFinishing), any of the three names one. None:
+    // undefined.
     const leftAtOldHostnames = (
       hostname: string,
       tokens: readonly ServiceTokenSummary[],
       isFinishing: boolean
     ) =>
       Effect.gen(function* () {
-        const deployFor = (name: string) => name.match(/^mailbox deploy (.+)$/)?.[1]
-        const appFor = (name: string) => name.match(/^mailbox app [a-z0-9-]+ (.+)$/)?.[1]
+        const deployFor = hostnameOfDeployToken
+        const appFor = (name: string) => appOfAppToken(name)?.hostname
         const others = (names: readonly (string | undefined)[]) =>
           names.flatMap((found) => (found === undefined || found === hostname ? [] : [found]))
         const deployHostnames = others(tokens.map((token) => deployFor(token.name)))
@@ -432,7 +437,7 @@ export function buildPlan(
         if (!options.takeOver) {
           const tokens = yield* cloudflare.serviceTokens()
           const other = tokens
-            .map((token) => token.name.match(/^mailbox deploy (.+)$/)?.[1])
+            .map((token) => hostnameOfDeployToken(token.name))
             .map((found) => (found === undefined ? undefined : printable(found)))
             .find(
               (found) => found !== undefined && found !== config.app.hostname
@@ -442,7 +447,7 @@ export function buildPlan(
             message:
               other === undefined
                 ? foreignWorkerMessage
-                : `A Mailbox app is already deployed at ${other}. Changing app.hostname moves the app; run deploy with --take-over to replace the Worker and set up ${config.app.hostname}.`
+                : `A ${productName} app is already deployed at ${other}. Changing app.hostname moves the app; run deploy with --take-over to replace the Worker and set up ${config.app.hostname}.`
           })
         }
 
@@ -461,7 +466,7 @@ export function buildPlan(
       }
     }
 
-    // The app answers at this hostname: what Mailbox made for another
+    // The app answers at this hostname: what Courier Crow made for another
     // hostname is left from a move that stopped halfway, and goes now.
     if (Option.isSome(version) && Option.isSome(state)) {
       movesFrom = yield* leftAtOldHostnames(config.app.hostname, accountTokens, true)

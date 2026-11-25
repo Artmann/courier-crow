@@ -1,5 +1,5 @@
 {
-  "name": "mailbox",
+  "name": "courier-crow",
   "private": true,
   "type": "module",
   "packageManager": "bun@1.4.0",
@@ -10,9 +10,9 @@
   ],
   "scripts": {
     "build": "turbo run bundle",
-    "check": "turbo run check",
-    "lint": "turbo run lint",
-    "test": "turbo run test"
+    "check": "turbo run check && tsc -p scripts",
+    "lint": "turbo run lint && oxlint --config .oxlintrc.json scripts",
+    "test": "turbo run test && bun test ./scripts"
   },
   "devDependencies": {
     "@types/bun": "latest",

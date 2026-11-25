@@ -10,7 +10,7 @@ Cloudflare's sending is for transactional mail only, so series go through a seco
 
 | Topic | Decision | Why |
 |---|---|---|
-| Where the content lives | In the app's code. The client renders every step when it enrols the person and sends them all to Mailbox | Same model as slice 2. The Worker is a prebuilt bundle and cannot run the app's templates later. |
+| Where the content lives | In the app's code. The client renders every step when it enrols the person and sends them all to Courier Crow | Same model as slice 2. The Worker is a prebuilt bundle and cannot run the app's templates later. |
 | Cost of that choice | A step's content is fixed at enrolment. It cannot use data that only exists later | Accepted. The app can cancel an enrolment and enrol again with new content. |
 | Scheduling | A table of due sends and a Cron Trigger every 5 minutes | No new Cloudflare product to depend on. Easy to test with a clock. A step goes out at most 5 minutes late. |
 | Provider | Resend, through its HTTP API, behind the existing `MailSender` interface. One provider key per deployment, stored as a Worker secret | Resend allows marketing mail to people who signed up, has a simple API, and a free tier that fits side projects. SES can be added later behind the same interface. |
@@ -57,7 +57,7 @@ series: { provider: 'resend' }
 
 `postalAddress` is put in the footer (required by anti-spam law in the US and elsewhere).
 
-Once: `mailbox set-secret RESEND_API_KEY` (asks for the value, stores it as a Worker secret).
+Once: `crow set-secret RESEND_API_KEY` (asks for the value, stores it as a Worker secret).
 
 In the app:
 
@@ -98,9 +98,9 @@ await mail.cancelEnrollment(`onboarding-${user.id}`)
 
 ### CLI
 - Plan and deploy learn `SetAppSeries` and the series provider.
-- `mailbox set-secret <NAME>`: only `RESEND_API_KEY` is accepted for now; reads the value from a hidden prompt (or stdin when piped) and runs `wrangler secret put` against the deployed Worker. Never echoes or stores it.
+- `crow set-secret <NAME>`: only `RESEND_API_KEY` is accepted for now; reads the value from a hidden prompt (or stdin when piped) and runs `wrangler secret put` against the deployed Worker. Never echoes or stores it.
 - Deploy creates a second Access application for `<app.hostname>/u/*` with a bypass policy when any app has `series`. When none has, it keeps the application while mail already sent links to it (30 days after the last enrolment ended, or until the last step still to go out is due), shown as `~ keep the unsubscribe page open until <date> (mail already sent links to it)`, and removes it after that. Shown in the plan as `+ open the unsubscribe page at mail.acme.dev/u/ to everyone`. The bypass goes only on an application that covers exactly `<app.hostname>/u/*` (its domain, and its destinations and self-hosted domains when it has them), checked when it is created and again on every deploy; an open page whose application covers more loses its bypass, shown as `- remove the open-to-everyone rule of the unsubscribe page at <hostname>/u/ (its application covers <what>)`, and deploy fails with `The unsubscribe page application covered more than /u/. Its open-to-everyone rule was removed. Run deploy again to recreate it.`
-- If an app has `series` and the secret is not set, deploy finishes and warns: `Series for shop will not send until you run mailbox set-secret RESEND_API_KEY.`
+- If an app has `series` and the secret is not set, deploy finishes and warns: `Series for shop will not send until you run crow set-secret RESEND_API_KEY.`
 
 ### Client
 - `mail.enroll({ key, series, steps, to })`, `mail.cancelEnrollment(key)`, `mail.getEnrollment(key)`. Steps take `template` or `html` and `text`, rendered at call time.
@@ -114,8 +114,8 @@ await mail.cancelEnrollment(`onboarding-${user.id}`)
 
 | Situation | Message |
 |---|---|
-| No provider configured | `Series need a mail provider that allows them. Add series: { provider: 'resend' } to mail.config.ts, deploy, and run mailbox set-secret RESEND_API_KEY.` |
-| Secret missing at enrol time | `Series are not set up yet: RESEND_API_KEY is missing. Run mailbox set-secret RESEND_API_KEY.` |
+| No provider configured | `Series need a mail provider that allows them. Add series: { provider: 'resend' } to mail.config.ts, deploy, and run crow set-secret RESEND_API_KEY.` |
+| Secret missing at enrol time | `Series are not set up yet: RESEND_API_KEY is missing. Run crow set-secret RESEND_API_KEY.` |
 | App has no series settings | `shop is not set up for series. Add series: { from, postalAddress } to the app in mail.config.ts and deploy.` |
 | Too many steps | `A series can have at most 10 steps. This one has 12.` |
 | Step too far out | `The last step is 120 days after enrolment. The limit is 90 days.` |
@@ -135,7 +135,7 @@ await mail.cancelEnrollment(`onboarding-${user.id}`)
 ## Changes made while building
 
 - The series provider is a deployment setting (`SetSeriesProvider`, the `deployment_settings` table), and the Worker gets `APP_HOSTNAME` for the unsubscribe links: the API needs both outside a request.
-- The client answers `state: 'unknown'` when Mailbox does not answer: enrolling again with the same key is safe, so it does not throw.
+- The client answers `state: 'unknown'` when Courier Crow does not answer: enrolling again with the same key is safe, so it does not throw.
 - Without a key a run claims nothing, and a send refused for the account (no key, 401, 403) puts the step back unchanged, stops the run and pauses series with a notice: a missing or bad key used up the whole backlog.
 - An uncertain outcome stops the run: the provider may be down.
 - A step that could not be prepared (storage, database, a defect before the provider call) goes back 15 minutes later, at most 5 times, then fails with `could not be prepared`, and the run goes on: one failing step stopped the batch and was shown as "may have been sent".

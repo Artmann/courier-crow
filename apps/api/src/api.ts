@@ -11,7 +11,7 @@ import { AppLogApi } from './transactional/app-log-api'
 import { TransactionalApi } from './transactional/transactional-api'
 
 // One group per feature. Later features add their group here.
-export class Api extends HttpApi.make('mailbox')
+export class Api extends HttpApi.make('courier-crow')
   .add(AdministrationApi)
   .add(AppLogApi)
   .add(AppSeriesApi)

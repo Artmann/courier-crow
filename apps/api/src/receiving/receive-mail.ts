@@ -3,8 +3,8 @@ import {
   EmailAddress,
   normalizeRecipient,
   threadCandidates
-} from '@mailbox/core'
-import type { MessageId, ReceivedMessage, ThreadId } from '@mailbox/core'
+} from '@couriercrow/core'
+import type { MessageId, ReceivedMessage, ThreadId } from '@couriercrow/core'
 import { Effect, Option, Schema } from 'effect'
 import type { SqlError } from 'effect/sql/SqlError'
 

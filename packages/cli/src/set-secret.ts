@@ -28,7 +28,7 @@ export function setSecret(name: SecretName) {
 
     if (!(yield* cloudflare.workerExists(workerName))) {
       return yield* new SetSecretRefused({
-        message: `The mailbox app is not deployed yet, so it has nowhere to keep the key. Run mailbox deploy first, then run mailbox set-secret ${name} again.`
+        message: `The Courier Crow app is not deployed yet, so it has nowhere to keep the key. Run crow deploy first, then run crow set-secret ${name} again.`
       })
     }
 
@@ -39,7 +39,7 @@ export function setSecret(name: SecretName) {
 
     if (value === '') {
       return yield* new SetSecretRefused({
-        message: `No value was given, so nothing was changed. Paste the key when asked, or pipe it in: mailbox set-secret ${name} < key.txt`
+        message: `No value was given, so nothing was changed. Paste the key when asked, or pipe it in: crow set-secret ${name} < key.txt`
       })
     }
 

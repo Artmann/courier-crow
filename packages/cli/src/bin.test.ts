@@ -1,4 +1,4 @@
-import { EmailAddress } from '@mailbox/core'
+import { EmailAddress } from '@couriercrow/core'
 import { Schema } from 'effect'
 import { expect, test } from 'bun:test'
 
@@ -14,10 +14,10 @@ import {
 
 test('prints a defect without the control characters it may carry', () => {
   expect(defectMessage(new Error('bad \u001b[2Jvalue'))).toEqual(
-    'Something went wrong inside mailbox: bad ?[2Jvalue. This is a bug.'
+    'Something went wrong inside Courier Crow: bad ?[2Jvalue. This is a bug.'
   )
   expect(defectMessage('plain\u0007')).toEqual(
-    'Something went wrong inside mailbox: plain?. This is a bug.'
+    'Something went wrong inside Courier Crow: plain?. This is a bug.'
   )
 })
 
@@ -118,7 +118,7 @@ test('parses set-secret with the one secret it takes', () => {
   expect(parseArguments(['set-secret', 'OTHER_KEY'])).toEqual(expected)
   expect(parseArguments(['set-secret', 'RESEND_API_KEY', 're_value'])).toEqual(expected)
   expect(setSecretNeedsName).toEqual(
-    'set-secret takes the name of the secret, and only RESEND_API_KEY for now: mailbox set-secret RESEND_API_KEY. It asks for the value, or reads it from stdin.'
+    'set-secret takes the name of the secret, and only RESEND_API_KEY for now: crow set-secret RESEND_API_KEY. It asks for the value, or reads it from stdin.'
   )
 })
 

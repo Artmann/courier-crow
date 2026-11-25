@@ -1,4 +1,4 @@
-import type { ThreadId } from '@mailbox/core'
+import type { ThreadId } from '@couriercrow/core'
 import { Effect, Option } from 'effect'
 import { HttpServerResponse } from 'effect/http'
 import { HttpApiBuilder } from 'effect/http-api'

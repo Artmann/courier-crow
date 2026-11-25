@@ -121,7 +121,7 @@ test.each([
   expect(requests).toEqual([])
 })
 
-test("throws Mailbox's message for a refused enrolment, with its status", async () => {
+test("throws Courier Crow's message for a refused enrolment, with its status", async () => {
   const message = 'key "onboarding-kim" was already used for a different enrolment. Use a new key.'
   const { fetch } = fakeFetch([Response.json({ message }, { status: 422 })])
   const error = await createMailClient({ ...options, fetch })
@@ -141,7 +141,7 @@ test('no answer is an unknown outcome, not an error, and says that enrolling aga
       id: null,
       isOutcomeUncertain: true,
       notice:
-        'Could not reach Mailbox at https://mail.acme.dev. The enrolment may or may not have been made; enrolling again with the same key is safe.',
+        'Could not reach Courier Crow at https://mail.acme.dev. The enrolment may or may not have been made; enrolling again with the same key is safe.',
       state: 'unknown'
     },
     {
@@ -180,11 +180,11 @@ test('a cancel without an answer is an unknown outcome; a read without one throw
     id: null,
     isOutcomeUncertain: true,
     notice:
-      'Could not reach Mailbox at https://mail.acme.dev. The enrolment may or may not have been cancelled; cancelling again is safe.',
+      'Could not reach Courier Crow at https://mail.acme.dev. The enrolment may or may not have been cancelled; cancelling again is safe.',
     state: 'unknown'
   })
   await expect(mail.getEnrollment('onboarding-kim')).rejects.toEqual(
-    new MailClientError('Could not reach Mailbox at https://mail.acme.dev. Try again.')
+    new MailClientError('Could not reach Courier Crow at https://mail.acme.dev. Try again.')
   )
 })
 
@@ -202,7 +202,7 @@ test('an answer that is not an enrolment throws', async () => {
 
   await expect(createMailClient({ ...options, fetch }).enroll(onboarding)).rejects.toEqual(
     new MailClientError(
-      'Mailbox answered with status 200 but not in the expected form. Check MAILBOX_URL.',
+      'Courier Crow answered with status 200 but not in the expected form. Check COURIER_CROW_URL.',
       200
     )
   )

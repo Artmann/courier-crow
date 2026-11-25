@@ -1,5 +1,5 @@
-import type { AppSeriesSettings, DomainName, EmailAddress } from '@mailbox/core'
-import type { SeriesProvider } from '@mailbox/core'
+import type { AppSeriesSettings, DomainName, EmailAddress } from '@couriercrow/core'
+import type { SeriesProvider } from '@couriercrow/core'
 import { Context, Effect, Layer, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 import type { SqlError } from 'effect/sql/SqlError'

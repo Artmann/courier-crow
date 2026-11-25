@@ -128,7 +128,7 @@ export function readCloudflareResponse<Value extends Schema.Constraint>(
       new CloudflareError({
         kind: 'other',
         message:
-          'Cloudflare answered in a format Mailbox does not understand. Update the mailbox CLI and try again.'
+          'Cloudflare answered in a format Courier Crow does not understand. Update the Courier Crow CLI and try again.'
       })
 
     const outer = yield* Schema.decodeUnknownEffect(envelope)(body).pipe(
@@ -147,7 +147,7 @@ export function readCloudflareResponse<Value extends Schema.Constraint>(
 
 export interface CloudflareSettings {
   accountId: string
-  // The hostname of the mailbox app, which is the domain of its Access
+  // The hostname of the Courier Crow app, which is the domain of its Access
   // application.
   hostname: string
   token: string
@@ -214,7 +214,7 @@ export function CloudflareLive(
             if (page > maxPages) {
               return yield* new CloudflareError({
                 kind: 'other',
-                message: `Cloudflare returned more pages than expected for ${what}. This is a bug in mailbox; please report it.`
+                message: `Cloudflare returned more pages than expected for ${what}. This is a bug in Courier Crow; please report it.`
               })
             }
 

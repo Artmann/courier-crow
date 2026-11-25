@@ -1,4 +1,4 @@
-import { contactStatuses } from '@mailbox/core/mail-rules'
+import { contactStatuses } from '@couriercrow/core/mail-rules'
 
 import type { ContactStatus } from '../api/types'
 

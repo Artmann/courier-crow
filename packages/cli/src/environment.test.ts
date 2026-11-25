@@ -17,10 +17,10 @@ const tokenInstructions =
 let directory = ''
 
 beforeAll(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'mailbox-credentials-'))
-  await mkdir(join(directory, '.mailbox'))
+  directory = await mkdtemp(join(tmpdir(), 'courier-crow-credentials-'))
+  await mkdir(join(directory, '.courier-crow'))
   await writeFile(
-    join(directory, '.mailbox', 'credentials.json'),
+    join(directory, '.courier-crow', 'credentials.json'),
     JSON.stringify({ clientId: 'id', clientSecret: 'secret' })
   )
 })
@@ -47,13 +47,13 @@ test('names only the missing variables', async () => {
   expect(await message({ CLOUDFLARE_ACCOUNT_ID: 'acct' })).toEqual(
     new MissingEnvironment({
       message:
-        `Set CLOUDFLARE_API_TOKEN before running mailbox. ${tokenInstructions}`
+        `Set CLOUDFLARE_API_TOKEN before running crow. ${tokenInstructions}`
     })
   )
   expect(await message({})).toEqual(
     new MissingEnvironment({
       message:
-        `Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID before running mailbox. ${tokenInstructions}`
+        `Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID before running crow. ${tokenInstructions}`
     })
   )
 })

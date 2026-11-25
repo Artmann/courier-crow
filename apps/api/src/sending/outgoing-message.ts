@@ -1,5 +1,5 @@
-import { stripControlCharacters } from '@mailbox/core'
-import type { MessageContent } from '@mailbox/core'
+import { stripControlCharacters } from '@couriercrow/core'
+import type { MessageContent } from '@couriercrow/core'
 
 import type { OutgoingRow } from '../database/sending-queries'
 import { failureNotice } from './failure-notice'

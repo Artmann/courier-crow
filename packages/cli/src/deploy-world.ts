@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 import { Effect, Layer, Option } from 'effect'
-import type { MailConfig } from '@mailbox/core'
+import type { MailConfig } from '@couriercrow/core'
 
-import { CloudflareFake } from './cloudflare/cloudflare-client'
+import { CloudflareFake, workerName } from './cloudflare/cloudflare-client'
 import type {
   CloudflareFakeInspect,
   CloudflareFakeOptions
@@ -39,7 +39,7 @@ export async function prepareDirectory(): Promise<{
   bundleDirectory: string
   directory: string
 }> {
-  const directory = await mkdtemp(join(tmpdir(), 'mailbox-deploy-'))
+  const directory = await mkdtemp(join(tmpdir(), 'courier-crow-deploy-'))
   const bundleDirectory = join(directory, 'bundle')
 
   await mkdir(join(bundleDirectory, 'worker'), { recursive: true })
@@ -119,7 +119,7 @@ export function setup(world: Partial<World> & { directory: string }) {
         failures: world.wranglerFailures ?? {},
         onDeploy: () => {
           deployed = true
-          inspect.workers?.add('mailbox')
+          inspect.workers?.add(workerName)
         }
       },
       calls

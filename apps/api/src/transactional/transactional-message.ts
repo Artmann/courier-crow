@@ -1,5 +1,5 @@
-import { stuckAfterMilliseconds } from '@mailbox/core'
-import type { EmailAddress } from '@mailbox/core'
+import { stuckAfterMilliseconds } from '@couriercrow/core'
+import type { EmailAddress } from '@couriercrow/core'
 import { Effect } from 'effect'
 
 import type { TransactionalRow } from '../database/transactional-queries'

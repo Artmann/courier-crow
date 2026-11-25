@@ -2,7 +2,7 @@ import {
   EmailAddress,
   sendLimits,
   stuckAfterMilliseconds
-} from '@mailbox/core'
+} from '@couriercrow/core'
 import { Clock, Effect, Option, Schema } from 'effect'
 import { HttpApiBuilder } from 'effect/http-api'
 

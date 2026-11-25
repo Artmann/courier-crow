@@ -5,8 +5,8 @@ import {
   notAStatusMessage,
   outreachLimits,
   outreachMessages
-} from '@mailbox/core'
-import type { ContactStatus, EmailAddress } from '@mailbox/core'
+} from '@couriercrow/core'
+import type { ContactStatus, EmailAddress } from '@couriercrow/core'
 import { Clock, Effect, Option } from 'effect'
 import { HttpServerResponse } from 'effect/http'
 import { HttpApiBuilder } from 'effect/http-api'

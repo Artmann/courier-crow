@@ -1,4 +1,4 @@
-// Builds packages/cli/bundle: everything `mailbox deploy` needs to put the app
+// Builds packages/cli/bundle: everything `crow deploy` needs to put the app
 // on Cloudflare. `bun run build` at the repository root runs this script; it
 // is the one build of the app.
 //
@@ -7,7 +7,7 @@
 //                        it imports already inside (built by wrangler)
 //   bundle/migrations/   the D1 migrations of apps/api
 //   bundle/wrangler.jsonc  the Worker config with placeholders, which deploy
-//                        fills into .mailbox/build/wrangler.json
+//                        fills into .courier-crow/build/wrangler.json
 //   bundle/version.json  the build id: the CLI version plus a hash of the
 //                        Worker, the web app, the migrations and the Worker
 //                        config template. Deploy puts
@@ -67,4 +67,4 @@ await Bun.write(
   `${JSON.stringify({ version }, null, 2)}\n`
 )
 
-console.log(`Built the mailbox app ${version} in ${bundle}`)
+console.log(`Built the Courier Crow app ${version} in ${bundle}`)

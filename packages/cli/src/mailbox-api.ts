@@ -1,5 +1,5 @@
-import { AdminState, CurrentState } from '@mailbox/core'
-import type { Change, EmailAddress } from '@mailbox/core'
+import { AdminState, CurrentState } from '@couriercrow/core'
+import type { Change, EmailAddress } from '@couriercrow/core'
 import { Context, Effect, Layer, Option, Schema } from 'effect'
 import {
   FetchHttpClient,
@@ -10,6 +10,7 @@ import {
 import type { HttpClientError } from 'effect/http'
 
 import { printable } from './printable'
+import { credentialsPath } from './product'
 
 export class MailboxApiError extends Schema.TaggedError<MailboxApiError>()(
   'MailboxApiError',
@@ -419,7 +420,7 @@ function isJson(response: HttpClientResponse.HttpClientResponse): boolean {
 
 function notAnswering(hostname: string, status: number): MailboxApiError {
   return new MailboxApiError({
-    message: `The mailbox app at ${hostname} is not answering correctly (status ${status}). Try again in a minute.`
+    message: `The Courier Crow app at ${hostname} is not answering correctly (status ${status}). Try again in a minute.`
   })
 }
 
@@ -439,7 +440,7 @@ export function readMailboxApiResponse<Value extends Schema.Constraint>(
         () =>
           new MailboxApiError({
             message:
-              'The mailbox app answered in a format this CLI does not understand. Run deploy to update the app.'
+              'The Courier Crow app answered in a format this CLI does not understand. Run deploy to update the app.'
           })
       )
     )
@@ -454,7 +455,7 @@ export function readMailboxApiResponse<Value extends Schema.Constraint>(
         response.status === 403
       ) {
         return yield* new MailboxApiError({
-          message: `The mailbox app at ${hostname} rejected the deploy credentials. Delete .mailbox/credentials.json and run deploy again to create new ones.`
+          message: `The Courier Crow app at ${hostname} rejected the deploy credentials. Delete ${credentialsPath} and run deploy again to create new ones.`
         })
       }
 
@@ -566,7 +567,7 @@ export function MailboxApiLive(
                 ? Effect.succeed({ _tag: 'NotDeployed' as const })
                 : Effect.fail(
                     new MailboxApiError({
-                      message: `Could not reach the mailbox app at ${hostname}: ${shortReason(error)}. Check your connection and try again.`
+                      message: `Could not reach the Courier Crow app at ${hostname}: ${shortReason(error)}. Check your connection and try again.`
                     })
                   ),
             onSuccess: (response) =>
@@ -582,7 +583,7 @@ export function MailboxApiLive(
             orElse: () =>
               Effect.fail(
                 new MailboxApiError({
-                  message: `Could not reach the mailbox app at ${hostname}: no answer within 30 seconds. Check your connection and try again.`
+                  message: `Could not reach the Courier Crow app at ${hostname}: no answer within 30 seconds. Check your connection and try again.`
                 })
               )
           })
@@ -596,8 +597,7 @@ export function MailboxApiLive(
         Effect.gen(function* () {
           if (Option.isNone(credentials())) {
             return yield* new MailboxApiError({
-              message:
-                'No Access service token found in .mailbox/credentials.json. Run deploy to create one.'
+              message: `No Access service token found in ${credentialsPath}. Run deploy to create one.`
             })
           }
 
@@ -605,7 +605,7 @@ export function MailboxApiLive(
 
           if (reply._tag === 'NotDeployed') {
             return yield* new MailboxApiError({
-              message: `The mailbox app is not reachable at ${hostname}. Run deploy first.`
+              message: `The Courier Crow app is not reachable at ${hostname}. Run deploy first.`
             })
           }
 

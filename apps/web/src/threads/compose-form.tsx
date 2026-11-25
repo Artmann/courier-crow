@@ -4,8 +4,8 @@ import {
   firstNameOf,
   outreachLimits,
   unfilledPlaceholderMessage
-} from '@mailbox/core/mail-rules'
-import { Button, Dialog, Input } from '@mailbox/ui'
+} from '@couriercrow/core/mail-rules'
+import { Button, Dialog, Input } from '@couriercrow/ui'
 import { useQueryClient } from '@tanstack/react-query'
 import { FileText } from 'lucide-react'
 import type { ChangeEvent, KeyboardEvent } from 'react'

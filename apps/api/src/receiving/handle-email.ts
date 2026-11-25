@@ -1,4 +1,4 @@
-import { mebibyte } from '@mailbox/core'
+import { mebibyte } from '@couriercrow/core'
 import type { Effect } from 'effect'
 
 import { unsubscribeByToken, unsubscribeTokenOfAddress } from '../series/unsubscribe'

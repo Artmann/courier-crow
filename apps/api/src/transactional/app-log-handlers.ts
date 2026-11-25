@@ -1,4 +1,4 @@
-import { stripControlCharacters, stuckAfterMilliseconds } from '@mailbox/core'
+import { stripControlCharacters, stuckAfterMilliseconds } from '@couriercrow/core'
 import { Clock, Effect, Option } from 'effect'
 import { HttpApiBuilder } from 'effect/http-api'
 

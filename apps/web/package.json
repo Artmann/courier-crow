@@ -1,5 +1,5 @@
 {
-  "name": "@mailbox/web",
+  "name": "@couriercrow/web",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -28,8 +28,8 @@
     "vite": "^8.3.8"
   },
   "dependencies": {
-    "@mailbox/core": "workspace:*",
-    "@mailbox/ui": "workspace:*",
+    "@couriercrow/core": "workspace:*",
+    "@couriercrow/ui": "workspace:*",
     "@tanstack/react-query": "^5.108.4",
     "dompurify": "^3.5.0",
     "lucide-react": "^1.78.0",

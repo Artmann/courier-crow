@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { EmailAddress } from '@mailbox/core'
+import { EmailAddress } from '@couriercrow/core'
 import { Effect, Result, Schema } from 'effect'
 
 import type { Fetcher } from './resend-sender'

@@ -2,7 +2,7 @@
 
 ## Context
 
-Slice 1 gives each side project mailboxes that people read and answer in the web app. The next need from the original brief is transactional mail: sign-up confirmations, password resets, receipts. Today each project would add a paid provider for that. This slice lets an app send those mails through the same Mailbox deployment, with the templates living in the app's own code, and gives the owner a log of what was sent.
+Slice 1 gives each side project mailboxes that people read and answer in the web app. The next need from the original brief is transactional mail: sign-up confirmations, password resets, receipts. Today each project would add a paid provider for that. This slice lets an app send those mails through the same Courier Crow deployment, with the templates living in the app's own code, and gives the owner a log of what was sent.
 
 The owner asked to keep building without design questions, so every choice below is my call. Each is marked so it can be reversed.
 
@@ -30,7 +30,7 @@ The owner asked to keep building without design questions, so every choice below
 - The owner can see what each app sent, to whom, when, and whether it failed.
 
 **Non-goals**
-- Templates stored or edited in Mailbox.
+- Templates stored or edited in Courier Crow.
 - Bulk or marketing sends, unsubscribe handling, scheduling (slice 3).
 - Open or click tracking.
 - Bounce events (still a known gap).
@@ -57,25 +57,25 @@ export default defineMail({
 })
 ```
 
-`mailbox deploy` creates a service token for `shop` and prints its client id and secret once:
+`crow deploy` creates a service token for `shop` and prints its client id and secret once:
 
 ```
 App shop can now send mail. Store these in the app's environment. The secret is shown only once.
-  MAILBOX_URL=https://mail.acme.dev
-  MAILBOX_CLIENT_ID=…
-  MAILBOX_CLIENT_SECRET=…
+  COURIER_CROW_URL=https://mail.acme.dev
+  COURIER_CROW_CLIENT_ID=…
+  COURIER_CROW_CLIENT_SECRET=…
 ```
 
 In the app:
 
 ```ts
-import { createMailClient } from '@mailbox/client'
+import { createMailClient } from '@couriercrow/client'
 import { ResetPassword } from './emails/reset-password'
 
 const mail = createMailClient({
-  clientId: process.env.MAILBOX_CLIENT_ID,
-  clientSecret: process.env.MAILBOX_CLIENT_SECRET,
-  url: process.env.MAILBOX_URL
+  clientId: process.env.COURIER_CROW_CLIENT_ID,
+  clientSecret: process.env.COURIER_CROW_CLIENT_SECRET,
+  url: process.env.COURIER_CROW_URL
 })
 
 const result = await mail.send({
@@ -94,7 +94,7 @@ const result = await mail.send({
 
 ## Design
 
-### `packages/client` (new, `@mailbox/client`)
+### `packages/client` (new, `@couriercrow/client`)
 
 - No Effect dependency. Plain `fetch`, works in Node, Bun, Workers and edge runtimes.
 - `createMailClient(options)` returns `{ send, getMessage }`.
@@ -121,8 +121,8 @@ const result = await mail.send({
 ### CLI (`packages/cli`)
 
 - `planChanges` and `renderPlan` learn apps: `+ add app shop (sends as no-reply@acme.dev, receipts@acme.dev)`, `~ change senders of shop`, `- remove app shop (its log is kept)`.
-- `deploy` creates one Access service token per new app (`mailbox app <name> <hostname>`), adds it to a non-identity Access policy `Mailbox apps`, tells the API the client id, and prints the three environment lines once. The secret is not stored anywhere by the CLI.
-- `mailbox rotate-app-secret <name>`: creates a new token, adds it to the `Mailbox apps` policy beside the old one, switches the app to it, prints the new values, then takes the old token out of the policy and deletes it (a failure there is only a warning). A failure at any step leaves the app able to send with the old secret or the printed new one. Asks for confirmation.
+- `deploy` creates one Access service token per new app (`courier-crow app <name> <hostname>`), adds it to a non-identity Access policy `Courier Crow apps`, tells the API the client id, and prints the three environment lines once. The secret is not stored anywhere by the CLI.
+- `crow rotate-app-secret <name>`: creates a new token, adds it to the `Courier Crow apps` policy beside the old one, switches the app to it, prints the new values, then takes the old token out of the policy and deletes it (a failure there is only a warning). A failure at any step leaves the app able to send with the old secret or the printed new one. Asks for confirmation.
 - A domain used by an app must have sending set up; if sending is not onboarded, the plan says so next to the app.
 
 ### Web (`apps/web`)
@@ -141,11 +141,11 @@ const result = await mail.send({
 | Key reused with different content | `idempotencyKey "<key>" was already used for a different message. Use a new key for a new message.` |
 | Uncertain outcome on retry | `This message may already have been sent. Pass allowDuplicate to send it again.` |
 | Caller is a person or the deploy client | `Only apps declared in mail.config.ts can send through this endpoint.` |
-| App removed, a rotated-away secret, or any service token that is neither the deploy command's nor an app's (403 on every endpoint) | `These credentials are not in use. The app was removed from mail.config.ts, or its secret was rotated. Use the latest credentials from mailbox deploy or mailbox rotate-app-secret.` |
+| App removed, a rotated-away secret, or any service token that is neither the deploy command's nor an app's (403 on every endpoint) | `These credentials are not in use. The app was removed from mail.config.ts, or its secret was rotated. Use the latest credentials from crow deploy or crow rotate-app-secret.` |
 | Viewer without access | `You cannot view the log of shop. Ask the owner to add you to its viewers in mail.config.ts.` |
 | Body too large | `The message is too large (<n> KB of HTML). Keep each of HTML and text under 500 KB.` |
-| Client cannot reach the app | `Could not reach Mailbox at <url>. The message may or may not have been sent.` |
-| Client credentials rejected | `Mailbox rejected this app's credentials. Check MAILBOX_CLIENT_ID and MAILBOX_CLIENT_SECRET, or run mailbox rotate-app-secret <name>.` |
+| Client cannot reach the app | `Could not reach Courier Crow at <url>. The message may or may not have been sent.` |
+| Client credentials rejected | `Courier Crow rejected this app's credentials. Check COURIER_CROW_CLIENT_ID and COURIER_CROW_CLIENT_SECRET, or run crow rotate-app-secret <name>.` |
 
 ## Verification
 
@@ -162,13 +162,13 @@ const result = await mail.send({
 - When saving an app's client id fails, deploy reads the state again and prints the credentials if the save did land: a lost answer otherwise left the app on a token whose secret was never shown.
 - Rotate adds the new token before it removes the old one and deletes the old token last, as a warning on failure: a failure at any step left the app without a working secret.
 - Rotate says `Could not confirm that the new credentials of <app> were saved. ...` when neither the save nor the check answered, and keeps `The current secret still works.` for a definite failure: the old message could be false.
-- Deploy's message for a lost save names the app: `Could not save the credentials of <app>. Run deploy again. If it prints no credentials for <app>, run mailbox rotate-app-secret <app>.`
+- Deploy's message for a lost save names the app: `Could not save the credentials of <app>. Run deploy again. If it prints no credentials for <app>, run crow rotate-app-secret <app>.`
 - The daily jobs run each in its own error boundary and the run fails at the end: one failed job skipped the rest.
-- The client returns an uncertain result when reading the answer fails, and throws for a 2xx that is not Mailbox's JSON: it threw on a network failure.
+- The client returns an uncertain result when reading the answer fails, and throws for a 2xx that is not Courier Crow's JSON: it threw on a network failure.
 - Outcome writes are bound to their claim (`queued_at`), for app mail and for mailbox mail: a stalled attempt could overwrite a later one.
 - A retry that writes the bodies again resets `body_expired` and sets `body_written_at`, which the expiry respects: a body could be marked expired while it was stored.
 - Tokens named for an app of this deployment that no app uses are shown as `- delete unused credentials of <app>` and deleted: a removed app or a failed clean-up left them.
-- The client refuses a `MAILBOX_URL` that is not `https://` (except `localhost`) or has a path: a typo could send the secret in clear text or to the wrong place.
+- The client refuses a `COURIER_CROW_URL` that is not `https://` (except `localhost`) or has a path: a typo could send the secret in clear text or to the wrong place.
 - The R2 writes of one send share one 20 second timeout, so a request stays under the client's 90 seconds.
 - `MailClientError` has the HTTP `status`, and the README says to always pass `templateName`: a minified build can rename a component, which changes the content hash.
 - One address pattern for every caller refuses control characters, `< > , ; "`, dots at the ends or twice in a row, zero-width, bidirectional and soft-hyphen characters: an address could look like another one or break a header.

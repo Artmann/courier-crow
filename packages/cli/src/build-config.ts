@@ -3,7 +3,8 @@ import { join, relative } from 'node:path'
 
 import { Effect } from 'effect'
 
-import { DeployFailed, resourceName } from './cloudflare/first-run'
+import { DeployFailed } from './cloudflare/first-run'
+import { localFolder, resourceName } from './product'
 
 // What the placeholders in the Worker config are replaced with.
 export interface ConfigValues {
@@ -30,7 +31,7 @@ export function bundlePaths(bundle: string) {
 export type BundleCommand = 'deploy' | 'plan'
 
 export function notBuiltMessage(command: BundleCommand): string {
-  return `The mailbox app has not been built yet. Run bun run build in the mailbox repository, then run ${command} again.`
+  return `The Courier Crow app has not been built yet. Run bun run build in the Courier Crow repository, then run ${command} again.`
 }
 
 // In the repository the bundle sits at packages/cli/bundle, next to the API
@@ -50,7 +51,7 @@ function missingPart(
     (await isSourceCheckout(bundle))
       ? new DeployFailed({ message: notBuiltMessage(command) })
       : new DeployFailed({
-          message: `The mailbox package is incomplete (missing ${path}). Reinstall it and run ${command} again.`
+          message: `The couriercrow package is incomplete (missing ${path}). Reinstall it and run ${command} again.`
         })
   )
 }
@@ -144,6 +145,7 @@ export function fillConfig(
       migrations_dir: from(paths.migrations)
     })),
     main: from(paths.main),
+    name: resourceName,
     // The uploaded Worker is exactly the file the bundle script built.
     no_bundle: true,
     r2_buckets: asRecords(config['r2_buckets']).map((bucket) => ({
@@ -162,14 +164,14 @@ export function fillConfig(
   }
 }
 
-// Writes the filled config to .mailbox/build/ next to the config file and
-// returns its path. Nothing inside the installed package is changed.
+// Writes the filled config to .courier-crow/build/ next to the config file
+// and returns its path. Nothing inside the installed package is changed.
 export function writeBuildConfig(
   directory: string,
   bundle: string,
   values: ConfigValues
 ): Effect.Effect<string, DeployFailed> {
-  const buildDirectory = join(directory, '.mailbox', 'build')
+  const buildDirectory = join(directory, localFolder, 'build')
   const path = join(buildDirectory, 'wrangler.json')
   const paths = bundlePaths(bundle)
 
@@ -189,9 +191,9 @@ export function writeBuildConfig(
     },
     catch: (reason) =>
       new DeployFailed({
-        message: `Could not prepare the Worker config in .mailbox/build: ${
+        message: `Could not prepare the Worker config in ${localFolder}/build: ${
           reason instanceof Error ? reason.message : String(reason)
-        }. Reinstall the mailbox CLI and run deploy again.`
+        }. Reinstall couriercrow and run deploy again.`
       })
   })
 }

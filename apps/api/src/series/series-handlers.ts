@@ -7,7 +7,7 @@ import {
   sendLimits,
   seriesLimits,
   seriesProviderMessage
-} from '@mailbox/core'
+} from '@couriercrow/core'
 import { Clock, Effect, Option, Schema } from 'effect'
 import { HttpApiBuilder } from 'effect/http-api'
 

@@ -3,7 +3,7 @@ import {
   mebibyte,
   sendLimits,
   tooLargeMessage
-} from '@mailbox/core/mail-rules'
+} from '@couriercrow/core/mail-rules'
 
 import type { Message } from '../api/types'
 

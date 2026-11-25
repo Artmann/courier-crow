@@ -1,5 +1,5 @@
 import type { SendEmail } from '@cloudflare/workers-types'
-import type { EmailAddress } from '@mailbox/core'
+import type { EmailAddress } from '@couriercrow/core'
 import { Context, Effect, Layer, Ref, Schema } from 'effect'
 
 export interface OutgoingMail {

@@ -1,4 +1,4 @@
-import { EmailAddress } from '@mailbox/core'
+import { EmailAddress } from '@couriercrow/core'
 import { Effect, Option, Schema } from 'effect'
 
 import {

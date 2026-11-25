@@ -1,7 +1,7 @@
 import { dirname, resolve } from 'node:path'
 
-import { ConfigError, validateMailConfig } from '@mailbox/core'
-import type { MailConfig } from '@mailbox/core'
+import { ConfigError, validateMailConfig } from '@couriercrow/core'
+import type { MailConfig } from '@couriercrow/core'
 import { Effect } from 'effect'
 
 export const defaultConfigPath = './mail.config.ts'

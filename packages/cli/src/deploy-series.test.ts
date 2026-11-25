@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises'
 
-import { desiredState, EmailAddress, exampleConfig, validateMailConfig } from '@mailbox/core'
-import type { CurrentState, MailConfig } from '@mailbox/core'
+import { desiredState, EmailAddress, exampleConfig, validateMailConfig } from '@couriercrow/core'
+import type { CurrentState, MailConfig } from '@couriercrow/core'
 import { Effect, Option, Schema } from 'effect'
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 
@@ -35,7 +35,7 @@ const withSeries: MailConfig = await Effect.runPromise(
 
 const unsubscribeDomain = `${hostname}/u/*`
 const secretWarning =
-  'Series for shop will not send until you run mailbox set-secret RESEND_API_KEY.'
+  'Series for shop will not send until you run crow set-secret RESEND_API_KEY.'
 
 let directory = ''
 let bundleDirectory = ''
@@ -73,7 +73,7 @@ const settled: CloudflareFakeOptions = {
   domains: {
     'acme.dev': { catchAllPointsToWorker: true, routingEnabled: true, sendingOnboarded: true }
   },
-  serviceTokens: [{ clientId: 'client-shop', id: 'token-shop', name: `mailbox app shop ${hostname}` }]
+  serviceTokens: [{ clientId: 'client-shop', id: 'token-shop', name: `courier-crow app shop ${hostname}` }]
 }
 
 test('adding series opens the unsubscribe page to everyone, then sets the series, and warns about the key', async () => {
@@ -100,21 +100,21 @@ test('adding series opens the unsubscribe page to everyone, then sets the series
         line.includes(unsubscribeDomain) ||
         line === 'unsubscribeApplications' ||
         line.startsWith('createUnsubscribeApplication') ||
-        line.includes('Mailbox unsubscribe') ||
+        line.includes('Courier Crow unsubscribe') ||
         line.startsWith('applyChanges')
     )
   ).toEqual([
     'unsubscribeApplications',
     `createUnsubscribeApplication ${hostname}`,
-    'createAccessPolicy application-1 Mailbox unsubscribe',
+    'createAccessPolicy application-1 Courier Crow unsubscribe',
     'applyChanges 2'
   ])
-  expect(inspect.policies?.find((policy) => policy.name === 'Mailbox unsubscribe')).toEqual({
+  expect(inspect.policies?.find((policy) => policy.name === 'Courier Crow unsubscribe')).toEqual({
     applicationId: 'application-1',
     decision: 'bypass',
     id: expect.any(String),
     include: [{ _tag: 'Everyone' }],
-    name: 'Mailbox unsubscribe',
+    name: 'Courier Crow unsubscribe',
     serviceTokenIds: []
   })
   expect(result.warnings).toEqual([secretWarning])
@@ -197,7 +197,7 @@ test('removing the last series closes the unsubscribe page', async () => {
     'deleteAccessApplication application-u'
   ])
   expect(inspect.applications?.has(unsubscribeDomain)).toEqual(false)
-  expect(inspect.policies?.some((policy) => policy.name === 'Mailbox unsubscribe')).toEqual(false)
+  expect(inspect.policies?.some((policy) => policy.name === 'Courier Crow unsubscribe')).toEqual(false)
 
   const again = await Effect.runPromise(
     buildPlan(withShop, { appVersion, takeOver: false }).pipe(Effect.provide(layer))
@@ -275,9 +275,9 @@ test('an unsubscribe application without its bypass policy gets the policy, not 
   expect(
     calls.filter(
       (line) =>
-        line.startsWith('createUnsubscribeApplication') || line.includes('Mailbox unsubscribe')
+        line.startsWith('createUnsubscribeApplication') || line.includes('Courier Crow unsubscribe')
     )
-  ).toEqual(['createAccessPolicy application-u Mailbox unsubscribe'])
+  ).toEqual(['createAccessPolicy application-u Courier Crow unsubscribe'])
 })
 
 test('an unsubscribe application Cloudflare made for more than the path is deleted, and nothing is opened', async () => {
@@ -292,10 +292,10 @@ test('an unsubscribe application Cloudflare made for more than the path is delet
   const error = await Effect.runPromise(Effect.flip(run(withSeries)))
 
   expect(error.message).toEqual(
-    `Cloudflare did not create the unsubscribe page as a path-only application (got ${hostname}/*). Nothing was opened. This needs a fix in mailbox; series can still unsubscribe by mail.`
+    `Cloudflare did not create the unsubscribe page as a path-only application (got ${hostname}/*). Nothing was opened. This needs a fix in Courier Crow; series can still unsubscribe by mail.`
   )
   expect(inspect.applications?.has(`${hostname}/*`)).toEqual(false)
-  expect(inspect.policies?.some((policy) => policy.name === 'Mailbox unsubscribe')).toEqual(false)
+  expect(inspect.policies?.some((policy) => policy.name === 'Courier Crow unsubscribe')).toEqual(false)
   expect(calls.filter((line) => line.startsWith('createAccessPolicy'))).toEqual([])
 })
 
@@ -360,7 +360,7 @@ test('an unsubscribe application with exactly the path in its destinations and d
   await Effect.runPromise(run(withSeries))
 
   expect(calls.filter((line) => line.startsWith('createAccessPolicy'))).toEqual([
-    'createAccessPolicy application-u Mailbox unsubscribe'
+    'createAccessPolicy application-u Courier Crow unsubscribe'
   ])
 })
 

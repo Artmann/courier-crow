@@ -1,4 +1,4 @@
-// Sends mail through a Mailbox deployment, as an app declared in
+// Sends mail through a Courier Crow deployment, as an app declared in
 // mail.config.ts. Plain fetch and Web APIs only, so it runs in Node, Bun,
 // Workers and edge runtimes. It never retries on its own.
 
@@ -6,9 +6,9 @@ import {
   enrollmentMessages,
   findStepsProblem,
   seriesLimits
-} from '@mailbox/core/mail-rules'
+} from '@couriercrow/core/mail-rules'
 
-// status is the HTTP status of Mailbox's answer, so an app can tell, for
+// status is the HTTP status of Courier Crow's answer, so an app can tell, for
 // example, a message that is being sent (409) from one that is not valid
 // (422). It is 0 when there was no answer to refuse: a missing setting, or a
 // template that could not be rendered.
@@ -28,7 +28,7 @@ export interface MailClientOptions {
   clientSecret?: string | undefined
   // For tests, and for runtimes with their own fetch.
   fetch?: typeof fetch | undefined
-  // Where the Mailbox app lives, for example https://mail.acme.dev.
+  // Where the Courier Crow app lives, for example https://mail.acme.dev.
   url?: string | undefined
 }
 
@@ -61,7 +61,7 @@ export type MailMessage = MessageBase &
 export type SendResult =
   | { id: string; state: 'sent' }
   | { id: string; state: 'queued' }
-  // id is null when Mailbox did not answer, so the outcome is unknown.
+  // id is null when Courier Crow did not answer, so the outcome is unknown.
   | {
       id: string | null
       isOutcomeUncertain: boolean
@@ -124,7 +124,7 @@ export interface StoredEnrollment {
   to: string
 }
 
-// Mailbox did not answer. Enrolling or cancelling again with the same key is
+// Courier Crow did not answer. Enrolling or cancelling again with the same key is
 // safe.
 export interface UnknownOutcome {
   id: null
@@ -149,9 +149,9 @@ export interface MailClient {
 const timeoutInMilliseconds = 90_000
 
 const missingSettingsMessage =
-  'Set MAILBOX_URL, MAILBOX_CLIENT_ID and MAILBOX_CLIENT_SECRET for this app. Run mailbox deploy to get them.'
+  'Set COURIER_CROW_URL, COURIER_CROW_CLIENT_ID and COURIER_CROW_CLIENT_SECRET for this app. Run crow deploy to get them.'
 const credentialsMessage =
-  "Mailbox rejected this app's credentials. Check MAILBOX_CLIENT_ID and MAILBOX_CLIENT_SECRET, or run mailbox rotate-app-secret <name>."
+  "Courier Crow rejected this app's credentials. Check COURIER_CROW_CLIENT_ID and COURIER_CROW_CLIENT_SECRET, or run crow rotate-app-secret <name>."
 const rendererMissingMessage =
   'Install @react-email/render to send React templates, or pass html and text.'
 
@@ -196,7 +196,7 @@ async function messageOf(response: Response): Promise<string | null> {
   }
 }
 
-// The origin of the app, from MAILBOX_URL. The service token secret goes in
+// The origin of the app, from COURIER_CROW_URL. The service token secret goes in
 // every request, so only https is taken, except for a local test server.
 function appAddress(value: string): string {
   let parsed: URL
@@ -204,7 +204,7 @@ function appAddress(value: string): string {
   try {
     parsed = new URL(value)
   } catch {
-    throw new MailClientError('MAILBOX_URL must start with https://.')
+    throw new MailClientError('COURIER_CROW_URL must start with https://.')
   }
 
   const isLocal =
@@ -214,12 +214,12 @@ function appAddress(value: string): string {
     parsed.protocol !== 'https:' &&
     !(parsed.protocol === 'http:' && isLocal)
   ) {
-    throw new MailClientError('MAILBOX_URL must start with https://.')
+    throw new MailClientError('COURIER_CROW_URL must start with https://.')
   }
 
   if (parsed.pathname !== '/' || parsed.search !== '' || parsed.hash !== '') {
     throw new MailClientError(
-      'MAILBOX_URL must be the address of the app only, for example https://mail.acme.dev.'
+      'COURIER_CROW_URL must be the address of the app only, for example https://mail.acme.dev.'
     )
   }
 
@@ -228,7 +228,7 @@ function appAddress(value: string): string {
 
 function notOurAnswer(status: number): MailClientError {
   return new MailClientError(
-    `Mailbox answered with status ${status} but not in the expected form. Check MAILBOX_URL.`,
+    `Courier Crow answered with status ${status} but not in the expected form. Check COURIER_CROW_URL.`,
     status
   )
 }
@@ -352,7 +352,7 @@ export function createMailClient(options: MailClientOptions): MailClient {
   const send = options.fetch ?? globalThis.fetch
 
   // One request, read as the API's body, or as an unknown outcome when
-  // Mailbox did not answer. Everything else throws. `uncertainty` says what
+  // Courier Crow did not answer. Everything else throws. `uncertainty` says what
   // the unknown outcome means for this request.
   const request = async (
     method: 'DELETE' | 'GET' | 'POST',
@@ -364,8 +364,8 @@ export function createMailClient(options: MailClientOptions): MailClient {
     const unreachable = (error: unknown): Answer => ({
       _tag: 'Unknown',
       notice: isTimeout(error)
-        ? `Mailbox at ${base} did not answer within ${timeoutInMilliseconds / 1000} seconds. ${uncertainty}`
-        : `Could not reach Mailbox at ${base}. ${uncertainty}`
+        ? `Courier Crow at ${base} did not answer within ${timeoutInMilliseconds / 1000} seconds. ${uncertainty}`
+        : `Could not reach Courier Crow at ${base}. ${uncertainty}`
     })
 
     let response: Response
@@ -422,7 +422,7 @@ export function createMailClient(options: MailClientOptions): MailClient {
     if (response.status >= 500) {
       return {
         _tag: 'Unknown',
-        notice: `${message ?? `Mailbox answered with status ${response.status}.`} ${uncertainty}`
+        notice: `${message ?? `Courier Crow answered with status ${response.status}.`} ${uncertainty}`
       }
     }
 
@@ -434,7 +434,7 @@ export function createMailClient(options: MailClientOptions): MailClient {
 
     if (message === null) {
       throw new MailClientError(
-        `Mailbox answered with status ${response.status}. Check MAILBOX_URL.`,
+        `Courier Crow answered with status ${response.status}. Check COURIER_CROW_URL.`,
         response.status
       )
     }

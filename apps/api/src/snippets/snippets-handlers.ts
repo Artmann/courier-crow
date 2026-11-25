@@ -5,8 +5,8 @@ import {
   snippetNameTakenMessage,
   snippetTooLongMessage,
   stripControlCharacters
-} from '@mailbox/core'
-import type { EmailAddress } from '@mailbox/core'
+} from '@couriercrow/core'
+import type { EmailAddress } from '@couriercrow/core'
 import { Effect, Option } from 'effect'
 import { HttpApiBuilder } from 'effect/http-api'
 

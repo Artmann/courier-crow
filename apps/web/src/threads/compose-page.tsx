@@ -1,4 +1,4 @@
-import { emailPattern } from '@mailbox/core/mail-rules'
+import { emailPattern } from '@couriercrow/core/mail-rules'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'

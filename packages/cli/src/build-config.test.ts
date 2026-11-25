@@ -21,13 +21,13 @@ const template = {
     {
       binding: 'DATABASE',
       database_id: '00000000-0000-0000-0000-000000000000',
-      database_name: 'mailbox',
+      database_name: 'courier-crow',
       migrations_dir: 'migrations'
     }
   ],
   main: 'src/worker.ts',
-  name: 'mailbox',
-  r2_buckets: [{ binding: 'MAIL_STORE', bucket_name: 'mailbox-mail' }],
+  name: 'courier-crow',
+  r2_buckets: [{ binding: 'MAIL_STORE', bucket_name: 'placeholder' }],
   preview_urls: false,
   routes: [{ custom_domain: true, pattern: 'mail.placeholder.invalid' }],
   workers_dev: false,
@@ -47,7 +47,7 @@ test('fills the placeholders and points the paths into the bundle', () => {
         hostname: 'mail.acme.dev'
       },
       bundlePaths('/pkg/bundle'),
-      '/work/.mailbox/build'
+      '/work/.courier-crow/build'
     )
   ).toEqual({
     assets: { binding: 'ASSETS', directory: '../../../pkg/bundle/web' },
@@ -56,16 +56,16 @@ test('fills the placeholders and points the paths into the bundle', () => {
       {
         binding: 'DATABASE',
         database_id: 'db-1',
-        database_name: 'mailbox',
+        database_name: 'courier-crow',
         migrations_dir: '../../../pkg/bundle/migrations'
       }
     ],
     main: '../../../pkg/bundle/worker/worker.js',
-    name: 'mailbox',
+    name: 'courier-crow',
     // The uploaded Worker is exactly the built file.
     no_bundle: true,
     preview_urls: false,
-    r2_buckets: [{ binding: 'MAIL_STORE', bucket_name: 'mailbox' }],
+    r2_buckets: [{ binding: 'MAIL_STORE', bucket_name: 'courier-crow' }],
     routes: [{ custom_domain: true, pattern: 'mail.acme.dev' }],
     workers_dev: false,
     vars: {
@@ -82,7 +82,7 @@ test('fills the placeholders and points the paths into the bundle', () => {
 
 // A folder laid out like the repository, with an empty bundle folder.
 async function sourceCheckout(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'mailbox-source-'))
+  const root = await mkdtemp(join(tmpdir(), 'courier-crow-source-'))
 
   await mkdir(join(root, 'apps', 'api'), { recursive: true })
   await writeFile(join(root, 'apps', 'api', 'wrangler.jsonc'), '{}')
@@ -99,7 +99,7 @@ test('a missing bundle in a source checkout asks for a build', async () => {
   ).toEqual(
     new DeployFailed({
       message:
-        'The mailbox app has not been built yet. Run bun run build in the mailbox repository, then run deploy again.'
+        'The Courier Crow app has not been built yet. Run bun run build in the Courier Crow repository, then run deploy again.'
     })
   )
   expect(
@@ -107,19 +107,19 @@ test('a missing bundle in a source checkout asks for a build', async () => {
   ).toEqual(
     new DeployFailed({
       message:
-        'The mailbox app has not been built yet. Run bun run build in the mailbox repository, then run plan again.'
+        'The Courier Crow app has not been built yet. Run bun run build in the Courier Crow repository, then run plan again.'
     })
   )
 })
 
 test('a missing bundle in an installed package asks for a reinstall', async () => {
-  const bundle = join(await mkdtemp(join(tmpdir(), 'mailbox-installed-')), 'bundle')
+  const bundle = join(await mkdtemp(join(tmpdir(), 'courier-crow-installed-')), 'bundle')
 
   expect(
     await Effect.runPromise(Effect.flip(readAppVersion(bundle, 'plan')))
   ).toEqual(
     new DeployFailed({
-      message: `The mailbox package is incomplete (missing ${join(bundle, 'version.json')}). Reinstall it and run plan again.`
+      message: `The couriercrow package is incomplete (missing ${join(bundle, 'version.json')}). Reinstall it and run plan again.`
     })
   )
 })

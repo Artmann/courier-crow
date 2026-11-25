@@ -1,4 +1,4 @@
-import type { ContactStatus, EmailAddress, ThreadId } from '@mailbox/core'
+import type { ContactStatus, EmailAddress, ThreadId } from '@couriercrow/core'
 import { Clock, Context, Effect, Layer, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 import type { SqlError } from 'effect/sql/SqlError'

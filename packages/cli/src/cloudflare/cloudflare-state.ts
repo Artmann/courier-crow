@@ -1,4 +1,4 @@
-import type { DomainName, EmailAddress } from '@mailbox/core'
+import type { DomainName, EmailAddress } from '@couriercrow/core'
 import { Schema } from 'effect'
 
 import { printable } from '../printable'
@@ -19,7 +19,7 @@ export type CloudflareChange =
   | { _tag: 'OnboardSending'; domain: DomainName }
   | { _tag: 'RemoveCatchAll'; domain: DomainName }
   // Only with --take-over: other Email Routing rules and MX records that
-  // were there before Mailbox.
+  // were there before Courier Crow.
   | { _tag: 'RemoveRoutingRules'; domain: DomainName; rules: readonly RoutingRule[] }
   | { _tag: 'ReplaceMxRecords'; domain: DomainName; records: readonly MxRecord[] }
   | { _tag: 'SetCatchAll'; domain: DomainName }
@@ -69,7 +69,7 @@ export function existingSetupMessage(setup: DomainSetup): string {
     parts.push(
       `MX records pointing to ${setup.foreignMxHosts.map(printable).join(', ')}`
     )
-    consequences.push('move incoming mail to Mailbox')
+    consequences.push('move incoming mail to Courier Crow')
   }
 
   if (setup.foreignRoutingRuleCount > 0) {

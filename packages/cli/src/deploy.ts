@@ -1,5 +1,5 @@
-import { desiredState, maxChangesPerRequest } from '@mailbox/core'
-import type { Change, DomainName, MailConfig } from '@mailbox/core'
+import { desiredState, maxChangesPerRequest } from '@couriercrow/core'
+import type { Change, DomainName, MailConfig } from '@couriercrow/core'
 import { Effect, Option } from 'effect'
 
 import { applyAppCredentials, printCredentials } from './app-credentials'
@@ -37,6 +37,7 @@ import {
 import type { DeployPlan } from './plan'
 import { accountPermissions } from './permissions'
 import { printable } from './printable'
+import { credentialsPath } from './product'
 import { renderPlan } from './render'
 import { Terminal } from './terminal'
 import { Wrangler, WranglerError } from './wrangler'
@@ -51,7 +52,7 @@ export const needsYesMessage =
 export const nothingChangedMessage = 'Nothing was changed.'
 
 export function seriesKeyMissingMessage(app: string): string {
-  return `Series for ${app} will not send until you run mailbox set-secret RESEND_API_KEY.`
+  return `Series for ${app} will not send until you run crow set-secret RESEND_API_KEY.`
 }
 
 export const unsubscribeApplicationRemovedMessage =
@@ -70,7 +71,7 @@ export interface DeployOptions {
   appWait?: { everyMilliseconds: number; upToMilliseconds: number }
   // Where the app's files (the bundle) are.
   bundleDirectory: string
-  // The folder of the config file. .mailbox/ is created in it.
+  // The folder of the config file. .courier-crow/ is created in it.
   directory: string
   takeOver: boolean
   // Skips the question before anything is applied.
@@ -204,7 +205,7 @@ function waitForApp(
         orElse: () =>
           Effect.fail(
             new MailboxApiError({
-              message: `The mailbox app was deployed but is not answering at ${hostname} yet. DNS for a new hostname can take a few minutes. Run deploy again.`
+              message: `The Courier Crow app was deployed but is not answering at ${hostname} yet. DNS for a new hostname can take a few minutes. Run deploy again.`
             })
           )
       })
@@ -367,7 +368,7 @@ export function deploy(
 
       if (Option.isNone(application)) {
         return yield* new DeployFailed({
-          message: `The Access application for ${hostname} was not found. Delete .mailbox/credentials.json and run deploy again to create it.`
+          message: `The Access application for ${hostname} was not found. Delete ${credentialsPath} and run deploy again to create it.`
         })
       }
 
@@ -409,7 +410,7 @@ export function deploy(
 
       yield* terminal.print('Applying database migrations.')
       yield* wrangler.applyMigrations(configPath)
-      yield* terminal.print(`Deploying the mailbox app to ${hostname}.`)
+      yield* terminal.print(`Deploying the Courier Crow app to ${hostname}.`)
       yield* wrangler.deploy(configPath)
 
       // The plan was computed against an app that did not accept the old
@@ -654,7 +655,7 @@ export function deploy(
                 }
 
                 return yield* new DeployFailed({
-                  message: `Cloudflare did not create the unsubscribe page as a path-only application (got ${printable(describeCoverage(coverage.value))}). Nothing was opened. This needs a fix in mailbox; series can still unsubscribe by mail.`
+                  message: `Cloudflare did not create the unsubscribe page as a path-only application (got ${printable(describeCoverage(coverage.value))}). Nothing was opened. This needs a fix in Courier Crow; series can still unsubscribe by mail.`
                 })
               }
 
@@ -740,7 +741,7 @@ export function deploy(
     }
 
     // The app answers at its new hostname and its apps have credentials
-    // there: what Mailbox made for the old hostname goes, exactly what the
+    // there: what Courier Crow made for the old hostname goes, exactly what the
     // plan listed. Something gone already is fine.
     if (plan.movesFrom !== undefined) {
       for (const application of plan.movesFrom.applications) {

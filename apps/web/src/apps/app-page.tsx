@@ -1,4 +1,4 @@
-import { cn } from '@mailbox/ui'
+import { cn } from '@couriercrow/ui'
 import { Link } from 'react-router'
 
 import { appPath, appSeriesPath, appUnsubscribedPath } from '../paths'

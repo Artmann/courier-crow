@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from 'bun:test'
-import { maxEnrollmentRequestBytes } from '@mailbox/core'
+import { maxEnrollmentRequestBytes } from '@couriercrow/core'
 import { Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 

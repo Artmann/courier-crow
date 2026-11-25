@@ -1,4 +1,4 @@
-import { formatSize } from '@mailbox/core/mail-rules'
+import { formatSize } from '@couriercrow/core/mail-rules'
 import { Paperclip } from 'lucide-react'
 
 import type { Attachment } from '../api/types'

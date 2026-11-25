@@ -1,4 +1,4 @@
-import { contactStatuses } from '@mailbox/core'
+import { contactStatuses } from '@couriercrow/core'
 import { Schema } from 'effect'
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from 'effect/http-api'
 

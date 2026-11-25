@@ -7,7 +7,7 @@ import {
   planChanges,
   queueDraft,
   validateMailConfig
-} from '@mailbox/core'
+} from '@couriercrow/core'
 import { Context, Effect, Fiber, Layer, Logger, Schema, Scope } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 import { TestClock } from 'effect/testing'

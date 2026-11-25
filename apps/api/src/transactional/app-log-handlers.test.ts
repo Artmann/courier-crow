@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { DomainName, EmailAddress } from '@mailbox/core'
+import { DomainName, EmailAddress } from '@couriercrow/core'
 import { Effect, Layer, Logger, Schema, Scope } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 

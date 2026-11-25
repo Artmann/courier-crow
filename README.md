@@ -1,16 +1,16 @@
-# Mailbox
+# Courier Crow
 
 ## What it is
 
-Mailbox is a shared inbox for your side projects that runs in your own Cloudflare account. You list your domains, mailboxes, people and apps in one file, `mail.config.ts`, and one command sets up receiving, sending, sign-in, storage and the web app. Your people read and answer mail in the browser, and your apps send transactional mail through it; it is not a mail server, so there is no IMAP, POP or SMTP.
+Courier Crow is a shared inbox for your side projects that runs in your own Cloudflare account. You list your domains, mailboxes, people and apps in one file, `mail.config.ts`, and one command sets up receiving, sending, sign-in, storage and the web app. Your people read and answer mail in the browser, and your apps send transactional mail through it; it is not a mail server, so there is no IMAP, POP or SMTP.
 
 ## Project status
 
-Mailbox is built and tested locally and in CI. It has never been deployed to a real Cloudflare account yet, so parts of it rest on Cloudflare's and Resend's documentation only. The open questions are listed in `docs/superpowers/specs/2026-11-23-mailbox-design.md`, under "Open questions for the Cloudflare spike".
+Courier Crow is built and tested locally and in CI. It has never been deployed to a real Cloudflare account yet, so parts of it rest on Cloudflare's and Resend's documentation only. The open questions are listed in `docs/superpowers/specs/2026-11-23-mailbox-design.md`, under "Open questions for the Cloudflare spike".
 
 ## What you need before you start
 
-What it costs: Mailbox needs the Workers Paid plan ($5 a month), for sending and for D1's query limits. Cloudflare's D1 limits page allows 50 database queries in one Worker invocation on the Free plan and 1,000 on Workers Paid. Mailbox keeps every invocation under 800, but the daily clean-up run, a deploy with many changes and a received message with about 40 attachments or more need more than 50, so they fail on the Free plan. Receiving with Cloudflare Email Routing costs nothing extra. The Workers Paid plan includes a sending quota (3,000 messages a month when this was written; check Cloudflare's pricing page), and messages past it are billed by Cloudflare. Cloudflare Access, which handles sign-in, is free for up to 50 people. D1 and R2 storage fit in the included amounts for a few mailboxes.
+What it costs: Courier Crow needs the Workers Paid plan ($5 a month), for sending and for D1's query limits. Cloudflare's D1 limits page allows 50 database queries in one Worker invocation on the Free plan and 1,000 on Workers Paid. Courier Crow keeps every invocation under 800, but the daily clean-up run, a deploy with many changes and a received message with about 40 attachments or more need more than 50, so they fail on the Free plan. Receiving with Cloudflare Email Routing costs nothing extra. The Workers Paid plan includes a sending quota (3,000 messages a month when this was written; check Cloudflare's pricing page), and messages past it are billed by Cloudflare. Cloudflare Access, which handles sign-in, is free for up to 50 people. D1 and R2 storage fit in the included amounts for a few mailboxes.
 
 You need:
 
@@ -31,7 +31,7 @@ These steps follow Cloudflare's documentation; we have not yet checked them agai
 ### Create the API token
 
 1. In the Cloudflare dashboard, open My Profile > API Tokens and choose Create Token.
-2. Choose Create Custom Token. Give it a name such as `mailbox`.
+2. Choose Create Custom Token. Give it a name such as `courier-crow`.
 3. Under Permissions, add one row for each of these (the first part is the type, then the permission, then the level):
 
 - `Account > D1 > Edit`
@@ -64,7 +64,7 @@ bun run build
 
 `bun run build` builds the web app, the API Worker and the bundle that `deploy` uploads (`packages/cli/bundle`). Run it again after you pull changes.
 
-### 2. Make the mailbox command available
+### 2. Make the crow command available
 
 The packages are not published to npm. Register them with `bun link` from the repository:
 
@@ -82,17 +82,17 @@ cd ~
 mkdir my-mail && cd my-mail
 git init
 echo '{ "private": true, "type": "module" }' > package.json
-printf 'node_modules\n.mailbox\n.env\n' > .gitignore
-bun link --save @mailbox/cli @mailbox/core
+printf 'node_modules\n.courier-crow\n.env\n' > .gitignore
+bun link --save couriercrow @couriercrow/core
 ```
 
-`bun link --save` adds both packages to that `package.json` and installs the `mailbox` command into `node_modules/.bin`, so `bunx mailbox` runs it. The `.gitignore` keeps installed packages, the deploy credentials (`.mailbox/`) and your token (`.env`) out of git.
+`bun link --save` adds both packages to that `package.json` and installs the `crow` command into `node_modules/.bin`, so `bunx crow` runs it. The `.gitignore` keeps installed packages, the deploy credentials (`.courier-crow/`) and your token (`.env`) out of git.
 
 ### 4. Write mail.config.ts
 
 ```ts
 // mail.config.ts
-import { defineMail } from '@mailbox/core'
+import { defineMail } from '@couriercrow/core'
 
 export default defineMail({
   // Where the web app lives. It must be on a domain in your Cloudflare
@@ -141,7 +141,7 @@ The `.gitignore` from step 3 keeps `.env` out of git. Exporting the two variable
 ### See the plan
 
 ```bash
-bunx mailbox plan
+bunx crow plan
 ```
 
 `plan` reads your config, your Cloudflare account and the running app, and prints what `deploy` would change. Nothing is changed. Lines start with:
@@ -157,16 +157,16 @@ The CLI looks for `mail.config.ts` in the current folder. Pass `--config <path>`
 ### Deploy
 
 ```bash
-bunx mailbox deploy
+bunx crow deploy
 ```
 
 Deploy shows the plan, asks `Apply these changes? (yes/no)` and applies it. `--yes` skips the question; without a terminal it is required. Every step can be run again after a failure: steps that are done are found and skipped.
 
 The first deploy creates, in your account:
 
-- a D1 database `mailbox` and an R2 bucket `mailbox`, which hold all mail;
+- a D1 database `courier-crow` and an R2 bucket `courier-crow`, which hold all mail;
 - a Cloudflare Access application on `app.hostname`, with a policy that allows exactly your people and a service token the CLI uses to reach the app;
-- a Worker `mailbox` on `app.hostname` that serves the web app and its API and receives mail. Every 5 minutes it sends the series steps that are due. Once a day, at 03:00 UTC, it deletes uploads that no draft used for 24 hours and the stored content of app mail and of ended series enrolments after 30 days, removes what unsaved series enrolments and unsaved messages left behind, finishes enrolments with no step left, and finishes the save of any message that stopped halfway (more than an hour ago), so its conversation, its counts and its contact are right. Each job does a bounded amount per day;
+- a Worker `courier-crow` on `app.hostname` that serves the web app and its API and receives mail. Every 5 minutes it sends the series steps that are due. Once a day, at 03:00 UTC, it deletes uploads that no draft used for 24 hours and the stored content of app mail and of ended series enrolments after 30 days, removes what unsaved series enrolments and unsaved messages left behind, finishes enrolments with no step left, and finishes the save of any message that stopped halfway (more than an hour ago), so its conversation, its counts and its contact are right. Each job does a bounded amount per day;
 - for each domain: Email Routing with its MX and SPF records, a catch-all rule that sends all mail to the Worker, and the sending setup with its DKIM records;
 - your domains, mailboxes and people in the app.
 
@@ -185,13 +185,13 @@ Warnings do not stop the deploy:
 
 Open `https://<app.hostname>`. Access asks who you are before the app loads, with the login methods set up in Zero Trust. Members of your Cloudflare account can sign in at once. Everyone else needs the One-time PIN method from "Set up Zero Trust" above; without it, Access has no way to let them in. Like that section, this follows Cloudflare's documentation and is not yet checked against a real account.
 
-### The .mailbox folder
+### The .courier-crow folder
 
-Deploy writes `.mailbox/credentials.json` next to `mail.config.ts`. It holds the Access service token that lets the CLI talk to the app. Deploy adds `.mailbox/` to the `.gitignore` in that folder. Never commit it: anyone with the token can change who has access. If it is lost, the next deploy creates a new token.
+Deploy writes `.courier-crow/credentials.json` next to `mail.config.ts`. It holds the Access service token that lets the CLI talk to the app. Deploy adds `.courier-crow/` to the `.gitignore` in that folder. Never commit it: anyone with the token can change who has access. If it is lost, the next deploy creates a new token.
 
-In a folder without `.mailbox/`, for example a fresh clone of your config repository, `plan` cannot read the running app. It shows everything as new, as for a first deploy: the App section and every domain, mailbox and person. `deploy` then says `Created new deploy credentials because .mailbox/credentials.json was missing.`, deploys the app again, plans again with the app's real state, and shows that plan and asks again before it changes mail, people or apps.
+In a folder without `.courier-crow/`, for example a fresh clone of your config repository, `plan` cannot read the running app. It shows everything as new, as for a first deploy: the App section and every domain, mailbox and person. `deploy` then says `Created new deploy credentials because .courier-crow/credentials.json was missing.`, deploys the app again, plans again with the app's real state, and shows that plan and asks again before it changes mail, people or apps.
 
-`.mailbox/build/wrangler.json` is the Worker config deploy fills in; it is written again on every deploy.
+`.courier-crow/build/wrangler.json` is the Worker config deploy fills in; it is written again on every deploy.
 
 ## Daily use
 
@@ -235,7 +235,7 @@ A mailbox you remove from the config is archived: its mail stays and its people 
 
 ## Changing things
 
-Edit `mail.config.ts`, run `bunx mailbox plan` to check, then `bunx mailbox deploy`.
+Edit `mail.config.ts`, run `bunx crow plan` to check, then `bunx crow deploy`.
 
 - Add a mailbox: add it under its domain with its people.
 - Add a person: add them under `people` and to the mailboxes they should read. Deploy adds their email to the Access policy.
@@ -243,20 +243,20 @@ Edit `mail.config.ts`, run `bunx mailbox plan` to check, then `bunx mailbox depl
 - Add a domain: add the zone to Cloudflare first, then add the domain and its mailboxes to the config. Deploy sets up receiving and sending for it.
 - Remove a mailbox: remove it from the config. It is archived, never deleted. Its mail stays readable for its people. Put it back in the config to restore it.
 - Remove a domain: it stops receiving mail (the catch-all rule is removed) and its mailboxes are archived with their mail.
-- A domain that already has mail set up elsewhere: if it has MX records or Email Routing rules that Mailbox did not create, plan and deploy stop and list them. Run `bunx mailbox deploy --take-over` to replace exactly the records and rules the plan shows; it stops if new ones appear while you confirm. Mail from the old provider is not imported.
-- Move to a new hostname: change `app.hostname` and run `bunx mailbox deploy --take-over`. Deploy sets up Access and the Worker on the new hostname, gives every app new credentials (`~ apps get new credentials (the app moves to <hostname>)`), and then removes what Mailbox made for the old hostname: its Access application, its deploy service token and the `mailbox app <name> <old hostname>` tokens. The plan lists each of them with a `-` line first. Access applications and tokens without Mailbox's names are never touched. If a move stops halfway, the next `bunx mailbox deploy` finishes it: once the app answers at the new hostname, deploy also plans to remove the deploy and app tokens and the `Mailbox` Access applications that are named for another hostname, with the same `-` lines. `--take-over` also replaces a Worker named `mailbox` that is not a Mailbox app.
+- A domain that already has mail set up elsewhere: if it has MX records or Email Routing rules that Courier Crow did not create, plan and deploy stop and list them. Run `bunx crow deploy --take-over` to replace exactly the records and rules the plan shows; it stops if new ones appear while you confirm. Mail from the old provider is not imported.
+- Move to a new hostname: change `app.hostname` and run `bunx crow deploy --take-over`. Deploy sets up Access and the Worker on the new hostname, gives every app new credentials (`~ apps get new credentials (the app moves to <hostname>)`), and then removes what Courier Crow made for the old hostname: its Access application, its deploy service token and the `courier-crow app <name> <old hostname>` tokens. The plan lists each of them with a `-` line first. Access applications and tokens without Courier Crow's names are never touched. If a move stops halfway, the next `bunx crow deploy` finishes it: once the app answers at the new hostname, deploy also plans to remove the deploy and app tokens and the `Courier Crow` Access applications that are named for another hostname, with the same `-` lines. `--take-over` also replaces a Worker named `courier-crow` that is not a Courier Crow app.
 
 ## Deleting mail
 
 ```bash
-bunx mailbox purge hello@acme.dev
+bunx crow purge hello@acme.dev
 ```
 
 Purge deletes an archived mailbox and all its mail for good: every message, attachment and draft, the stored files, and the mailbox itself. It cannot be undone. It works only on an archived mailbox (remove it from the config and deploy first), only in a terminal, and only after you type the address again. A large mailbox is deleted in parts and purge shows the progress. If purge stops halfway, run it again: it goes on where it stopped. While a purge is not finished, the mailbox cannot be restored. Deploy never deletes mail.
 
 ## Sending mail from your app
 
-Apps can send mail such as sign-up confirmations, password resets and receipts through the same deployment. The templates stay in your app's code; Mailbox sends what the app renders and keeps a log of it. Cloudflare's sending is for transactional mail only: do not send newsletters or marketing mail this way.
+Apps can send mail such as sign-up confirmations, password resets and receipts through the same deployment. The templates stay in your app's code; Courier Crow sends what the app renders and keeps a log of it. Cloudflare's sending is for transactional mail only: do not send newsletters or marketing mail this way.
 
 ### Declare the app
 
@@ -284,33 +284,33 @@ App names use lower-case letters, digits and dashes. The plan shows the app in a
 
 ### Deploy
 
-Deploy creates a Cloudflare Access service token for the app, named `mailbox app shop mail.acme.dev`, and lets it through a policy `Mailbox apps`. At the end it prints, once:
+Deploy creates a Cloudflare Access service token for the app, named `courier-crow app shop mail.acme.dev`, and lets it through a policy `Courier Crow apps`. At the end it prints, once:
 
 ```
 App shop can now send mail. Store these in the app's environment. The secret is shown only once.
-  MAILBOX_URL=https://mail.acme.dev
-  MAILBOX_CLIENT_ID=…
-  MAILBOX_CLIENT_SECRET=…
+  COURIER_CROW_URL=https://mail.acme.dev
+  COURIER_CROW_CLIENT_ID=…
+  COURIER_CROW_CLIENT_SECRET=…
 ```
 
-Put the three values in the app's environment. The CLI does not store the secret anywhere. If a deploy stops before the app got its token, the next deploy deletes the unused token, creates a new one, says `App shop got new credentials because the previous deploy did not finish.` and prints the values. If it fails with `Could not save the credentials of shop. ...`, run deploy again; if that prints no credentials for shop, run `bunx mailbox rotate-app-secret shop`.
+Put the three values in the app's environment. The CLI does not store the secret anywhere. If a deploy stops before the app got its token, the next deploy deletes the unused token, creates a new one, says `App shop got new credentials because the previous deploy did not finish.` and prints the values. If it fails with `Could not save the credentials of shop. ...`, run deploy again; if that prints no credentials for shop, run `bunx crow rotate-app-secret shop`.
 
-Deploy prints the secret to its output. `mailbox deploy --yes` in CI therefore writes it into the CI log, where anyone who can read the log can use it. Run the first deploy of a new app by hand, in a terminal, and use CI only for deploys that add no app.
+Deploy prints the secret to its output. `crow deploy --yes` in CI therefore writes it into the CI log, where anyone who can read the log can use it. Run the first deploy of a new app by hand, in a terminal, and use CI only for deploys that add no app.
 
 The plan also shows `- delete unused credentials of <app>` for app tokens that no app uses any more (for example after a rotate whose clean-up failed), and `~ move shop to <domain>` when an app's domain changes; deploy cleans up and moves them. When `app.hostname` changes, the new Access application lets no app token through, so the plan shows `~ give shop new credentials (the app moved to <hostname>)` for each app, and deploy prints the new values: update each app's environment.
 
 ### Send from the app
 
-`@mailbox/client` is in `packages/client`. It is not published to npm; link it like the CLI (`cd packages/client && bun link`, then `bun link --save @mailbox/client` in your app). It uses plain `fetch`, so it runs in Node, Bun, Workers and edge runtimes. To send React Email templates, install `@react-email/render` and React in the app too.
+`@couriercrow/client` is in `packages/client`. It is not published to npm; link it like the CLI (`cd packages/client && bun link`, then `bun link --save @couriercrow/client` in your app). It uses plain `fetch`, so it runs in Node, Bun, Workers and edge runtimes. To send React Email templates, install `@react-email/render` and React in the app too.
 
 ```ts
-import { createMailClient } from '@mailbox/client'
+import { createMailClient } from '@couriercrow/client'
 import { ResetPassword } from './emails/reset-password'
 
 const mail = createMailClient({
-  clientId: process.env.MAILBOX_CLIENT_ID,
-  clientSecret: process.env.MAILBOX_CLIENT_SECRET,
-  url: process.env.MAILBOX_URL
+  clientId: process.env.COURIER_CROW_CLIENT_ID,
+  clientSecret: process.env.COURIER_CROW_CLIENT_SECRET,
+  url: process.env.COURIER_CROW_URL
 })
 
 const result = await mail.send({
@@ -334,12 +334,12 @@ Instead of `template`, pass `html` and `text`. Each message goes to one address.
 - `{ id, state: 'failed', isOutcomeUncertain: false, notice }`: it was not sent. `notice` says why. Sending again with the same key tries again.
 - `{ id, state: 'failed', isOutcomeUncertain: true, notice }`: it is not known whether it went out, for example after a timeout. Sending again with the same key is refused with `This message may already have been sent. Pass allowDuplicate to send it again.` Check first, then pass `allowDuplicate: true`.
 
-When Mailbox cannot be reached or does not answer within 90 seconds, `send` gives an uncertain failure with `id: null` instead of throwing. Problems with the message itself (a sender the app may not use, a missing key, a body that is too large) throw a `MailClientError` with Mailbox's message. Wrong credentials throw `Mailbox rejected this app's credentials. ...`. The client never retries on its own; `getMessage(id)` reads a message back.
+When Courier Crow cannot be reached or does not answer within 90 seconds, `send` gives an uncertain failure with `id: null` instead of throwing. Problems with the message itself (a sender the app may not use, a missing key, a body that is too large) throw a `MailClientError` with Courier Crow's message. Wrong credentials throw `Courier Crow rejected this app's credentials. ...`. The client never retries on its own; `getMessage(id)` reads a message back.
 
-A `MailClientError` has the HTTP `status` of Mailbox's answer (0 when there was none), so the app can tell a message that is still being sent from one that is not valid:
+A `MailClientError` has the HTTP `status` of Courier Crow's answer (0 when there was none), so the app can tell a message that is still being sent from one that is not valid:
 
 ```ts
-import { MailClientError } from '@mailbox/client'
+import { MailClientError } from '@couriercrow/client'
 
 try {
   await mail.send(message)
@@ -366,18 +366,18 @@ Removing an app from the config deletes its token, so it can no longer send. Its
 ### Rotate a secret
 
 ```bash
-bunx mailbox rotate-app-secret shop
+bunx crow rotate-app-secret shop
 ```
 
-It asks `Rotate the secret of shop? The current secret stops working at once. (yes/no)`, then creates a new token, switches the app to it, prints the new values and then deletes the old token. Update the app's environment right away. It needs a terminal. If it says `Could not save the new secret of shop. The current secret still works. ...`, nothing changed for the app. If it says `Could not confirm that the new credentials of shop were saved. ...`, Mailbox did not answer, so the app may already need the new secret, which was not printed: if the app can no longer send, run the rotate again. If only deleting the old token fails, it says so, the old secret no longer sends, and the next deploy cleans it up.
+It asks `Rotate the secret of shop? The current secret stops working at once. (yes/no)`, then creates a new token, switches the app to it, prints the new values and then deletes the old token. Update the app's environment right away. It needs a terminal. If it says `Could not save the new secret of shop. The current secret still works. ...`, nothing changed for the app. If it says `Could not confirm that the new credentials of shop were saved. ...`, Courier Crow did not answer, so the app may already need the new secret, which was not printed: if the app can no longer send, run the rotate again. If only deleting the old token fails, it says so, the old secret no longer sends, and the next deploy cleans it up.
 
 ## Sending a series
 
-A series is a few mails that go out over days to one person, for example a welcome now, tips after 3 days and a check-in after a week. Cloudflare's sending is for transactional mail only, so series go through a second provider: [Resend](https://resend.com). An app enrols a person with one call and can cancel with one call. Every series mail has an unsubscribe link and header, and Mailbox handles the unsubscribe.
+A series is a few mails that go out over days to one person, for example a welcome now, tips after 3 days and a check-in after a week. Cloudflare's sending is for transactional mail only, so series go through a second provider: [Resend](https://resend.com). An app enrols a person with one call and can cancel with one call. Every series mail has an unsubscribe link and header, and Courier Crow handles the unsubscribe.
 
 ### Set up the provider
 
-1. Create a Resend account, add your domain there and verify it, and create an API key that can send. Until the domain is verified, Resend is in test mode: it answers 403 to mail for anyone but your own address, and Mailbox takes a 403 as a problem with the account, so it pauses every series until the domain is verified.
+1. Create a Resend account, add your domain there and verify it, and create an API key that can send. Until the domain is verified, Resend is in test mode: it answers 403 to mail for anyone but your own address, and Courier Crow takes a 403 as a problem with the account, so it pauses every series until the domain is verified.
 2. Name the provider in `mail.config.ts` and give each app that sends series its settings:
 
    ```ts
@@ -401,10 +401,10 @@ A series is a few mails that go out over days to one person, for example a welco
 4. Store the key once:
 
    ```bash
-   bunx mailbox set-secret RESEND_API_KEY
+   bunx crow set-secret RESEND_API_KEY
    ```
 
-   It asks for the value without showing it, or reads it from stdin when you pipe it in (`bunx mailbox set-secret RESEND_API_KEY < key.txt`). It runs `wrangler secret put` against the deployed Worker and passes the value on wrangler's stdin only: it is never printed, logged or written to disk. Deploy the app first. Until the key is set, deploy ends with `Series for shop will not send until you run mailbox set-secret RESEND_API_KEY.` and enrolling is refused with `Series are not set up yet: RESEND_API_KEY is missing. Run mailbox set-secret RESEND_API_KEY.`
+   It asks for the value without showing it, or reads it from stdin when you pipe it in (`bunx crow set-secret RESEND_API_KEY < key.txt`). It runs `wrangler secret put` against the deployed Worker and passes the value on wrangler's stdin only: it is never printed, logged or written to disk. Deploy the app first. Until the key is set, deploy ends with `Series for shop will not send until you run crow set-secret RESEND_API_KEY.` and enrolling is refused with `Series are not set up yet: RESEND_API_KEY is missing. Run crow set-secret RESEND_API_KEY.`
 
 ### Enrol and cancel
 
@@ -423,21 +423,21 @@ await mail.enroll({
 await mail.cancelEnrollment(`onboarding-${user.id}`)
 ```
 
-`after` is the time from the enrolment: minutes, hours or days, for example `'3 days'`. Steps go in order of time. A step takes `template` or `html` and `text`. The client renders every step when you call `enroll` and sends them all to Mailbox, so **a step's content is fixed at enrolment**: it cannot use data that only exists later. To change it, cancel and enrol again with a new key.
+`after` is the time from the enrolment: minutes, hours or days, for example `'3 days'`. Steps go in order of time. A step takes `template` or `html` and `text`. The client renders every step when you call `enroll` and sends them all to Courier Crow, so **a step's content is fixed at enrolment**: it cannot use data that only exists later. To change it, cancel and enrol again with a new key.
 
-`enroll` gives the enrolment: `{ id, key, series, state, steps, to, createdAt }`, with each step's `dueAt` and `state`. Enrolling again with the same key and content gives the same enrolment, so a retry is safe; the same key with other content is refused with `key "<key>" was already used for a different enrolment. Use a new key.` When Mailbox does not answer, `enroll` and `cancelEnrollment` give `{ id: null, isOutcomeUncertain: true, notice, state: 'unknown' }` instead of throwing; doing it again with the same key is safe. `getEnrollment(key)` reads one back. Mistakes throw a `MailClientError` before anything is sent, with the same messages the API uses, for example `"3 weeks" is not a duration. Use minutes, hours or days, for example "3 days".`
+`enroll` gives the enrolment: `{ id, key, series, state, steps, to, createdAt }`, with each step's `dueAt` and `state`. Enrolling again with the same key and content gives the same enrolment, so a retry is safe; the same key with other content is refused with `key "<key>" was already used for a different enrolment. Use a new key.` When Courier Crow does not answer, `enroll` and `cancelEnrollment` give `{ id: null, isOutcomeUncertain: true, notice, state: 'unknown' }` instead of throwing; doing it again with the same key is safe. `getEnrollment(key)` reads one back. Mistakes throw a `MailClientError` before anything is sent, with the same messages the API uses, for example `"3 weeks" is not a duration. Use minutes, hours or days, for example "3 days".`
 
 `examples/shop/enroll.tsx` is a working example.
 
 ### What recipients see
 
-Steps go out every 5 minutes: a step is at most about 5 minutes late. The steps of one enrolment go out in order, one per run, so a step that is held back holds the later ones too. A step more than 7 days late (after a long outage) is skipped with `too late to send`; a later step still goes out on its own time. Time series spend paused (no key, a refused key, a used-up quota, a 429 that Mailbox cannot read) does not count toward the 7 days: a step due during the pause is late only from the moment the pause ended, and a step due before it is late by the time before the pause plus the time since. So a step that was already more than 7 days late when the pause began is still skipped. A missing-key pause ends on the first run after `mailbox set-secret RESEND_API_KEY`; the others end with the first mail that goes out. Any pause also ends at the start of a run when no active enrolment has a step left to send. While series are paused, the app's Series tab says `Series are paused: <reason>. Nothing is lost; steps go out when this is fixed.` Every mail has a footer with your postal address and an `Unsubscribe` link, and the headers `List-Unsubscribe` (the page and an `unsubscribe+…@acme.dev` address) and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`, so mail programs show their own unsubscribe button.
+Steps go out every 5 minutes: a step is at most about 5 minutes late. The steps of one enrolment go out in order, one per run, so a step that is held back holds the later ones too. A step more than 7 days late (after a long outage) is skipped with `too late to send`; a later step still goes out on its own time. Time series spend paused (no key, a refused key, a used-up quota, a 429 that Courier Crow cannot read) does not count toward the 7 days: a step due during the pause is late only from the moment the pause ended, and a step due before it is late by the time before the pause plus the time since. So a step that was already more than 7 days late when the pause began is still skipped. A missing-key pause ends on the first run after `crow set-secret RESEND_API_KEY`; the others end with the first mail that goes out. Any pause also ends at the start of a run when no active enrolment has a step left to send. While series are paused, the app's Series tab says `Series are paused: <reason>. Nothing is lost; steps go out when this is fixed.` Every mail has a footer with your postal address and an `Unsubscribe` link, and the headers `List-Unsubscribe` (the page and an `unsubscribe+…@acme.dev` address) and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`, so mail programs show their own unsubscribe button.
 
 The link opens a small page on `mail.acme.dev/u/…` that asks `Unsubscribe kim@example.com from shop mail?` with one button. After the button, or a one-click unsubscribe from the mail program, or a mail to the unsubscribe address, it says `You are unsubscribed. You will still get mail about your account.` An unsubscribe stops every series of that app for that address. It does not stop transactional mail: a password reset still arrives. Enrolling an address that unsubscribed is accepted, but the enrolment is `unsubscribed` and nothing is sent, so your app does not need to know.
 
 ### In the web app
 
-The app's page has three tabs. **Sent** is the log. **Series** lists the enrolments with recipient, series, state (Active, Finished, Cancelled, Unsubscribed) and the time of the next step; an enrolment opens with each step's time, state and stored content. A step that failed says why; a failed step is not tried again, and the series goes on with the next step. The exception is Resend's rate limit (a 429 whose answer names `rate_limit_exceeded`): such a step goes back to scheduled 15 minutes later, up to 5 times, and fails only after that, and the run stops there. A used-up daily or monthly quota pauses series instead (`Resend's sending quota is used up`), and so does any other 429 (`Resend is refusing sends (HTTP 429)`): no step is used up, and they go out once Resend takes mail again. A step whose outcome is not known shows `May have been sent` and is never sent again. **Unsubscribed** lists the addresses that unsubscribed, with **Allow again** behind the question `Only do this if the person asked to get these mails again.` Mailbox records who allowed an address again.
+The app's page has three tabs. **Sent** is the log. **Series** lists the enrolments with recipient, series, state (Active, Finished, Cancelled, Unsubscribed) and the time of the next step; an enrolment opens with each step's time, state and stored content. A step that failed says why; a failed step is not tried again, and the series goes on with the next step. The exception is Resend's rate limit (a 429 whose answer names `rate_limit_exceeded`): such a step goes back to scheduled 15 minutes later, up to 5 times, and fails only after that, and the run stops there. A used-up daily or monthly quota pauses series instead (`Resend's sending quota is used up`), and so does any other 429 (`Resend is refusing sends (HTTP 429)`): no step is used up, and they go out once Resend takes mail again. A step whose outcome is not known shows `May have been sent` and is never sent again. **Unsubscribed** lists the addresses that unsubscribed, with **Allow again** behind the question `Only do this if the person asked to get these mails again.` Courier Crow records who allowed an address again.
 
 The stored content of an enrolment is deleted 30 days after it finished, was cancelled or was unsubscribed. The rows stay.
 
@@ -451,7 +451,7 @@ The stored content of an enrolment is deleted 30 days after it finished, was can
 
 ## Outreach
 
-Mailbox helps with mail you write by hand to people who have not written to you first. Nothing here sends mail on its own: every mail goes out when a person presses Send.
+Courier Crow helps with mail you write by hand to people who have not written to you first. Nothing here sends mail on its own: every mail goes out when a person presses Send.
 
 In the sidebar, the open mailbox has two pages under its name: **Contacts** and **Snippets**. Both are shared by everyone with access to the mailbox. In an archived mailbox they can be read but not changed.
 
@@ -465,7 +465,7 @@ In a mail, type `/` at the start of a line, or press the **Snippets** button und
 
 A snippet can hold `{{firstName}}`, `{{name}}` and `{{myName}}`. They are filled in when the snippet is inserted: `{{name}}` with the name the first recipient's mail gave, `{{firstName}}` with the first word of it, `{{myName}}` with your name from `mail.config.ts`. Nothing is filled in later, at send time, so the text you see is the text that goes out.
 
-When the snippet has `{{firstName}}` or `{{name}}` and Mailbox knows no name for the first recipient (cold outreach), compose asks `What is their name?` under the text. The answer fills those placeholders in the snippet you inserted and is not stored anywhere; **Skip** leaves them as they are. A placeholder Mailbox cannot fill, and any other `{{…}}`, stays as written and is highlighted, with `Fill in the highlighted parts before sending.` under the text. While any `{{…}}` is left, Send asks `This message still contains {{firstName}}. Send it anyway?`
+When the snippet has `{{firstName}}` or `{{name}}` and Courier Crow knows no name for the first recipient (cold outreach), compose asks `What is their name?` under the text. The answer fills those placeholders in the snippet you inserted and is not stored anywhere; **Skip** leaves them as they are. A placeholder Courier Crow cannot fill, and any other `{{…}}`, stays as written and is highlighted, with `Fill in the highlighted parts before sending.` under the text. While any `{{…}}` is left, Send asks `This message still contains {{firstName}}. Send it anyway?`
 
 ### Contacts
 
@@ -475,7 +475,7 @@ A contact's page has the status, a note (at most 2,000 characters, saved two sec
 
 ### Statuses
 
-A status is one of `No status`, `Contacted`, `Replied`, `Interested`, `Not interested` and `Customer`. You set it. One change is made for you: when mail arrives from someone whose status is `Contacted`, it becomes `Replied`. An automatic reply, such as an out-of-office message (`Auto-Submitted` with any value but `no`, or `Precedence: auto_reply`), does not count; it shows `Automatic reply` in the thread. List or bulk mail (`Precedence: bulk`, `junk` or `list` alone) shows `List mail` and does count, because a person can answer through a list. Mailbox never changes any other status.
+A status is one of `No status`, `Contacted`, `Replied`, `Interested`, `Not interested` and `Customer`. You set it. One change is made for you: when mail arrives from someone whose status is `Contacted`, it becomes `Replied`. An automatic reply, such as an out-of-office message (`Auto-Submitted` with any value but `no`, or `Precedence: auto_reply`), does not count; it shows `Automatic reply` in the thread. List or bulk mail (`Precedence: bulk`, `junk` or `list` alone) shows `List mail` and does count, because a person can answer through a list. Courier Crow never changes any other status.
 
 ### Waiting for a reply
 
@@ -487,7 +487,7 @@ The filters at the top of the Contacts page are **All contacts**, **Waiting for 
 
 ### What is stored about people
 
-For every outside address, Mailbox keeps what the mail itself holds (the address and the name their mail gave) and what you add: the status and the note. Nothing else is collected about them. It stays until the mailbox is purged (`mailbox purge`), which removes the mail, the contacts, their statuses and notes, and the snippets of that mailbox.
+For every outside address, Courier Crow keeps what the mail itself holds (the address and the name their mail gave) and what you add: the status and the note. Nothing else is collected about them. It stays until the mailbox is purged (`crow purge`), which removes the mail, the contacts, their statuses and notes, and the snippets of that mailbox.
 
 To remove what you noted about one person, open their contact page, set the status to `No status` and clear the note. The mail with them stays, so they stay in the list; only purging the mailbox removes the mail.
 
@@ -501,25 +501,25 @@ When a mailbox has written to 20 or more new addresses today (UTC), compose show
 
 | Message | What to do |
 |---|---|
-| `Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID before running mailbox. ...` | Set both, in the shell or in `.env` in the folder you run the command from. |
+| `Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID before running crow. ...` | Set both, in the shell or in `.env` in the folder you run the command from. |
 | `Cloudflare rejected the API token. ...` | The token is wrong or was deleted. Create a new one (see above). |
 | `Cloudflare could not find the account (HTTP 404). Check CLOUDFLARE_ACCOUNT_ID.` | Copy the account id again from the dashboard. |
 | `The Cloudflare API token is missing a permission for acme.dev. ...` | Add the zone permissions to the token, and make sure its Zone Resources include that domain. |
 | `The Cloudflare API token cannot manage <what> in this account. Add the permission <permission> ...` | Edit the token and add the permission named in the message. |
 | `The Cloudflare API token cannot read the Access organization. ...` | Add the Access organization permission. If it is there, set up Zero Trust once in the dashboard. |
 | `acme.dev is not a zone in this Cloudflare account. ...` | Add the domain to Cloudflare and switch its nameservers to Cloudflare, or fix the name in the config. |
-| `acme.dev already has MX records pointing to ... Run deploy with --take-over to continue.` | Mail for the domain goes somewhere else today. Run deploy with `--take-over` if Mailbox should take it over. |
-| `The mailbox app was deployed but is not answering at mail.acme.dev yet. ...` | DNS for a new hostname can take a few minutes. Wait and run deploy again. |
-| `The mailbox app at mail.acme.dev rejected the deploy credentials. ...` | Delete `.mailbox/credentials.json` and run deploy again; it creates new ones. |
-| `No Access service token found in .mailbox/credentials.json. Run deploy to create one.` | Purge or rotate-app-secret ran before the first deploy, or from a folder without `.mailbox/`. Run it from the folder of your config, or run deploy first. |
+| `acme.dev already has MX records pointing to ... Run deploy with --take-over to continue.` | Mail for the domain goes somewhere else today. Run deploy with `--take-over` if Courier Crow should take it over. |
+| `The Courier Crow app was deployed but is not answering at mail.acme.dev yet. ...` | DNS for a new hostname can take a few minutes. Wait and run deploy again. |
+| `The Courier Crow app at mail.acme.dev rejected the deploy credentials. ...` | Delete `.courier-crow/credentials.json` and run deploy again; it creates new ones. |
+| `No Access service token found in .courier-crow/credentials.json. Run deploy to create one.` | Purge or rotate-app-secret ran before the first deploy, or from a folder without `.courier-crow/`. Run it from the folder of your config, or run deploy first. |
 | `Sending is not set up for acme.dev yet. Receiving works. ...` | Finish the sending step at the link in the message, then run deploy again. |
-| `Sending mail needs the Workers Paid plan ($5 a month). ...` | Upgrade the account to Workers Paid, then run deploy again. Mailbox needs that plan for D1's query limits too. |
-| `The mailbox app has not been built yet. Run bun run build in the mailbox repository, then run plan again.` | Run `bun run build` in this repository. |
+| `Sending mail needs the Workers Paid plan ($5 a month). ...` | Upgrade the account to Workers Paid, then run deploy again. Courier Crow needs that plan for D1's query limits too. |
+| `The Courier Crow app has not been built yet. Run bun run build in the Courier Crow repository, then run plan again.` | Run `bun run build` in this repository. |
 | A config message such as `people.chris needs an email and a name.` | Fix the entry it names. Each line names one entry. |
-| `Series need a mail provider that allows them. ...` | Add `series: { provider: 'resend' }` to the config, deploy, and run `mailbox set-secret RESEND_API_KEY`. |
-| `Series for shop will not send until you run mailbox set-secret RESEND_API_KEY.` | Run `bunx mailbox set-secret RESEND_API_KEY` and paste the Resend key. |
+| `Series need a mail provider that allows them. ...` | Add `series: { provider: 'resend' }` to the config, deploy, and run `crow set-secret RESEND_API_KEY`. |
+| `Series for shop will not send until you run crow set-secret RESEND_API_KEY.` | Run `bunx crow set-secret RESEND_API_KEY` and paste the Resend key. |
 | `shop is not set up for series. ...` | Add `series: { from, postalAddress }` to the app and deploy. |
-| `The mailbox app is not deployed yet, so it has nowhere to keep the key. ...` | Run deploy first, then set-secret. |
+| `The Courier Crow app is not deployed yet, so it has nowhere to keep the key. ...` | Run deploy first, then set-secret. |
 | A series step `failed` with Resend's message, for example that the domain is not verified | Fix it in Resend. The failed step is not sent again; later steps go out. |
 | `Series are paused: <reason>. ...` on the app's Series tab | Fix what the reason names (the key, the domain in Resend, the quota). Nothing is lost: the steps go out once a mail is sent again. |
 | `The unsubscribe page application covered more than /u/. Its open-to-everyone rule was removed. Run deploy again to recreate it.` | Someone widened the `<hostname>/u/*` Access application in Cloudflare. Delete that application, or set it back to `<hostname>/u/*` only, then run deploy again. While it covers more, deploy stops with `Cloudflare did not create the unsubscribe page as a path-only application ...` and opens nothing. |
@@ -530,15 +530,15 @@ When a mailbox has written to 20 or more new addresses today (UTC), compose show
 - There is no spam filter.
 - There are no notifications for new mail. The browser tab shows the unread count.
 - Bounces are not shown. "Sent" means Cloudflare accepted the message for delivery. This holds for mail apps send too.
-- Two parts of sending from apps are not checked against Cloudflare yet: that a service token in a second non-identity policy (`Mailbox apps`) is let through, and how large an HTML body `send_email` takes. Both are on the spike list.
+- Two parts of sending from apps are not checked against Cloudflare yet: that a service token in a second non-identity policy (`Courier Crow apps`) is let through, and how large an HTML body `send_email` takes. Both are on the spike list.
 - The log of a removed app cannot be read until the app is added back under the same name.
 - Series: there is no bounce or complaint handling from Resend yet. A bounced address keeps getting the next steps, and a spam complaint does not unsubscribe.
 - Series: a step's content is fixed at enrolment. Cancel and enrol again with a new key to change it.
 - Unsubscribe links appear in your Cloudflare Workers logs. A link can only unsubscribe its own address.
 - Series: after you change `app.hostname`, the unsubscribe links in mail already sent point to the old hostname and stop working. Unsubscribing by mail (the `unsubscribe+…` address in the `List-Unsubscribe` header) still works.
 - Series: Resend's answers, an Access bypass application on a path, and `wrangler secret put` against the deployed Worker are not checked against the real services yet. They are on the spike list.
-- SPF, DKIM and DMARC show "Not checked" until `AUTHENTICATION_HOST` is set in the Worker config (`apps/api/wrangler.jsonc`), which needs a value only the spike can tell. After editing that file, run `bun run build` in this repository, then `bunx mailbox deploy`: deploy uploads the built bundle, not the file.
-- One Mailbox app per Cloudflare account, deployed by one person at a time.
+- SPF, DKIM and DMARC show "Not checked" until `AUTHENTICATION_HOST` is set in the Worker config (`apps/api/wrangler.jsonc`), which needs a value only the spike can tell. After editing that file, run `bun run build` in this repository, then `bunx crow deploy`: deploy uploads the built bundle, not the file.
+- One Courier Crow app per Cloudflare account, deployed by one person at a time.
 - The packages are not published to npm; use `bun link` as above.
 
 ## Development
@@ -549,8 +549,8 @@ The repository is a Bun workspace:
 - `apps/api`: the Cloudflare Worker: receiving, reading, sending, sign-in checks, the admin endpoints for the CLI, D1 and R2 storage.
 - `apps/web`: the React web app.
 - `packages/ui`: shared React components.
-- `packages/cli`: the `mailbox` command (`plan`, `deploy`, `purge`, `rotate-app-secret`, `set-secret`).
-- `packages/client`: `@mailbox/client`, the library apps send transactional mail with. No Effect, plain `fetch`.
+- `packages/cli`: the `crow` command (`plan`, `deploy`, `purge`, `rotate-app-secret`, `set-secret`).
+- `packages/client`: `@couriercrow/client`, the library apps send transactional mail with. No Effect, plain `fetch`.
 - `examples/shop`: a small app that sends a React Email template with the client. It is type-checked with the rest, not run.
 - `docs/superpowers/specs/`: the design.
 

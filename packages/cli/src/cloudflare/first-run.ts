@@ -10,13 +10,21 @@ import {
 } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { desiredState } from '@mailbox/core'
-import type { EmailAddress, MailConfig } from '@mailbox/core'
+import { desiredState } from '@couriercrow/core'
+import type { EmailAddress, MailConfig } from '@couriercrow/core'
 import { Effect, Option, Schema } from 'effect'
 
 import { readCredentials } from '../environment'
 import { MailboxApiError } from '../mailbox-api'
 import type { AccessCredentials } from '../mailbox-api'
+import {
+  credentialsPath,
+  deployPolicyName,
+  deployTokenName,
+  localFolder,
+  peoplePolicyName,
+  resourceName
+} from '../product'
 import { Cloudflare, CloudflareError } from './cloudflare-client'
 import type {
   AccessPolicy,
@@ -30,20 +38,11 @@ export class DeployFailed extends Schema.TaggedError<DeployFailed>()(
   { message: Schema.String }
 ) {}
 
-// The name of the D1 database and the R2 bucket.
-export const resourceName = 'mailbox'
+// The deploy token is named for the app, so a token that no policy uses can
+// be told from the tokens of anything else.
+export { deployPolicyName, deployTokenName, peoplePolicyName, resourceName }
 
-export const peoplePolicyName = 'Mailbox people'
-export const deployPolicyName = 'Mailbox deploy'
-
-// Named for the app, so a token that no policy uses can be told from the
-// tokens of anything else.
-export function deployTokenName(hostname: string): string {
-  return `mailbox deploy ${hostname}`
-}
-
-export const credentialsMissingMessage =
-  'Created new deploy credentials because .mailbox/credentials.json was missing.'
+export const credentialsMissingMessage = `Created new deploy credentials because ${credentialsPath} was missing.`
 
 export const credentialsMismatchMessage =
   'Created new deploy credentials because the saved ones do not match the Access policy.'
@@ -76,7 +75,7 @@ export function writeCredentials(
   directory: string,
   credentials: AccessCredentials
 ): Effect.Effect<void, DeployFailed> {
-  const folder = join(directory, '.mailbox')
+  const folder = join(directory, localFolder)
   const path = join(folder, 'credentials.json')
   const temporary = join(folder, `credentials.json.${randomUUID()}.tmp`)
 
@@ -109,11 +108,11 @@ export function writeCredentials(
         throw error
       }
     },
-    catch: (reason) => failedToWrite('.mailbox/credentials.json', reason)
+    catch: (reason) => failedToWrite(credentialsPath, reason)
   })
 }
 
-// Adds .mailbox/ to the .gitignore next to the config file. The file is
+// Adds .courier-crow/ to the .gitignore next to the config file. The file is
 // created when it is missing. The line is added only once.
 export function ensureIgnored(
   directory: string
@@ -126,7 +125,7 @@ export function ensureIgnored(
       const content = (await file.exists()) ? await file.text() : ''
       const present = content
         .split('\n')
-        .some((line) => ['.mailbox', '.mailbox/'].includes(line.trim()))
+        .some((line) => [localFolder, `${localFolder}/`].includes(line.trim()))
 
       if (present) {
         return
@@ -134,7 +133,7 @@ export function ensureIgnored(
 
       const separator = content === '' || content.endsWith('\n') ? '' : '\n'
 
-      await Bun.write(path, `${content}${separator}.mailbox/\n`)
+      await Bun.write(path, `${content}${separator}${localFolder}/\n`)
     },
     catch: (reason) => failedToWrite('.gitignore', reason)
   })

@@ -8,7 +8,7 @@ export interface CloudflarePage<Value> {
 }
 
 export const paidPlanMessage =
-  "Sending mail needs the Workers Paid plan ($5 a month). Upgrade the account in the Cloudflare dashboard, then run deploy again. Mailbox needs that plan for D1's query limits too: without it the daily clean-up and received mail with many attachments fail."
+  "Sending mail needs the Workers Paid plan ($5 a month). Upgrade the account in the Cloudflare dashboard, then run deploy again. Courier Crow needs that plan for D1's query limits too: without it the daily clean-up and received mail with many attachments fail."
 
 // Lets one call say what an error means. Returns undefined to leave the
 // error to the general rules.
@@ -23,7 +23,7 @@ export interface LiveApi {
   // /accounts/<id>
   account: string
   accountId: string
-  // The hostname of the mailbox app.
+  // The hostname of the Courier Crow app.
   hostname: string
   get: <Value extends Schema.Constraint>(
     path: string,

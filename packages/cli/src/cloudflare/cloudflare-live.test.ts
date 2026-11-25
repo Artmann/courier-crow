@@ -1,4 +1,4 @@
-import { DomainName, EmailAddress } from '@mailbox/core'
+import { DomainName, EmailAddress } from '@couriercrow/core'
 import { Effect, Layer, Option, Schema } from 'effect'
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http'
 import { expect, test } from 'bun:test'
@@ -103,7 +103,7 @@ test('maps a body of the wrong shape to other', async () => {
     new CloudflareError({
       kind: 'other',
       message:
-        'Cloudflare answered in a format Mailbox does not understand. Update the mailbox CLI and try again.'
+        'Cloudflare answered in a format Courier Crow does not understand. Update the Courier Crow CLI and try again.'
     })
   )
 })
@@ -192,7 +192,7 @@ test('reads a domain setup', async () => {
     ],
     '/zones/zone-1/email/routing/rules/catch_all': {
       body: {
-        result: { actions: [{ type: 'worker', value: ['mailbox'] }], enabled: true }
+        result: { actions: [{ type: 'worker', value: ['courier-crow'] }], enabled: true }
       }
     },
     '/zones/zone-1/email/sending/subdomains': {
@@ -256,7 +256,7 @@ test('fails when a list never ends', async () => {
 
   expect(
     await Effect.runPromise(
-      Cloudflare.use((cloudflare) => cloudflare.findDatabase('mailbox')).pipe(
+      Cloudflare.use((cloudflare) => cloudflare.findDatabase('courier-crow')).pipe(
         Effect.flip,
         Effect.provide(cloudflareWith({ '/accounts/acct/d1/database': pages }))
       )
@@ -265,7 +265,7 @@ test('fails when a list never ends', async () => {
     new CloudflareError({
       kind: 'other',
       message:
-        'Cloudflare returned more pages than expected for D1 databases. This is a bug in mailbox; please report it.'
+        'Cloudflare returned more pages than expected for D1 databases. This is a bug in Courier Crow; please report it.'
     })
   )
 })
@@ -273,7 +273,7 @@ test('fails when a list never ends', async () => {
 test('finds a database on the second page', async () => {
   expect(
     await Effect.runPromise(
-      Cloudflare.use((cloudflare) => cloudflare.findDatabase('mailbox')).pipe(
+      Cloudflare.use((cloudflare) => cloudflare.findDatabase('courier-crow')).pipe(
         Effect.provide(
           cloudflareWith({
             '/accounts/acct/d1/database': [
@@ -285,7 +285,7 @@ test('finds a database on the second page', async () => {
               },
               {
                 body: {
-                  result: [{ name: 'mailbox', uuid: 'u2' }],
+                  result: [{ name: 'courier-crow', uuid: 'u2' }],
                   result_info: { total_pages: 2 }
                 }
               }
@@ -369,7 +369,7 @@ test('finds the Access application by its domain and reads every page', async ()
                       { email: { email: 'Chris@Example.com' } },
                       { everyone: {} }
                     ],
-                    name: 'Mailbox people'
+                    name: 'Courier Crow people'
                   },
                   {
                     decision: 'deny',
@@ -393,7 +393,7 @@ test('finds the Access application by its domain and reads every page', async ()
                   {
                     decision: 'allow',
                     include: [{ email: { email: 'sam@example.com' } }],
-                    name: 'Mailbox people'
+                    name: 'Courier Crow people'
                   }
                 ],
                 result_info: { total_pages: 2 }

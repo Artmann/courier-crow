@@ -1,4 +1,4 @@
-import { EmailAddress } from '@mailbox/core'
+import { EmailAddress } from '@couriercrow/core'
 import { Effect, Schema } from 'effect'
 import { expect, test } from 'bun:test'
 
@@ -50,7 +50,7 @@ test('the real update body keeps the policies attached', async () => {
   )
 
   expect(inspect.policies?.map((policy) => policy.name)).toEqual([
-    'Mailbox people',
-    'Mailbox deploy'
+    'Courier Crow people',
+    'Courier Crow deploy'
   ])
 })

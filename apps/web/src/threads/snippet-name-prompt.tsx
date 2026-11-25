@@ -1,4 +1,4 @@
-import { Button, Input } from '@mailbox/ui'
+import { Button, Input } from '@couriercrow/ui'
 import { useId, useState } from 'react'
 
 type SnippetNamePromptProps = {
@@ -7,7 +7,7 @@ type SnippetNamePromptProps = {
 }
 
 // Asks for the recipient's name when an inserted snippet has {{firstName}} or
-// {{name}} and Mailbox knows no name for them. The answer fills the snippet
+// {{name}} and Courier Crow knows no name for them. The answer fills the snippet
 // and is not stored anywhere.
 export function SnippetNamePrompt({ onFill, onSkip }: SnippetNamePromptProps) {
   const [name, setName] = useState('')

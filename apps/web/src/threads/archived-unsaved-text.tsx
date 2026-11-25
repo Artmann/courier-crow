@@ -1,4 +1,4 @@
-import { Button } from '@mailbox/ui'
+import { Button } from '@couriercrow/ui'
 import { useId } from 'react'
 
 import type { UnsavedDraft } from './unsaved-drafts'

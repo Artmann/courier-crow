@@ -1,5 +1,5 @@
 {
-  "name": "@mailbox/example-shop",
+  "name": "@couriercrow/example-shop",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -9,7 +9,7 @@
     "send": "bun send.tsx"
   },
   "dependencies": {
-    "@mailbox/client": "workspace:*",
+    "@couriercrow/client": "workspace:*",
     "@react-email/components": "^1.0.12",
     "@react-email/render": "^2.3.1",
     "react": "^19.3.1",

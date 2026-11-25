@@ -7,8 +7,8 @@ import {
   EmailAddress,
   exampleConfig,
   validateMailConfig
-} from '@mailbox/core'
-import type { CurrentState, MailConfig } from '@mailbox/core'
+} from '@couriercrow/core'
+import type { CurrentState, MailConfig } from '@couriercrow/core'
 import { Effect, Layer, Option, Schema } from 'effect'
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 
@@ -199,7 +199,7 @@ test('revokes removed people before anything else changes', async () => {
       deployPolicyTokenId: 'token-9',
       domains: settledDomains,
       serviceTokens: [
-        { clientId: 'stored-id', id: 'token-9', name: `mailbox deploy ${hostname}` }
+        { clientId: 'stored-id', id: 'token-9', name: `courier-crow deploy ${hostname}` }
       ]
     }
   })
@@ -295,9 +295,9 @@ test('asks again after new credentials unless --yes is given', async () => {
 })
 
 async function writeCredentials(clientId: string) {
-  await mkdir(join(directory, '.mailbox'), { recursive: true })
+  await mkdir(join(directory, '.courier-crow'), { recursive: true })
   await writeFile(
-    join(directory, '.mailbox', 'credentials.json'),
+    join(directory, '.courier-crow', 'credentials.json'),
     JSON.stringify({ clientId, clientSecret: 'stored-secret' })
   )
 }
@@ -309,8 +309,8 @@ test('shows what will be created in the plan', async () => {
 
   await Effect.runPromise(run(config))
 
-  expect(lines[0]).toContain('  + create database mailbox')
-  expect(lines[0]).toContain('  + create bucket mailbox')
+  expect(lines[0]).toContain('  + create database courier-crow')
+  expect(lines[0]).toContain('  + create bucket courier-crow')
   expect(lines[0]).toContain(
     '  + create Access application for mail.acme.dev'
   )
@@ -322,25 +322,25 @@ test('shows what will be reused in the plan', async () => {
       accessApplications: {
         [hostname]: { audience: 'a', id: 'application-0' }
       },
-      buckets: ['mailbox'],
-      databases: ['mailbox']
+      buckets: ['courier-crow'],
+      databases: ['courier-crow']
     }
   })
 
   await Effect.runPromise(run(config))
 
-  expect(lines[0]).toContain('  ~ use existing database mailbox')
-  expect(lines[0]).toContain('  ~ use existing bucket mailbox')
+  expect(lines[0]).toContain('  ~ use existing database courier-crow')
+  expect(lines[0]).toContain('  ~ use existing bucket courier-crow')
   expect(lines[0]).toContain(
     '  ~ use existing Access application for mail.acme.dev'
   )
 })
 
 const foreignWorker =
-  'A Worker named mailbox already exists in this account and is not a Mailbox app. Deploying would replace it. Run deploy with --take-over to replace it, or rename that Worker.'
+  'A Worker named courier-crow already exists in this account and is not a Courier Crow app. Deploying would replace it. Run deploy with --take-over to replace it, or rename that Worker.'
 
-test('blocks when a Worker named mailbox is not ours', async () => {
-  const { calls, run } = world({ cloudflare: { workers: ['mailbox'] } })
+test('blocks when a Worker named courier-crow is not ours', async () => {
+  const { calls, run } = world({ cloudflare: { workers: ['courier-crow'] } })
 
   expect(await Effect.runPromise(Effect.flip(run(config)))).toEqual(
     new DeployBlocked({ message: foreignWorker })
@@ -349,11 +349,11 @@ test('blocks when a Worker named mailbox is not ours', async () => {
 })
 
 test('replaces a foreign Worker with --take-over and says so', async () => {
-  const { lines, run } = world({ cloudflare: { workers: ['mailbox'] } })
+  const { lines, run } = world({ cloudflare: { workers: ['courier-crow'] } })
   const result = await Effect.runPromise(run(config, { takeOver: true }))
 
   expect(result.applied).toEqual(true)
-  expect(lines[0]).toContain('  ~ replace existing Worker mailbox')
+  expect(lines[0]).toContain('  ~ replace existing Worker courier-crow')
 })
 
 test('does not block a Worker of ours that does not answer yet', async () => {
@@ -362,7 +362,7 @@ test('does not block a Worker of ours that does not answer yet', async () => {
       accessApplications: {
         [hostname]: { audience: 'a', id: 'application-0' }
       },
-      workers: ['mailbox']
+      workers: ['courier-crow']
     }
   })
 
@@ -388,13 +388,13 @@ test('runs again after createAccessPolicy failed once', async () => {
   )
   await Effect.runPromise(run(config))
 
-  expect(calls.filter((call) => call === 'createDatabase mailbox')).toHaveLength(1)
+  expect(calls.filter((call) => call === 'createDatabase courier-crow')).toHaveLength(1)
   expect(inspect.databases?.size).toEqual(1)
   expect(inspect.buckets?.size).toEqual(1)
   expect(inspect.applications?.size).toEqual(1)
   expect(inspect.policies?.map((policy) => policy.name).sort()).toEqual([
-    'Mailbox deploy',
-    'Mailbox people'
+    'Courier Crow deploy',
+    'Courier Crow people'
   ])
   // The token of the failed run was an orphan and is gone.
   expect(inspect.tokens?.size).toEqual(1)
@@ -460,13 +460,13 @@ test('runs again after mail batch 2 of 3 failed', async () => {
   ).toContain('(batch 2 of 3)')
   await Effect.runPromise(run(many))
 
-  expect(calls.filter((call) => call === 'createDatabase mailbox')).toHaveLength(1)
+  expect(calls.filter((call) => call === 'createDatabase courier-crow')).toHaveLength(1)
   expect(inspect.databases?.size).toEqual(1)
   expect(inspect.buckets?.size).toEqual(1)
   expect(inspect.applications?.size).toEqual(1)
   expect(inspect.policies?.map((policy) => policy.name).sort()).toEqual([
-    'Mailbox deploy',
-    'Mailbox people'
+    'Courier Crow deploy',
+    'Courier Crow people'
   ])
   expect(inspect.tokens?.size).toEqual(1)
   expect(await planWithoutPeople(layer, many)).toEqual(noPlan)
@@ -492,7 +492,7 @@ test('runs again after deleting the second of two MX records failed', async () =
   ).toBeInstanceOf(CloudflareError)
   await Effect.runPromise(run(config, { takeOver: true }))
 
-  expect(calls.filter((call) => call === 'createDatabase mailbox')).toHaveLength(1)
+  expect(calls.filter((call) => call === 'createDatabase courier-crow')).toHaveLength(1)
   // The first run deleted record a and failed on b. Record a is gone, so the
   // plan of the second run lists only b, and b is deleted this time. (The
   // path of a record that is gone at delete time has its own test above.)
@@ -586,7 +586,7 @@ test('stops waiting at the deadline even when the app never answers', async () =
   ).toEqual(
     new MailboxApiError({
       message:
-        'The mailbox app was deployed but is not answering at mail.acme.dev yet. DNS for a new hostname can take a few minutes. Run deploy again.'
+        'The Courier Crow app was deployed but is not answering at mail.acme.dev yet. DNS for a new hostname can take a few minutes. Run deploy again.'
     })
   )
 })
@@ -601,7 +601,7 @@ test('checks the bundle before any Cloudflare write', async () => {
 
   expect(error).toEqual(
     new DeployFailed({
-      message: `The mailbox package is incomplete (missing ${join(bundleDirectory, 'worker', 'worker.js')}). Reinstall it and run deploy again.`
+      message: `The couriercrow package is incomplete (missing ${join(bundleDirectory, 'worker', 'worker.js')}). Reinstall it and run deploy again.`
     })
   )
   expect(
@@ -619,8 +619,8 @@ test('deletes deploy tokens that no policy uses before creating a new one', asyn
       },
       deployPolicyTokenId: 'used-1',
       serviceTokens: [
-        { clientId: 'c1', id: 'orphan-1', name: `mailbox deploy ${hostname}` },
-        { clientId: 'c2', id: 'used-1', name: `mailbox deploy ${hostname}` },
+        { clientId: 'c1', id: 'orphan-1', name: `courier-crow deploy ${hostname}` },
+        { clientId: 'c2', id: 'used-1', name: `courier-crow deploy ${hostname}` },
         { clientId: 'c3', id: 'other-1', name: 'someone else' }
       ]
     }
@@ -633,7 +633,7 @@ test('deletes deploy tokens that no policy uses before creating a new one', asyn
   expect(calls).not.toContain('deleteServiceToken other-1')
   expect(
     calls.indexOf('deleteServiceToken orphan-1')
-  ).toBeLessThan(calls.indexOf(`createServiceToken mailbox deploy ${hostname}`))
+  ).toBeLessThan(calls.indexOf(`createServiceToken courier-crow deploy ${hostname}`))
   expect([...(inspect.tokens?.keys() ?? [])].sort()).toEqual([
     'other-1',
     'token-1',
@@ -652,7 +652,7 @@ test('keeps stored credentials that match the deploy policy', async () => {
       },
       deployPolicyTokenId: 'token-9',
       serviceTokens: [
-        { clientId: 'stored-id', id: 'token-9', name: `mailbox deploy ${hostname}` }
+        { clientId: 'stored-id', id: 'token-9', name: `courier-crow deploy ${hostname}` }
       ]
     }
   })
@@ -673,8 +673,8 @@ test('replaces stored credentials that the deploy policy does not know', async (
       },
       deployPolicyTokenId: 'token-8',
       serviceTokens: [
-        { clientId: 'stored-id', id: 'token-9', name: `mailbox deploy ${hostname}` },
-        { clientId: 'other', id: 'token-8', name: `mailbox deploy ${hostname}` }
+        { clientId: 'stored-id', id: 'token-9', name: `courier-crow deploy ${hostname}` },
+        { clientId: 'other', id: 'token-8', name: `courier-crow deploy ${hostname}` }
       ]
     },
     logTerminal: false
@@ -682,7 +682,7 @@ test('replaces stored credentials that the deploy policy does not know', async (
 
   await Effect.runPromise(run(config))
 
-  expect(calls).toContain(`createServiceToken mailbox deploy ${hostname}`)
+  expect(calls).toContain(`createServiceToken courier-crow deploy ${hostname}`)
   expect(lines).toContain(
     'Created new deploy credentials because the saved ones do not match the Access policy.'
   )
@@ -857,9 +857,9 @@ test('prints no control characters from the hostname in a token name', async () 
   const { run } = world({
     cloudflare: {
       serviceTokens: [
-        { clientId: 'c', id: 'token-7', name: 'mailbox deploy old\x1b[2J.acme.dev' }
+        { clientId: 'c', id: 'token-7', name: 'courier-crow deploy old\x1b[2J.acme.dev' }
       ],
-      workers: ['mailbox']
+      workers: ['courier-crow']
     }
   })
 
@@ -916,44 +916,44 @@ test('lists each routing rule that will be removed', async () => {
   expect(lines[0]).toContain('  - remove routing rule: mail for rule-acme.dev-1')
 })
 
-// --- a Mailbox app at another hostname --------------------------------------
+// --- a Courier Crow app at another hostname --------------------------------------
 
-test('says that a Mailbox app is deployed at another hostname', async () => {
+test('says that a Courier Crow app is deployed at another hostname', async () => {
   const { run } = world({
     cloudflare: {
       serviceTokens: [
-        { clientId: 'c', id: 'token-7', name: 'mailbox deploy old.acme.dev' }
+        { clientId: 'c', id: 'token-7', name: 'courier-crow deploy old.acme.dev' }
       ],
-      workers: ['mailbox']
+      workers: ['courier-crow']
     }
   })
 
   expect(
     (await Effect.runPromise(Effect.flip(run(config)))).message
   ).toEqual(
-    'A Mailbox app is already deployed at old.acme.dev. Changing app.hostname moves the app; run deploy with --take-over to replace the Worker and set up mail.acme.dev.'
+    'A Courier Crow app is already deployed at old.acme.dev. Changing app.hostname moves the app; run deploy with --take-over to replace the Worker and set up mail.acme.dev.'
   )
   expect((await Effect.runPromise(run(config, { takeOver: true }))).applied).toEqual(true)
 })
 
-test('moving the app to another hostname removes what Mailbox left at the old one, and nothing else', async () => {
+test('moving the app to another hostname removes what Courier Crow left at the old one, and nothing else', async () => {
   const { calls, inspect, run } = world({
     cloudflare: {
       accessApplicationFields: {
         'other.acme.dev': { name: 'Something else' },
-        'old.acme.dev': { name: 'Mailbox' }
+        'old.acme.dev': { name: 'Courier Crow' }
       },
       accessApplications: {
         'old.acme.dev': { audience: 'audience-old', id: 'application-old' },
         'other.acme.dev': { audience: 'audience-other', id: 'application-other' }
       },
       serviceTokens: [
-        { clientId: 'c1', id: 'token-deploy-old', name: 'mailbox deploy old.acme.dev' },
-        { clientId: 'c2', id: 'token-shop-old', name: 'mailbox app shop old.acme.dev' },
+        { clientId: 'c1', id: 'token-deploy-old', name: 'courier-crow deploy old.acme.dev' },
+        { clientId: 'c2', id: 'token-shop-old', name: 'courier-crow app shop old.acme.dev' },
         { clientId: 'c3', id: 'token-other', name: 'something else' },
-        { clientId: 'c4', id: 'token-other-app', name: 'mailbox apps backup' }
+        { clientId: 'c4', id: 'token-other-app', name: 'courier-crow apps backup' }
       ],
-      workers: ['mailbox']
+      workers: ['courier-crow']
     },
     logTerminal: true
   })
@@ -966,8 +966,8 @@ test('moving the app to another hostname removes what Mailbox left at the old on
   expect(plan).toContain(
     [
       '  - remove the Access application of old.acme.dev',
-      '  - delete the service token mailbox app shop old.acme.dev',
-      '  - delete the service token mailbox deploy old.acme.dev'
+      '  - delete the service token courier-crow app shop old.acme.dev',
+      '  - delete the service token courier-crow deploy old.acme.dev'
     ].join('\n')
   )
   expect([...(inspect.applications?.keys() ?? [])].sort()).toEqual([
@@ -976,7 +976,7 @@ test('moving the app to another hostname removes what Mailbox left at the old on
   ])
   expect(
     [...(inspect.tokens?.values() ?? [])].map((token) => token.name).sort()
-  ).toEqual(['mailbox apps backup', 'mailbox deploy mail.acme.dev', 'something else'])
+  ).toEqual(['courier-crow apps backup', 'courier-crow deploy mail.acme.dev', 'something else'])
 })
 
 test('a move that stopped halfway is finished by the next deploy, once the app answers at its new hostname', async () => {
@@ -985,7 +985,7 @@ test('a move that stopped halfway is finished by the next deploy, once the app a
     cloudflare: {
       ...settled,
       accessApplicationFields: {
-        'old.acme.dev': { name: 'Mailbox' },
+        'old.acme.dev': { name: 'Courier Crow' },
         'other.acme.dev': { name: 'Something else' }
       },
       accessApplications: {
@@ -994,8 +994,8 @@ test('a move that stopped halfway is finished by the next deploy, once the app a
         'other.acme.dev': { audience: 'audience-other', id: 'application-other' }
       },
       serviceTokens: [
-        { clientId: 'c1', id: 'token-deploy-old', name: 'mailbox deploy old.acme.dev' },
-        { clientId: 'c2', id: 'token-shop-old', name: 'mailbox app shop old.acme.dev' },
+        { clientId: 'c1', id: 'token-deploy-old', name: 'courier-crow deploy old.acme.dev' },
+        { clientId: 'c2', id: 'token-shop-old', name: 'courier-crow app shop old.acme.dev' },
         { clientId: 'c3', id: 'token-other', name: 'something else' }
       ]
     },
@@ -1016,8 +1016,8 @@ test('a move that stopped halfway is finished by the next deploy, once the app a
     plan: [
       'Access to the app',
       '  - remove the Access application of old.acme.dev',
-      '  - delete the service token mailbox app shop old.acme.dev',
-      '  - delete the service token mailbox deploy old.acme.dev'
+      '  - delete the service token courier-crow app shop old.acme.dev',
+      '  - delete the service token courier-crow deploy old.acme.dev'
     ].join('\n'),
     tokens: ['something else']
   })
@@ -1038,7 +1038,7 @@ test('prints the plan before the first change', async () => {
 
   await Effect.runPromise(run(config))
 
-  const printed = calls.findIndex((call) => call.includes('+ deploy mailbox app'))
+  const printed = calls.findIndex((call) => call.includes('+ deploy the Courier Crow app'))
   const firstWrite = calls.findIndex((call) => call.startsWith('createDatabase'))
 
   expect(printed).toBeGreaterThanOrEqual(0)
@@ -1086,7 +1086,7 @@ test('shows a mailbox that is being purged and plans nothing for it', async () =
 
   expect(result.plan.mail).toEqual([])
   expect(calls.find((line) => line.startsWith('acme.dev'))).toEqual(
-    'acme.dev\n  ! old@acme.dev is being purged. Run mailbox purge old@acme.dev again to finish.'
+    'acme.dev\n  ! old@acme.dev is being purged. Run crow purge old@acme.dev again to finish.'
   )
   expect(calls.some((line) => line.startsWith('applyChanges'))).toEqual(false)
 })
@@ -1108,7 +1108,7 @@ test('blocks a deploy before any change when a mailbox in the config is being pu
   expect(error).toEqual(
     new DeployBlocked({
       message:
-        'hello@acme.dev is in mail.config.ts but is being purged. Finish the purge with mailbox purge hello@acme.dev, or remove it from the config.'
+        'hello@acme.dev is in mail.config.ts but is being purged. Finish the purge with crow purge hello@acme.dev, or remove it from the config.'
     })
   )
   expect(

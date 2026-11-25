@@ -8,7 +8,7 @@ import { computeBuildId } from './build-id'
 
 // A small bundle with a Worker, a web app and one migration.
 async function bundle(): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), 'mailbox-build-id-'))
+  const directory = await mkdtemp(join(tmpdir(), 'courier-crow-build-id-'))
 
   await mkdir(join(directory, 'worker'), { recursive: true })
   await mkdir(join(directory, 'web', 'assets'), { recursive: true })
@@ -17,7 +17,7 @@ async function bundle(): Promise<string> {
   await writeFile(join(directory, 'web', 'index.html'), '<html></html>')
   await writeFile(join(directory, 'web', 'assets', 'app.js'), 'console.log(1)')
   await writeFile(join(directory, 'migrations', '0001_initial.sql'), 'select 1;')
-  await writeFile(join(directory, 'wrangler.jsonc'), '{ "name": "mailbox" }')
+  await writeFile(join(directory, 'wrangler.jsonc'), '{ "name": "courier-crow" }')
 
   return directory
 }
@@ -64,7 +64,7 @@ test('a changed Worker config template changes the build id', async () => {
 
   await writeFile(
     join(directory, 'wrangler.jsonc'),
-    '{ "name": "mailbox", "triggers": { "crons": ["0 3 * * *"] } }'
+    '{ "name": "courier-crow", "triggers": { "crons": ["0 3 * * *"] } }'
   )
 
   expect(await computeBuildId(directory, '1.2.3')).not.toEqual(before)

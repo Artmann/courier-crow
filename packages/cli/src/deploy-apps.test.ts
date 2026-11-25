@@ -6,8 +6,8 @@ import {
   EmailAddress,
   exampleConfig,
   validateMailConfig
-} from '@mailbox/core'
-import type { CurrentState, MailConfig } from '@mailbox/core'
+} from '@couriercrow/core'
+import type { CurrentState, MailConfig } from '@couriercrow/core'
 import { Effect, Layer, Option, Schema } from 'effect'
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 
@@ -104,9 +104,9 @@ function credentialLines(clientId: string, secret: string): string[] {
   return [
     '',
     "App shop can now send mail. Store these in the app's environment. The secret is shown only once.",
-    `  MAILBOX_URL=https://${hostname}`,
-    `  MAILBOX_CLIENT_ID=${clientId}`,
-    `  MAILBOX_CLIENT_SECRET=${secret}`
+    `  COURIER_CROW_URL=https://${hostname}`,
+    `  COURIER_CROW_CLIENT_ID=${clientId}`,
+    `  COURIER_CROW_CLIENT_SECRET=${secret}`
   ]
 }
 
@@ -170,9 +170,9 @@ test('a first deploy with an app gives it a token in its own policy and prints i
     serviceTokenIds: [token.id]
   })
   expect(
-    inspect.policies?.find((policy) => policy.name === 'Mailbox deploy')
+    inspect.policies?.find((policy) => policy.name === 'Courier Crow deploy')
       ?.serviceTokenIds
-  ).toEqual([tokenNamed(inspect, `mailbox deploy ${hostname}`).id])
+  ).toEqual([tokenNamed(inspect, `courier-crow deploy ${hostname}`).id])
   expect(await filesUnder(directory)).not.toContain(secret)
 
   const again = await Effect.runPromise(
@@ -195,7 +195,7 @@ test('apps get new credentials when the app moved to another hostname', async ()
       // The token was made for the old hostname; the application of this
       // one has no apps policy.
       serviceTokens: [
-        { clientId: 'client-old', id: 'token-old', name: 'mailbox app shop old.acme.dev' }
+        { clientId: 'client-old', id: 'token-old', name: 'courier-crow app shop old.acme.dev' }
       ]
     }
   })
@@ -210,7 +210,7 @@ test('apps get new credentials when the app moved to another hostname', async ()
       `  ~ give shop new credentials (the app moved to ${hostname})`,
       '',
       'Access to the app',
-      '  - delete the service token mailbox app shop old.acme.dev'
+      '  - delete the service token courier-crow app shop old.acme.dev'
     ].join('\n')
   )
   expect(
@@ -308,10 +308,10 @@ test('a token whose app never got it is replaced on the next deploy, which says 
   expect(error).toEqual(
     new MailboxApiError({
       message:
-        'Could not save the credentials of shop. Run deploy again. If it prints no credentials for shop, run mailbox rotate-app-secret shop.'
+        'Could not save the credentials of shop. Run deploy again. If it prints no credentials for shop, run crow rotate-app-secret shop.'
     })
   )
-  expect(first.calls.some((line) => line.startsWith('  MAILBOX_CLIENT_SECRET'))).toEqual(
+  expect(first.calls.some((line) => line.startsWith('  COURIER_CROW_CLIENT_SECRET'))).toEqual(
     false
   )
 
@@ -371,7 +371,7 @@ test('unused app tokens are shown in the plan and deleted by a deploy that chang
       serviceTokens: [
         { clientId: 'client-shop', id: 'token-shop', name: shopToken },
         { clientId: 'client-old', id: 'token-old', name: appTokenName('blog', hostname) },
-        { clientId: 'client-x', id: 'token-x', name: 'mailbox app blog other.dev' }
+        { clientId: 'client-x', id: 'token-x', name: 'courier-crow app blog other.dev' }
       ]
     }
   })
@@ -385,7 +385,7 @@ test('unused app tokens are shown in the plan and deleted by a deploy that chang
       '  - delete unused credentials of blog',
       '',
       'Access to the app',
-      '  - delete the service token mailbox app blog other.dev'
+      '  - delete the service token courier-crow app blog other.dev'
     ].join('\n')
   )
   expect(calls).toContain('deleteServiceToken token-old')
@@ -514,7 +514,7 @@ test('a rotate that fails before the API uses the new token leaves the old secre
 
     expect({
       client: await world.shopClient(),
-      printed: world.calls.some((line) => line.startsWith('  MAILBOX_CLIENT_SECRET')),
+      printed: world.calls.some((line) => line.startsWith('  COURIER_CROW_CLIENT_SECRET')),
       stillAllowed: appsPolicyTokens(world.inspect)?.includes('token-shop')
     }).toEqual({ client: 'client-shop', printed: false, stillAllowed: true })
     expect(error.message).not.toEqual('')
@@ -526,7 +526,7 @@ test('a rotate that fails before the API uses the new token leaves the old secre
   )
 
   expect((await Effect.runPromise(Effect.flip(unsaved.run('shop')))).message).toEqual(
-    'Could not save the new secret of shop. The current secret still works. Run mailbox rotate-app-secret shop again.'
+    'Could not save the new secret of shop. The current secret still works. Run crow rotate-app-secret shop again.'
   )
 })
 
@@ -547,9 +547,9 @@ test('a rotate whose save cannot be confirmed says so instead of saying the old 
     const error = await Effect.runPromise(Effect.flip(world.run('shop')))
 
     expect(error.message).toEqual(
-      'Could not confirm that the new credentials of shop were saved. If shop can no longer send, run mailbox rotate-app-secret shop again.'
+      'Could not confirm that the new credentials of shop were saved. If shop can no longer send, run crow rotate-app-secret shop again.'
     )
-    expect(world.calls.some((line) => line.startsWith('  MAILBOX_CLIENT_SECRET'))).toEqual(false)
+    expect(world.calls.some((line) => line.startsWith('  COURIER_CROW_CLIENT_SECRET'))).toEqual(false)
   }
 })
 
@@ -564,7 +564,7 @@ test('a rotate whose save answer was lost prints the new secret', async () => {
   const fresh = tokenNamed(world.inspect, shopToken)
 
   expect(await world.shopClient()).toEqual(fresh.clientId)
-  expect(world.calls).toContain(`  MAILBOX_CLIENT_SECRET=secret-${fresh.id}`)
+  expect(world.calls).toContain(`  COURIER_CROW_CLIENT_SECRET=secret-${fresh.id}`)
 })
 
 test('a rotate whose clean-up fails prints the new secret and warns about the old one', async () => {
@@ -585,7 +585,7 @@ test('a rotate whose clean-up fails prints the new secret and warns about the ol
     expect({
       client: await world.shopClient(),
       last,
-      printed: world.calls.includes(`  MAILBOX_CLIENT_SECRET=secret-${fresh?.id ?? ''}`)
+      printed: world.calls.includes(`  COURIER_CROW_CLIENT_SECRET=secret-${fresh?.id ?? ''}`)
     }).toEqual({
       client: fresh?.clientId,
       last: 'The old credentials of shop could not be deleted. They no longer work for sending. Run deploy to clean up.',
@@ -645,6 +645,6 @@ test('rotate-app-secret names an app that is not deployed', async () => {
   const error = await Effect.runPromise(Effect.flip(run('blog')))
 
   expect(error.message).toEqual(
-    'There is no app named blog in the deployed app. Add it to apps in mail.config.ts and run mailbox deploy.'
+    'There is no app named blog in the deployed app. Add it to apps in mail.config.ts and run crow deploy.'
   )
 })

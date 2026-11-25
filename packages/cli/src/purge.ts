@@ -1,4 +1,4 @@
-import type { EmailAddress } from '@mailbox/core'
+import type { EmailAddress } from '@couriercrow/core'
 import { Effect, Schema } from 'effect'
 
 import { MailboxApi, MailboxApiError } from './mailbox-api'

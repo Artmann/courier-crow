@@ -1,5 +1,5 @@
-import { findPlaceholders } from '@mailbox/core/mail-rules'
-import { cn, Textarea } from '@mailbox/ui'
+import { findPlaceholders } from '@couriercrow/core/mail-rules'
+import { cn, Textarea } from '@couriercrow/ui'
 import type { ComponentProps, ReactNode } from 'react'
 import { useLayoutEffect, useRef } from 'react'
 

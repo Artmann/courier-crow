@@ -1,4 +1,4 @@
-import { Button, Dialog } from '@mailbox/ui'
+import { Button, Dialog } from '@couriercrow/ui'
 
 type DiscardDraftDialogProps = {
   onCancel: () => void

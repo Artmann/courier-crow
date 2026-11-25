@@ -28,7 +28,7 @@ function setup(
   const entries: TerminalEntry[] = []
   const secrets: string[] = []
   const layer = Layer.mergeAll(
-    CloudflareFake({ workers: options.workers ?? ['mailbox'] }, calls),
+    CloudflareFake({ workers: options.workers ?? ['courier-crow'] }, calls),
     TerminalFake(options.terminal, lines, entries),
     WranglerFake(
       {
@@ -66,7 +66,7 @@ test('asks for the value without showing it, passes it to wrangler, and never pr
   const result = await run()
 
   expect(result).toEqual({ _tag: 'Success' })
-  expect(calls).toEqual(['workerExists mailbox', 'wrangler putSecret RESEND_API_KEY'])
+  expect(calls).toEqual(['workerExists courier-crow', 'wrangler putSecret RESEND_API_KEY'])
   expect(secrets).toEqual([key])
   expect(lines).toEqual([
     '? Paste the value of RESEND_API_KEY. It is not shown.',
@@ -87,7 +87,7 @@ test('reads the value from stdin when it is piped', async () => {
 })
 
 test.each([
-  ['no value', '   ', 'No value was given, so nothing was changed. Paste the key when asked, or pipe it in: mailbox set-secret RESEND_API_KEY < key.txt'],
+  ['no value', '   ', 'No value was given, so nothing was changed. Paste the key when asked, or pipe it in: crow set-secret RESEND_API_KEY < key.txt'],
   ['a value on two lines', 're_one\nre_two', 'The value must be one line, so nothing was changed. Check what you pasted and try again.'],
   ['a value that is too long', 'x'.repeat(10_001), 'That value is too long for an API key, so nothing was changed. Check what you pasted and try again.']
 ])('refuses %s and changes nothing', async (_situation, value, message) => {
@@ -96,7 +96,7 @@ test.each([
 
   expect(result).toEqual({ _tag: 'Failure', failure: new SetSecretRefused({ message }) } as never)
   expect(secrets).toEqual([])
-  expect(calls).toEqual(['workerExists mailbox'])
+  expect(calls).toEqual(['workerExists courier-crow'])
 })
 
 test('refuses before asking when the app is not deployed', async () => {
@@ -107,7 +107,7 @@ test('refuses before asking when the app is not deployed', async () => {
     _tag: 'Failure',
     failure: new SetSecretRefused({
       message:
-        'The mailbox app is not deployed yet, so it has nowhere to keep the key. Run mailbox deploy first, then run mailbox set-secret RESEND_API_KEY again.'
+        'The Courier Crow app is not deployed yet, so it has nowhere to keep the key. Run crow deploy first, then run crow set-secret RESEND_API_KEY again.'
     })
   } as never)
   expect(lines).toEqual([])
@@ -134,7 +134,7 @@ test('wrangler gets the name of the secret and the Worker, never the value, and 
     'put',
     'RESEND_API_KEY',
     '--name',
-    'mailbox'
+    'courier-crow'
   ])
   expect(Object.values(environment).includes(key)).toEqual(false)
 })

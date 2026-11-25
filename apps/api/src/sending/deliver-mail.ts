@@ -1,5 +1,5 @@
-import { markFailed, markSent } from '@mailbox/core'
-import type { QueuedMessage, SendRefused } from '@mailbox/core'
+import { markFailed, markSent } from '@couriercrow/core'
+import type { QueuedMessage, SendRefused } from '@couriercrow/core'
 import { Clock, Effect, Option, Result } from 'effect'
 
 import { SendingQueries } from '../database/sending-queries'

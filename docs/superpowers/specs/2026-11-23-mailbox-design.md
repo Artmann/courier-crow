@@ -1,4 +1,6 @@
-# Mailbox: email for side projects, defined in code
+# Courier Crow: email for side projects, defined in code
+
+The product got its name, Courier Crow, in slice 5 (see [2026-11-25-first-release-design.md](2026-11-25-first-release-design.md)). The word mailbox in this document is the domain word: an address people read mail in.
 
 ## Context
 
@@ -41,7 +43,7 @@ This document is the design for the whole product and the scope for the first sl
 ## Constraints found during research
 
 - Cloudflare Email Routing receives mail for free and can hand each message to a Worker. Message size limit is 25 MiB. The domain must use Cloudflare DNS.
-- Cloudflare Email Service sends mail on Workers Paid: 3,000 a month included, then $0.35 per 1,000. Its FAQ says transactional only, no marketing. Mailbox replies and one-to-one mail are fine. Series (slice 3) are a grey area, so the sender is a pluggable part with Cloudflare as default.
+- Cloudflare Email Service sends mail on Workers Paid: 3,000 a month included, then $0.35 per 1,000. Its FAQ says transactional only, no marketing. Replies from a mailbox and one-to-one mail are fine. Series (slice 3) are a grey area, so the sender is a pluggable part with Cloudflare as default.
 - Sending limits: 50 recipients and 32 attachments per message. New accounts start with a low daily quota that Cloudflare does not publish.
 - We cannot set `Message-ID` on outgoing mail (`E_HEADER_NOT_ALLOWED`). `In-Reply-To` and `References` are allowed. `send()` returns the `messageId` Cloudflare assigned.
 - Bounces go to Cloudflare's `cf-bounce` return path, not to the mailbox.
@@ -61,8 +63,8 @@ This document is the design for the whole product and the scope for the first sl
 
 All four slices are built and tested locally and in CI. None has run against a real Cloudflare account yet.
 
-1. **Foundation and mailboxes:** built. Mailboxes on your domains, read and answered in the web app, set up by `mailbox deploy`. The design is this document.
-2. **Transactional:** built. Apps send mail rendered from their own templates through `@mailbox/client`, with a log per app. The design is [2026-11-24-transactional-design.md](2026-11-24-transactional-design.md).
+1. **Foundation and mailboxes:** built. Mailboxes on your domains, read and answered in the web app, set up by `crow deploy`. The design is this document.
+2. **Transactional:** built. Apps send mail rendered from their own templates through `@couriercrow/client`, with a log per app. The design is [2026-11-24-transactional-design.md](2026-11-24-transactional-design.md).
 3. **Series:** built. Timed mails to one person through Resend, sent by a Cron Trigger every 5 minutes, with unsubscribe. The design is [2026-11-24-series-design.md](2026-11-24-series-design.md).
 4. **Outreach helpers:** built. Saved snippets and a contact list with a status and a note per person, worked out from the stored mail. The design is [2026-11-24-outreach-design.md](2026-11-24-outreach-design.md).
 
@@ -76,7 +78,7 @@ In a separate repo that depends on the library:
 
 ```ts
 // mail.config.ts
-import { defineMail } from '@mailbox/core'
+import { defineMail } from 'couriercrow'
 
 export default defineMail({
   domains: {
@@ -95,17 +97,17 @@ export default defineMail({
 })
 ```
 
-Then `bunx mailbox plan` shows what would change and `bunx mailbox deploy` applies it.
+Then `crow plan` shows what would change and `crow deploy` applies it.
 
 ### Monorepo layout
 
 ```
 apps/
   api/        Worker: Effect HttpApi, inbound email handler, D1 + R2
-  web/        Mailbox UI: React, Tailwind, shadcn/ui, served as Worker static assets
+  web/        The web app: React, Tailwind, shadcn/ui, served as Worker static assets
 packages/
   core/       Config DSL (defineMail), domain model, Effect Schemas, shared types
-  cli/        `mailbox plan` and `mailbox deploy`
+  cli/        `crow plan` and `crow deploy`
   ui/         Shared React components
 .github/workflows/ci.yml, .oxlintrc.json, bunfig.toml, turbo.json, tsconfig.base.json
 ```
@@ -117,7 +119,7 @@ packages/
 Names follow how people talk about mail.
 
 - **MailDomain**: a domain we receive and send for. It has one state, `active`: a domain row exists while the domain is in the config. Whether its DNS and sending are set up is Cloudflare's state, which `plan` reads.
-- **Mailbox**: an address on a domain (`hello@acme.dev`). States: `active`, `archived`, `purging`. A purging mailbox is being deleted by `mailbox purge` (see Deleting mail): people no longer see it, it receives nothing and it is never restored. An archived mailbox keeps its mail, rejects new mail, and is read-only: the people who still have access can read it, and nothing can be drafted, uploaded, sent, retried or discarded in it.
+- **Mailbox**: an address on a domain (`hello@acme.dev`). States: `active`, `archived`, `purging`. A purging mailbox is being deleted by `crow purge` (see Deleting mail): people no longer see it, it receives nothing and it is never restored. An archived mailbox keeps its mail, rejects new mail, and is read-only: the people who still have access can read it, and nothing can be drafted, uploaded, sent, retried or discarded in it.
 - **Person**: someone who can sign in, identified by their personal email.
 - **MailboxAccess**: a person may open a mailbox. Archiving a mailbox keeps the access of people who are still in the config. Removing a person takes their access away everywhere.
 - **Thread**: messages grouped by `Message-ID`, `In-Reply-To` and `References`. Has `read`/`unread` and `open`/`archived` per mailbox. A draft never moves its thread to the top or reopens it.
@@ -141,7 +143,7 @@ D1 has no transactions. Every write path is ordered so a failure at any step lea
 
 Mail rows are deleted in five places only, and `deploy` is not one of them:
 
-1. `mailbox purge <address>`: an archived mailbox and all its mail, from the terminal, after typing the address. Purge first marks the mailbox `purging` (one conditional update from `archived`), then deletes its stored files, then its rows in chunks of at most 500 per statement, the mailbox row last. A purging mailbox receives nothing (mail to it bounces like mail to an archived one) and is never restored: `POST /api/admin/changes` refuses with `<address> is being purged and cannot be restored. Run purge again to finish, then add the mailbox as new.` Each API call does part of the work and says whether it finished; the CLI calls again until it has, and running purge again after an interruption goes on where it stopped.
+1. `crow purge <address>`: an archived mailbox and all its mail, from the terminal, after typing the address. Purge first marks the mailbox `purging` (one conditional update from `archived`), then deletes its stored files, then its rows in chunks of at most 500 per statement, the mailbox row last. A purging mailbox receives nothing (mail to it bounces like mail to an archived one) and is never restored: `POST /api/admin/changes` refuses with `<address> is being purged and cannot be restored. Run purge again to finish, then add the mailbox as new.` Each API call does part of the work and says whether it finished; the CLI calls again until it has, and running purge again after an interruption goes on where it stopped.
 2. The empty thread and attachment rows of a save that lost a race to a duplicate.
 3. The uploads a draft lets go of.
 4. A discarded draft, only while it is a draft: the message row first (one conditional delete, the commit point, so a send that claims the draft afterwards finds nothing), then its attachment rows and their files, then its thread if nothing is left in it.
@@ -202,21 +204,21 @@ Remote images stay blocked until the reader allows them.
 
 Text that could not be saved (the last save failed, or the session expired and the page reloads) is kept in `sessionStorage`, at most 10 drafts and, apart from them, 10 contact notes, and offered again with Reopen draft and Discard. In an archived mailbox it is shown read-only, to be copied, with Discard. A From mailbox that is archived while the form is open stays shown as `(archived)` and Send is disabled.
 
-### `mailbox plan` and `mailbox deploy` (`packages/cli`)
+### `crow plan` and `crow deploy` (`packages/cli`)
 
 1. Load and validate `mail.config.ts` with Effect Schema.
-2. Deploy the app with Wrangler if it is missing or its build changed. `bun run build` in the repository builds the web app, the Worker and `packages/cli/bundle/`, which holds both, the migrations, the Wrangler config and `version.json`: a build id made of the CLI version and a hash of the Worker, the web files, the migrations and the Wrangler config template. Deploy fills that id into the Worker's `APP_VERSION` and compares it with what the running app answers. On first run the CLI creates the D1 database and R2 bucket, runs migrations, and creates the Access application and service token (stored in `.mailbox/credentials.json` next to the config, which is added to `.gitignore`). Later runs apply new migrations.
+2. Deploy the app with Wrangler if it is missing or its build changed. `bun run build` in the repository builds the web app, the Worker and `packages/cli/bundle/`, which holds both, the migrations, the Wrangler config and `version.json`: a build id made of the CLI version and a hash of the Worker, the web files, the migrations and the Wrangler config template. Deploy fills that id into the Worker's `APP_VERSION` and compares it with what the running app answers. On first run the CLI creates the D1 database and R2 bucket, runs migrations, and creates the Access application and service token (stored in `.courier-crow/credentials.json` next to the config, which is added to `.gitignore`). Later runs apply new migrations.
 3. Read current state: Cloudflare (zone, Email Routing, sending domain, Access policy) and our API (domains, mailboxes, people, access).
 4. Print the difference. `plan` stops here.
 5. Apply: enable Email Routing and its MX and SPF records, onboard the sending domain and its DKIM records, set the catch-all rule, update the Access policy, then upsert domains, mailboxes, people and access through an admin endpoint protected by a deploy token.
 
 Removal rules:
-- A mailbox removed from the config is archived, never deleted. The people who are still in the config keep reading it. Deleting mail needs an explicit `mailbox purge <address>` with confirmation.
+- A mailbox removed from the config is archived, never deleted. The people who are still in the config keep reading it. Deleting mail needs an explicit `crow purge <address>` with confirmation.
 - A domain removed from the config stops receiving (catch-all rule removed) and its mailboxes are archived. The domain row goes; the archived mailboxes and their mail stay.
 - A person removed from the config loses access at once: their access rows are revoked first, in their own batch, and their open Access sessions are ended as far as the token allows.
 - `mail.config.ts` needs at least one person. Domains and mailboxes may be empty.
 
-Domains that already have mail set up: if the domain has MX records or Email Routing rules that we did not create, `deploy` stops and lists them. `--take-over` deletes exactly the records and rules that the plan showed, by id, and stops if new ones appeared while the person was confirming. The same flag replaces a Worker named `mailbox` that is not ours. Old mail from the previous provider is not imported in slice 1. (My call.)
+Domains that already have mail set up: if the domain has MX records or Email Routing rules that we did not create, `deploy` stops and lists them. `--take-over` deletes exactly the records and rules that the plan showed, by id, and stops if new ones appeared while the person was confirming. The same flag replaces a Worker named `courier-crow` that is not ours. Old mail from the previous provider is not imported in slice 1. (My call.)
 
 Onboarding a sending domain is tried through the API. If it fails, `deploy` prints a warning with a direct link to the one dashboard step and goes on: receiving works without sending. The next `deploy` tries again. This is the only allowed exception to "no dashboard clicking".
 
@@ -228,17 +230,17 @@ Onboarding a sending domain is tried through the API. If it fails, `deploy` prin
 | Token missing a zone permission | `The Cloudflare API token is missing a permission for acme.dev. It needs Zone > DNS > Edit, Zone > Email Routing Rules > Edit, Zone > Email Sending > Edit and Zone > Workers Routes > Edit. Update the token and run again.` |
 | Token missing an account permission | `The Cloudflare API token cannot manage <what> in this account. Add the permission <permission> to the token and run deploy again.` (D1, R2, Workers, Access applications and service tokens) |
 | Token cannot read the Access organization | `The Cloudflare API token cannot read the Access organization. Add the permission Account > Access: Organizations, Identity Providers, and Groups > Edit to the token and run deploy again.` |
-| Token or account id not set | `Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID before running mailbox. Create a token in the Cloudflare dashboard under My Profile > API Tokens with these permissions: <the full list>.` |
+| Token or account id not set | `Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID before running crow. Create a token in the Cloudflare dashboard under My Profile > API Tokens with these permissions: <the full list>.` |
 | Account id wrong | `Cloudflare could not find the account (HTTP 404). Check CLOUDFLARE_ACCOUNT_ID.` |
-| Existing mail setup | `acme.dev already has MX records pointing to <host> and 2 Email Routing rules. Deploying would move incoming mail to Mailbox and replace those rules. Run deploy with --take-over to continue.` (singular forms, and only the parts that apply) |
+| Existing mail setup | `acme.dev already has MX records pointing to <host> and 2 Email Routing rules. Deploying would move incoming mail to Courier Crow and replace those rules. Run deploy with --take-over to continue.` (singular forms, and only the parts that apply) |
 | Setup changed while confirming | `acme.dev changed while you were confirming: new MX records or routing rules appeared. Run deploy --take-over again to see and confirm them.` |
 | Old MX records cannot be removed | `The Cloudflare API token cannot remove the old MX records of acme.dev. Add the permission Zone > DNS > Edit to the token and run deploy again.` |
-| A Worker named mailbox that is not ours | `A Worker named mailbox already exists in this account and is not a Mailbox app. Deploying would replace it. Run deploy with --take-over to replace it, or rename that Worker.` |
-| app.hostname changed | `A Mailbox app is already deployed at <old hostname>. Changing app.hostname moves the app; run deploy with --take-over to replace the Worker and set up <new hostname>.` |
-| App not built (source checkout) | `The mailbox app has not been built yet. Run bun run build in the mailbox repository, then run <plan or deploy> again.` (the command the person ran) |
-| App incomplete (installed package) | `The mailbox package is incomplete (missing <path>). Reinstall it and run <plan or deploy> again.` |
+| A Worker named courier-crow that is not ours | `A Worker named courier-crow already exists in this account and is not a Courier Crow app. Deploying would replace it. Run deploy with --take-over to replace it, or rename that Worker.` |
+| app.hostname changed | `A Courier Crow app is already deployed at <old hostname>. Changing app.hostname moves the app; run deploy with --take-over to replace the Worker and set up <new hostname>.` |
+| App not built (source checkout) | `The Courier Crow app has not been built yet. Run bun run build in the Courier Crow repository, then run <plan or deploy> again.` (the command the person ran) |
+| App incomplete (installed package) | `The couriercrow package is incomplete (missing <path>). Reinstall it and run <plan or deploy> again.` |
 | Sending not onboarded (warning) | `Sending is not set up for acme.dev yet. Receiving works. Finish the step at https://dash.cloudflare.com/<account>/acme.dev/email/sending, then run deploy again.` |
-| Not on Workers Paid (warning) | `Sending mail needs the Workers Paid plan ($5 a month). Upgrade the account in the Cloudflare dashboard, then run deploy again. Mailbox needs that plan for D1's query limits too: without it the daily clean-up and received mail with many attachments fail.` |
+| Not on Workers Paid (warning) | `Sending mail needs the Workers Paid plan ($5 a month). Upgrade the account in the Cloudflare dashboard, then run deploy again. Courier Crow needs that plan for D1's query limits too: without it the daily clean-up and received mail with many attachments fail.` |
 | Unknown person in mailbox | `Mailbox hello@acme.dev lists "sam", but there is no person named "sam" under people. Add them or remove the name.` |
 | Person listed twice | `Mailbox hello@acme.dev lists "sam" twice. Remove the duplicate.` |
 | Two people, one email | `People "chris" and "sam" both use chris@example.com. Give each person their own email.` |
@@ -284,7 +286,7 @@ Before step 1, save this design to `docs/superpowers/specs/2026-11-23-mailbox-de
 - `bun test` across the workspace: config validation, thread grouping, message state transitions, the diff in `plan`, and API tests that post a raw message to the inbound handler and assert the stored rows and R2 objects.
 - `bunx tsc --noEmit`, `oxlint` and CI green.
 - End to end on a real spare domain:
-  1. `mailbox plan` lists the expected DNS, routing and mailbox changes. `mailbox deploy` applies them, and a second `plan` shows no changes.
+  1. `crow plan` lists the expected DNS, routing and mailbox changes. `crow deploy` applies them, and a second `plan` shows no changes.
   2. Send mail from Gmail to `hello@<domain>`. It appears in the UI within a minute, with attachments.
   3. Reply from the UI. It lands in the Gmail inbox, in the same thread, passing SPF and DKIM.
   4. Mail to an undeclared address bounces with `No such mailbox`.
@@ -300,7 +302,7 @@ Collected while building, from all four designs and the build log. Each is answe
 
 1. What does the sending server see when `email()` throws, and does it retry later? Depends: `handle-email.ts` throws when R2 or D1 fails, so the sender tries again. If not: reject with a temporary error instead of throwing, or keep the raw message somewhere first.
 2. What is the real authserv-id of Email Routing's `Authentication-Results` header (the value for `AUTHENTICATION_HOST`), and does Cloudflare strip a forged header with that id or put its own above it? Send a forged one and inspect the raw message. Depends: `readAuthentication` in `parse-mail.ts` trusts only the topmost header with that id. If not: leave the variable empty, so every message shows `Not checked`.
-3. Does the Workers Free CPU limit let `email()` hash and parse a 5 to 25 MiB message? Depends: `receive-mail.ts` hashes and parses in one call. Mailbox needs Workers Paid anyway for D1's query limits (question 30), so this matters only for an account that runs without it. If not: say that large mail needs Workers Paid, or lower the receive limit.
+3. Does the Workers Free CPU limit let `email()` hash and parse a 5 to 25 MiB message? Depends: `receive-mail.ts` hashes and parses in one call. Courier Crow needs Workers Paid anyway for D1's query limits (question 30), so this matters only for an account that runs without it. If not: say that large mail needs Workers Paid, or lower the receive limit.
 
 ### Sending through Cloudflare
 
@@ -315,10 +317,10 @@ Collected while building, from all four designs and the build log. Each is answe
 ### Access and service tokens
 
 11. Can Access applications and per-application policies be managed through the API as the CLI does it? Depends: `cloudflare-live-access.ts` and `first-run.ts`. If not: deploy prints the dashboard steps and the README describes them.
-12. Does Access accept an allow policy with an empty include? Depends: nothing; the config needs at least one person, and the `Mailbox apps` policy is deleted when no app has a token. If not: nothing changes.
+12. Does Access accept an allow policy with an empty include? Depends: nothing; the config needs at least one person, and the `Courier Crow apps` policy is deleted when no app has a token. If not: nothing changes.
 13. What SameSite value does `CF_Authorization` have by default, and does `same_site_cookie_attribute: 'lax'` take effect? Depends: the application deploy creates and the `UpdateAccessApplication` plan line. If not: drop that plan line; the Worker's `Sec-Fetch-Site` check still refuses cross-site writes.
 14. `PUT /access/apps/:app` has no partial form. Sent with only the writable fields, and without `policies`, `scim_config`, `oauth_configuration` and `mfa_config`, does it keep what is left out (the attached people, deploy and apps policies, identity providers chosen by hand, SCIM, OAuth and MFA settings), and does it accept a body without `id`, `aud` and timestamps? Depends: the writable-field list in `cloudflare-client.ts` and `updateAccessApplication` in `cloudflare-live-access.ts`. If not: send back what was read for those parts, or stop changing the cookie and ask for it in the dashboard.
-15. Does Access let a service token through when it is in a second non-identity policy (`Mailbox apps`) beside the deploy token's own policy? Depends: `setAppsPolicy` in `app-credentials.ts`. If not: put the app tokens in the deploy token's policy.
+15. Does Access let a service token through when it is in a second non-identity policy (`Courier Crow apps`) beside the deploy token's own policy? Depends: `setAppsPolicy` in `app-credentials.ts`. If not: put the app tokens in the deploy token's policy.
 16. Which claims does the Access JWT of a service token carry: is `common_name` the client id, is `email` absent or an empty string, and is there a `sub`? Depends: `access-jwt.ts` and `identity.ts`, which tell the deploy client, a sending app and an unknown client apart by `common_name` and treat an empty `email` as none. If not: read the client id from the claim that carries it.
 17. Does an Access application on `mail.acme.dev/u/*` with a `bypass` policy (`include: [{ everyone: {} }]`) win over the app's own application, so recipients reach the unsubscribe page and its one-click POST without signing in while every other path still needs Access? Does `GET /access/apps?domain=mail.acme.dev/u/*&exact=true` find it, and do its `domain`, `destinations` and `self_hosted_domains` read back as the coverage check expects? Depends: `OpenUnsubscribePage` and `RemoveUnsubscribeBypass` in `plan.ts` and `deploy.ts`, and `coversExactly` in `cloudflare-client.ts`. If not: unsubscribe works by mail only (the mailto in `List-Unsubscribe`), and the page needs a hostname of its own.
 18. Do the README's Zero Trust steps (a team name, the Free plan, the One-time PIN login method) let people outside the Cloudflare account sign in? Depends: the README only. If not: rewrite those steps.
@@ -333,7 +335,7 @@ Collected while building, from all four designs and the build log. Each is answe
 
 22. Does Workers static assets apply `_headers`? Check with `curl -I` after the first deploy. Depends: `apps/web/public/_headers` (the CSP and frame headers of the web app). If not: the Worker sets those headers on asset responses itself.
 23. Do the D1 FTS5 triggers run under `wrangler d1 migrations apply`, and survive an export and import? Depends: the `messages_search` table and its triggers in `0001_initial.sql`, used by search. If not: write the search rows in `saveMessage`.
-24. Does `wrangler secret put RESEND_API_KEY --name mailbox` with the value on stdin (not a TTY) store the secret on the deployed Worker without a prompt, from an empty folder, and does the Worker see `env.RESEND_API_KEY` at once, also in the scheduled handler? Depends: `set-secret.ts` and `wrangler.ts`. If not: store the secret through the Cloudflare API instead.
+24. Does `wrangler secret put RESEND_API_KEY --name courier-crow` with the value on stdin (not a TTY) store the secret on the deployed Worker without a prompt, from an empty folder, and does the Worker see `env.RESEND_API_KEY` at once, also in the scheduled handler? Depends: `set-secret.ts` and `wrangler.ts`. If not: store the secret through the Cloudflare API instead.
 25. When `app.hostname` changes, does Wrangler detach the old custom domain from the Worker? Depends: the `custom_domain` route in `build-config.ts`. If not: deploy removes the old route itself.
 26. Does `HTMLRewriter` in Workers place the series footer the way it does in Bun, where the tests run? Depends: `withHtmlFooter` in `footer.ts`. If not: the code falls back to putting the footer before `</body>`; fix the rewriter path.
 
@@ -345,7 +347,7 @@ Collected while building, from all four designs and the build log. Each is answe
 
 ### D1
 
-30. What is the real per-invocation D1 query limit for the scheduled handler (the daily run and the 5-minute series run), the email handler and fetch, on Workers Paid and on Free? Cloudflare's D1 limits page says 1,000 queries per Worker invocation on Workers Paid and 50 on Free, with a `db.batch()` counting as one, while the Workers limits page lists 10,000 subrequests to internal services on Workers Paid and 1,000 on Free. Run a scheduled invocation and an email invocation that each issue 1,100 single statements and see where they fail. Depends: `queriesPerInvocation` (800) in `@mailbox/core`, the daily slices in `apps/api/src/maintenance/daily-budget.ts`, 40 steps per series run, 200 changes per admin request, 100 stored attachments per received message, and the README's statement that Mailbox needs Workers Paid. If the limit is higher: raise `queriesPerInvocation` and the bounds worked out from it. If lower: lower them.
+30. What is the real per-invocation D1 query limit for the scheduled handler (the daily run and the 5-minute series run), the email handler and fetch, on Workers Paid and on Free? Cloudflare's D1 limits page says 1,000 queries per Worker invocation on Workers Paid and 50 on Free, with a `db.batch()` counting as one, while the Workers limits page lists 10,000 subrequests to internal services on Workers Paid and 1,000 on Free. Run a scheduled invocation and an email invocation that each issue 1,100 single statements and see where they fail. Depends: `queriesPerInvocation` (800) in `@couriercrow/core`, the daily slices in `apps/api/src/maintenance/daily-budget.ts`, 40 steps per series run, 200 changes per admin request, 100 stored attachments per received message, and the README's statement that Courier Crow needs Workers Paid. If the limit is higher: raise `queriesPerInvocation` and the bounds worked out from it. If lower: lower them.
 
 ## Known gaps
 
@@ -355,7 +357,7 @@ The same list as the README's "Known gaps".
 - There is no spam filter.
 - There are no notifications for new mail. The browser tab shows the unread count.
 - Bounces are not shown. "Sent" means Cloudflare accepted the message for delivery. This holds for mail apps send too.
-- Two parts of sending from apps are not checked against Cloudflare yet: that a service token in a second non-identity policy (`Mailbox apps`) is let through, and how large an HTML body `send_email` takes (questions 15 and 8).
+- Two parts of sending from apps are not checked against Cloudflare yet: that a service token in a second non-identity policy (`Courier Crow apps`) is let through, and how large an HTML body `send_email` takes (questions 15 and 8).
 - The log of a removed app cannot be read until the app is added back under the same name.
 - Series: there is no bounce or complaint handling from Resend yet. A bounced address keeps getting the next steps, and a spam complaint does not unsubscribe.
 - Series: a step's content is fixed at enrolment. Cancel and enrol again with a new key to change it.
@@ -363,7 +365,7 @@ The same list as the README's "Known gaps".
 - Series: after `app.hostname` changes, the unsubscribe links in mail already sent point to the old hostname and stop working. Unsubscribing by mail still works.
 - Series: Resend's answers, an Access bypass application on a path, and `wrangler secret put` against the deployed Worker are not checked against the real services yet (questions 27, 17 and 24).
 - SPF, DKIM and DMARC show "Not checked" until `AUTHENTICATION_HOST` is set (question 2).
-- One Mailbox app per Cloudflare account, deployed by one person at a time.
+- One Courier Crow app per Cloudflare account, deployed by one person at a time.
 - The packages are not published to npm; they are used with `bun link`.
 
 ## Changes made while building
@@ -388,7 +390,7 @@ The same list as the README's "Known gaps".
 - The config needs at least one person: the Access policy cannot be empty.
 - The error table gained the messages for account permissions, take-over of a Worker, the hostname move, the rate limit, uncertain sends, people not listed, archived mailboxes, cross-site requests and the 25 MiB receive limit.
 - The outcome of a send never deletes and re-inserts rows after its commit point, and a daily job finishes a save that stopped after it: nothing else retries the outcome of a send, so a failure there left a sent message without its rows.
-- A deploy finishes a hostname move that stopped halfway: once the app answers at the new hostname, what Mailbox made for another hostname is removed, so a failed move does not leave old tokens and applications behind.
+- A deploy finishes a hostname move that stopped halfway: once the app answers at the new hostname, what Courier Crow made for another hostname is removed, so a failed move does not leave old tokens and applications behind.
 - Unsaved text keeps 10 drafts and 10 contact notes apart: many of one kind pushed out the other.
 - The address pattern writes its invisible characters as `\u` escapes: the source could not be read or reviewed.
-- Every invocation stays under 800 D1 queries (`queriesPerInvocation`): D1 allows 1,000 per Worker invocation on Workers Paid and 50 on Free. The daily jobs share one budget in slices, a series run sends at most 40 steps and gives up at most 50 stuck ones, an admin request takes at most 200 changes and a list of senders or viewers is written in two statements, and a received message keeps its first 100 attachments (the raw message has them all, and the message shows as cut). Mailbox needs Workers Paid for this, not only for sending.
+- Every invocation stays under 800 D1 queries (`queriesPerInvocation`): D1 allows 1,000 per Worker invocation on Workers Paid and 50 on Free. The daily jobs share one budget in slices, a series run sends at most 40 steps and gives up at most 50 stuck ones, an admin request takes at most 200 changes and a list of senders or viewers is written in two statements, and a received message keeps its first 100 attachments (the raw message has them all, and the message shows as cut). Courier Crow needs Workers Paid for this, not only for sending.

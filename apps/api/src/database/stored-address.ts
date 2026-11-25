@@ -1,4 +1,4 @@
-import { DomainName, EmailAddress } from '@mailbox/core'
+import { DomainName, EmailAddress } from '@couriercrow/core'
 import { Option, Schema } from 'effect'
 
 // Addresses read back from the database. They were checked when they were

@@ -1,4 +1,4 @@
-import { Button } from '@mailbox/ui'
+import { Button } from '@couriercrow/ui'
 import { ImageOff } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useMemo, useState } from 'react'

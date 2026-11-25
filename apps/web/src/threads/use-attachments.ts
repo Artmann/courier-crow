@@ -1,4 +1,4 @@
-import { encodedSizeInBytes } from '@mailbox/core/mail-rules'
+import { encodedSizeInBytes } from '@couriercrow/core/mail-rules'
 import { useEffect, useRef, useState } from 'react'
 
 import { uploadAttachment, type UploadFile } from '../api/actions'

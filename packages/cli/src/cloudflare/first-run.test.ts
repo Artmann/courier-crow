@@ -19,7 +19,7 @@ import { DeployFailed, ensureIgnored, writeCredentials } from './first-run'
 let directory = ''
 
 beforeEach(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'mailbox-first-run-'))
+  directory = await mkdtemp(join(tmpdir(), 'courier-crow-first-run-'))
 })
 
 afterEach(async () => {
@@ -30,7 +30,7 @@ test('creates the .gitignore when it is missing', async () => {
   await Effect.runPromise(ensureIgnored(directory))
 
   expect(await readFile(join(directory, '.gitignore'), 'utf8')).toEqual(
-    '.mailbox/\n'
+    '.courier-crow/\n'
   )
 })
 
@@ -40,20 +40,20 @@ test('adds the line once, after the existing lines', async () => {
   await Effect.runPromise(ensureIgnored(directory))
 
   expect(await readFile(join(directory, '.gitignore'), 'utf8')).toEqual(
-    'node_modules\n.mailbox/\n'
+    'node_modules\n.courier-crow/\n'
   )
 })
 
 test('leaves a .gitignore that has the line alone', async () => {
-  await writeFile(join(directory, '.gitignore'), 'dist\n.mailbox\n')
+  await writeFile(join(directory, '.gitignore'), 'dist\n.courier-crow\n')
   await Effect.runPromise(ensureIgnored(directory))
 
   expect(await readFile(join(directory, '.gitignore'), 'utf8')).toEqual(
-    'dist\n.mailbox\n'
+    'dist\n.courier-crow\n'
   )
 })
 
-test('creates .mailbox with mode 700 and the file with mode 600 under any umask', async () => {
+test('creates .courier-crow with mode 700 and the file with mode 600 under any umask', async () => {
   const before = process.umask(0)
 
   try {
@@ -64,14 +64,14 @@ test('creates .mailbox with mode 700 and the file with mode 600 under any umask'
     process.umask(before)
   }
 
-  expect((await stat(join(directory, '.mailbox'))).mode & 0o777).toEqual(0o700)
+  expect((await stat(join(directory, '.courier-crow'))).mode & 0o777).toEqual(0o700)
   expect(
-    (await stat(join(directory, '.mailbox', 'credentials.json'))).mode & 0o777
+    (await stat(join(directory, '.courier-crow', 'credentials.json'))).mode & 0o777
   ).toEqual(0o600)
 })
 
 test('removes temp files that a crashed run left behind', async () => {
-  const folder = join(directory, '.mailbox')
+  const folder = join(directory, '.courier-crow')
 
   await mkdir(folder)
   await writeFile(join(folder, 'credentials.json.abc.tmp'), 'secret')
@@ -83,8 +83,8 @@ test('removes temp files that a crashed run left behind', async () => {
   expect((await readdir(folder)).sort()).toEqual(['credentials.json', 'other.txt'])
 })
 
-test('tightens an existing .mailbox folder to mode 700', async () => {
-  const folder = join(directory, '.mailbox')
+test('tightens an existing .courier-crow folder to mode 700', async () => {
+  const folder = join(directory, '.courier-crow')
 
   await mkdir(folder, { mode: 0o755 })
   await chmod(folder, 0o755)
@@ -96,7 +96,7 @@ test('tightens an existing .mailbox folder to mode 700', async () => {
 })
 
 test('leaves no temp file behind and keeps the old file when the write fails', async () => {
-  const folder = join(directory, '.mailbox')
+  const folder = join(directory, '.courier-crow')
   const path = join(folder, 'credentials.json')
 
   await Effect.runPromise(
@@ -122,7 +122,7 @@ test('leaves no temp file behind and keeps the old file when the write fails', a
 })
 
 test('writes the credentials with mode 600, also over an open file', async () => {
-  const path = join(directory, '.mailbox', 'credentials.json')
+  const path = join(directory, '.courier-crow', 'credentials.json')
 
   await Effect.runPromise(
     writeCredentials(directory, { clientId: 'id', clientSecret: 'one' })

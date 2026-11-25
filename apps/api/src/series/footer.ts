@@ -1,4 +1,4 @@
-import type { DomainName } from '@mailbox/core'
+import type { DomainName } from '@couriercrow/core'
 
 // What the API adds to every series mail at send time: the postal address
 // and a way to unsubscribe, in the body and in the headers.

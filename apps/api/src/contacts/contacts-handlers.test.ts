@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
-import { EmailAddress, queriesPerInvocation } from '@mailbox/core'
-import type { MessageId, ThreadId } from '@mailbox/core'
+import { EmailAddress, queriesPerInvocation } from '@couriercrow/core'
+import type { MessageId, ThreadId } from '@couriercrow/core'
 import { Effect, Schema } from 'effect'
 
 import { resetStatementCount, statementCount } from '../database/test-database'

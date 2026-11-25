@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "mailbox",
+      "name": "courier-crow",
       "devDependencies": {
         "@types/bun": "latest",
         "oxlint": "^1.94.0",
@@ -13,12 +13,12 @@
       },
     },
     "apps/api": {
-      "name": "@mailbox/api",
+      "name": "@couriercrow/api",
       "version": "0.0.0",
       "dependencies": {
+        "@couriercrow/core": "workspace:*",
         "@effect/sql-d1": "4.1.5",
         "@effect/sql-sqlite-bun": "4.1.5",
-        "@mailbox/core": "workspace:*",
         "effect": "^4.1.5",
         "postal-mime": "^4.2.1",
       },
@@ -28,11 +28,11 @@
       },
     },
     "apps/web": {
-      "name": "@mailbox/web",
+      "name": "@couriercrow/web",
       "version": "0.0.0",
       "dependencies": {
-        "@mailbox/core": "workspace:*",
-        "@mailbox/ui": "workspace:*",
+        "@couriercrow/core": "workspace:*",
+        "@couriercrow/ui": "workspace:*",
         "@tanstack/react-query": "^5.108.4",
         "dompurify": "^3.5.0",
         "lucide-react": "^1.78.0",
@@ -60,10 +60,10 @@
       },
     },
     "examples/shop": {
-      "name": "@mailbox/example-shop",
+      "name": "@couriercrow/example-shop",
       "version": "0.0.0",
       "dependencies": {
-        "@mailbox/client": "workspace:*",
+        "@couriercrow/client": "workspace:*",
         "@react-email/components": "^1.0.12",
         "@react-email/render": "^2.3.1",
         "react": "^19.3.1",
@@ -74,22 +74,23 @@
       },
     },
     "packages/cli": {
-      "name": "@mailbox/cli",
+      "name": "couriercrow",
       "version": "0.0.0",
       "bin": {
-        "mailbox": "./src/bin.ts",
+        "couriercrow": "./src/bin.ts",
+        "crow": "./src/bin.ts",
       },
       "dependencies": {
-        "@mailbox/core": "workspace:*",
+        "@couriercrow/core": "workspace:*",
         "effect": "^4.1.5",
         "wrangler": "^4.166.0",
       },
     },
     "packages/client": {
-      "name": "@mailbox/client",
+      "name": "@couriercrow/client",
       "version": "0.0.0",
       "dependencies": {
-        "@mailbox/core": "workspace:*",
+        "@couriercrow/core": "workspace:*",
       },
       "devDependencies": {
         "@react-email/render": "^2.3.1",
@@ -108,14 +109,14 @@
       ],
     },
     "packages/core": {
-      "name": "@mailbox/core",
+      "name": "@couriercrow/core",
       "version": "0.0.0",
       "dependencies": {
         "effect": "^4.1.5",
       },
     },
     "packages/ui": {
-      "name": "@mailbox/ui",
+      "name": "@couriercrow/ui",
       "version": "0.0.0",
       "dependencies": {
         "class-variance-authority": "^0.7.1",
@@ -158,6 +159,18 @@
     "@cloudflare/workers-types": ["@cloudflare/workers-types@5.20261123.1", "", {}, "sha512-T5ZYVByysoCFgJytSwsGBLS0ebNhxFYLSbsERdVZ04YErfmpBGlvYErvUmKT+mjNR/xAl4fxCedpjqLgYIyWSg=="],
 
     "@cloudflare/workers-utils": ["@cloudflare/workers-utils@0.56.0", "", { "dependencies": { "@cspotcode/source-map-support": "0.8.1", "chalk": "5.3.0", "dotenv": "16.3.1", "undici": "7.30.2" }, "peerDependencies": { "vitest": "^4.1.0 || ^5.0.0" }, "optionalPeers": ["vitest"] }, "sha512-Fw3/zR+pQp+5hKn1CHIRkCYz49fyAb2qRqCq01jBGqlKL0rRnZyXYD4j0h9cjaWPYYQUOe5y6L7BNp2ZwsHg5A=="],
+
+    "@couriercrow/api": ["@couriercrow/api@workspace:apps/api"],
+
+    "@couriercrow/client": ["@couriercrow/client@workspace:packages/client"],
+
+    "@couriercrow/core": ["@couriercrow/core@workspace:packages/core"],
+
+    "@couriercrow/example-shop": ["@couriercrow/example-shop@workspace:examples/shop"],
+
+    "@couriercrow/ui": ["@couriercrow/ui@workspace:packages/ui"],
+
+    "@couriercrow/web": ["@couriercrow/web@workspace:apps/web"],
 
     "@cspotcode/source-map-support": ["@cspotcode/source-map-support@0.8.1", "", { "dependencies": { "@jridgewell/trace-mapping": "0.3.9" } }, "sha512-IchNf6dN4tHoMFIn/7OE8LWZ19Y6q/67Bmf6vnGREv8RSbBVb9LPJxEcnwrcwX6ixSvaiGoomAUvu4YSxXrVgw=="],
 
@@ -290,20 +303,6 @@
     "@jridgewell/sourcemap-codec": ["@jridgewell/sourcemap-codec@1.6.0", "", {}, "sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw=="],
 
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.9", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.0.3", "@jridgewell/sourcemap-codec": "^1.4.10" } }, "sha512-3Belt6tdc8bPgAtbcmdtNJlirVoTmEb5e2gC94PnkwEW9jI6CAHUeoG85tjWP5WquqfavoMtMwiG4P926ZKKuQ=="],
-
-    "@mailbox/api": ["@mailbox/api@workspace:apps/api"],
-
-    "@mailbox/cli": ["@mailbox/cli@workspace:packages/cli"],
-
-    "@mailbox/client": ["@mailbox/client@workspace:packages/client"],
-
-    "@mailbox/core": ["@mailbox/core@workspace:packages/core"],
-
-    "@mailbox/example-shop": ["@mailbox/example-shop@workspace:examples/shop"],
-
-    "@mailbox/ui": ["@mailbox/ui@workspace:packages/ui"],
-
-    "@mailbox/web": ["@mailbox/web@workspace:apps/web"],
 
     "@napi-rs/wasm-runtime": ["@napi-rs/wasm-runtime@1.2.6", "", { "dependencies": { "@tybys/wasm-util": "^0.10.3" }, "peerDependencies": { "@emnapi/core": "^1.7.1 || 2.0.0-beta.2", "@emnapi/runtime": "^1.7.1 || 2.0.0-beta.2" } }, "sha512-mRyDmEw9/fCDXCGfL1sbgIw/GUK0PVxRW4YwgPN61F3LQ+fSyoBFarJVzgGyhF6kRzEQZ0FejDqm4WLXSeqQmw=="],
 
@@ -608,6 +607,8 @@
     "cookie": ["cookie@1.1.1", "", {}, "sha512-ei8Aos7ja0weRpFzJnEA9UHJ/7XQmqglbRwnf2ATjcB9Wq874VKH9kfjjirM6UhU2/E5fFYadylyhFldcqSidQ=="],
 
     "cookie-es": ["cookie-es@3.1.1", "", {}, "sha512-UaXxwISYJPTr9hwQxMFYZ7kNhSXboMXP+Z3TRX6f1/NyaGPfuNUZOWP1pUEb75B2HjfklIYLVRfWiFZJyC6Npg=="],
+
+    "couriercrow": ["couriercrow@workspace:packages/cli"],
 
     "csstype": ["csstype@3.2.4", "", {}, "sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ=="],
 

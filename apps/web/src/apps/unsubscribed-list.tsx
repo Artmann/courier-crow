@@ -1,4 +1,4 @@
-import { Button, Dialog, Skeleton } from '@mailbox/ui'
+import { Button, Dialog, Skeleton } from '@couriercrow/ui'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 

@@ -9,8 +9,8 @@ import {
   maxChangesPerRequest,
   planChanges,
   validateMailConfig
-} from '@mailbox/core'
-import type { MailConfig } from '@mailbox/core'
+} from '@couriercrow/core'
+import type { MailConfig } from '@couriercrow/core'
 import { Effect, Option, Schema } from 'effect'
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 
@@ -63,7 +63,7 @@ function setup(world: Partial<World> = {}) {
   }
 }
 
-const buildConfigPath = () => join(directory, '.mailbox', 'build', 'wrangler.json')
+const buildConfigPath = () => join(directory, '.courier-crow', 'build', 'wrangler.json')
 
 test('applies a first deploy in order and leaves nothing to plan', async () => {
   const { calls, layer, run } = setup()
@@ -78,23 +78,23 @@ test('applies a first deploy in order and leaves nothing to plan', async () => {
     'accessPolicyEmails',
     'accessApplicationSettings mail.acme.dev',
     // The plan looks at what the app would create or reuse.
-    'findDatabase mailbox',
-    'findBucket mailbox',
+    'findDatabase courier-crow',
+    'findBucket courier-crow',
     'findAccessApplication mail.acme.dev',
-    'workerExists mailbox',
+    'workerExists courier-crow',
     // First-run setup.
-    'findDatabase mailbox',
-    'createDatabase mailbox',
-    'findBucket mailbox',
-    'createBucket mailbox',
+    'findDatabase courier-crow',
+    'createDatabase courier-crow',
+    'findBucket courier-crow',
+    'createBucket courier-crow',
     'accessTeamDomain',
     'findAccessApplication mail.acme.dev',
     'createAccessApplication mail.acme.dev',
     'accessPolicies application-1',
     'serviceTokens',
-    'createServiceToken mailbox deploy mail.acme.dev',
-    'createAccessPolicy application-1 Mailbox deploy',
-    'createAccessPolicy application-1 Mailbox people',
+    'createServiceToken courier-crow deploy mail.acme.dev',
+    'createAccessPolicy application-1 Courier Crow deploy',
+    'createAccessPolicy application-1 Courier Crow people',
     `wrangler applyMigrations ${buildConfigPath()}`,
     `wrangler deploy ${buildConfigPath()}`,
     // Receiving first, sending last.
@@ -125,7 +125,7 @@ test('shows the plan before it changes anything', async () => {
 
   await Effect.runPromise(run())
 
-  expect(lines[0]).toContain('+ deploy mailbox app to mail.acme.dev')
+  expect(lines[0]).toContain('+ deploy the Courier Crow app to mail.acme.dev')
   expect(lines.at(-1)).toEqual('Deploy finished.')
 })
 
@@ -141,12 +141,12 @@ test('does nothing for a blocked plan', async () => {
   expect(calls).toEqual(['version', 'currentState', 'domainSetup acme.dev'])
 })
 
-test('writes the credentials with mode 600 and ignores .mailbox', async () => {
+test('writes the credentials with mode 600 and ignores .courier-crow', async () => {
   const { run } = setup()
 
   await Effect.runPromise(run())
 
-  const path = join(directory, '.mailbox', 'credentials.json')
+  const path = join(directory, '.courier-crow', 'credentials.json')
 
   expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({
     clientId: 'client-token-2',
@@ -154,11 +154,11 @@ test('writes the credentials with mode 600 and ignores .mailbox', async () => {
   })
   expect((await stat(path)).mode & 0o777).toEqual(0o600)
   expect(await readFile(join(directory, '.gitignore'), 'utf8')).toEqual(
-    '.mailbox/\n'
+    '.courier-crow/\n'
   )
 })
 
-test('fills the Worker config in .mailbox/build', async () => {
+test('fills the Worker config in .courier-crow/build', async () => {
   const { run } = setup()
 
   await Effect.runPromise(run())
@@ -190,14 +190,14 @@ test('fills the Worker config in .mailbox/build', async () => {
     d1: [
       {
         binding: 'DATABASE',
-        database_id: 'database-mailbox',
-        database_name: 'mailbox',
+        database_id: 'database-courier-crow',
+        database_name: 'courier-crow',
         migrations_dir: '../../bundle/migrations'
       }
     ],
     main: '../../bundle/worker/worker.js',
     flags: { no_bundle: true, preview_urls: false, workers_dev: false },
-    r2: [{ binding: 'MAIL_STORE', bucket_name: 'mailbox' }],
+    r2: [{ binding: 'MAIL_STORE', bucket_name: 'courier-crow' }],
     routes: [{ custom_domain: true, pattern: hostname }],
     vars: {
       ACCESS_AUDIENCE: 'audience-mail.acme.dev',
@@ -211,9 +211,9 @@ test('fills the Worker config in .mailbox/build', async () => {
 })
 
 test('reuses what exists: database, bucket, application and credentials', async () => {
-  await mkdir(join(directory, '.mailbox'))
+  await mkdir(join(directory, '.courier-crow'))
   await writeFile(
-    join(directory, '.mailbox', 'credentials.json'),
+    join(directory, '.courier-crow', 'credentials.json'),
     JSON.stringify({ clientId: 'stored-id', clientSecret: 'stored-secret' })
   )
 
@@ -223,14 +223,14 @@ test('reuses what exists: database, bucket, application and credentials', async 
       accessApplications: {
         [hostname]: { audience: 'old-audience', id: 'application-0' }
       },
-      buckets: ['mailbox'],
-      databases: ['mailbox'],
+      buckets: ['courier-crow'],
+      databases: ['courier-crow'],
       deployPolicyTokenId: 'token-9',
       serviceTokens: [
         {
           clientId: 'stored-id',
           id: 'token-9',
-          name: 'mailbox deploy mail.acme.dev'
+          name: 'courier-crow deploy mail.acme.dev'
         }
       ]
     }
@@ -239,7 +239,7 @@ test('reuses what exists: database, bucket, application and credentials', async 
   await Effect.runPromise(run())
 
   expect(calls.filter((call) => call.startsWith('create'))).toEqual([
-    'createAccessPolicy application-0 Mailbox people'
+    'createAccessPolicy application-0 Courier Crow people'
   ])
 
   const filled: { vars: Record<string, string> } = JSON.parse(
@@ -268,11 +268,11 @@ test('creates new deploy credentials when the file is missing', async () => {
 
   await Effect.runPromise(run())
 
-  expect(calls).toContain('createServiceToken mailbox deploy mail.acme.dev')
+  expect(calls).toContain('createServiceToken courier-crow deploy mail.acme.dev')
   expect(calls).not.toContain('createAccessApplication mail.acme.dev')
   expect(lines).toContain(credentialsMissingMessage)
   expect(
-    JSON.parse(await readFile(join(directory, '.mailbox', 'credentials.json'), 'utf8'))
+    JSON.parse(await readFile(join(directory, '.courier-crow', 'credentials.json'), 'utf8'))
   ).toEqual({ clientId: 'client-token-1', clientSecret: 'secret-token-1' })
 
   const filled: { vars: Record<string, string> } = JSON.parse(
@@ -381,7 +381,7 @@ test('warns about Workers Paid and still applies routing and mail', async () => 
   const result = await Effect.runPromise(run())
 
   expect(result.warnings).toEqual([
-    'Sending mail needs the Workers Paid plan ($5 a month). Upgrade the account in the Cloudflare dashboard, then run deploy again. Mailbox needs that plan for D1\'s query limits too: without it the daily clean-up and received mail with many attachments fail.'
+    'Sending mail needs the Workers Paid plan ($5 a month). Upgrade the account in the Cloudflare dashboard, then run deploy again. Courier Crow needs that plan for D1\'s query limits too: without it the daily clean-up and received mail with many attachments fail.'
   ])
   expect(calls).toContain('enableRouting acme.dev')
   expect(calls).toContain('setCatchAll acme.dev')
@@ -486,7 +486,7 @@ test('fails when the app does not answer after it was deployed', async () => {
   expect(await Effect.runPromise(Effect.flip(run()))).toEqual(
     new MailboxApiError({
       message:
-        'The mailbox app was deployed but is not answering at mail.acme.dev yet. DNS for a new hostname can take a few minutes. Run deploy again.'
+        'The Courier Crow app was deployed but is not answering at mail.acme.dev yet. DNS for a new hostname can take a few minutes. Run deploy again.'
     })
   )
   expect(calls).not.toContain('applyChanges 8')
@@ -704,10 +704,10 @@ test('sets the session cookie of an existing Access application to SameSite=Lax 
   expect(
     inspect.policies?.map((policy) => [policy.name, policy.serviceTokenIds])
   ).toEqual([
-    ['Mailbox people', []],
-    ['Mailbox deploy', ['token-deploy']],
-    ['Mailbox apps', ['token-shop']],
-    ['Mailbox unsubscribe', []]
+    ['Courier Crow people', []],
+    ['Courier Crow deploy', ['token-deploy']],
+    ['Courier Crow apps', ['token-shop']],
+    ['Courier Crow unsubscribe', []]
   ])
   expect(inspect.applicationRecord?.(`${hostname}/u/*`)).toEqual(unsubscribeBefore)
 })

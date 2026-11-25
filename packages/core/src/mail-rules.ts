@@ -1,6 +1,6 @@
 // Values and small rules that the API, the CLI and the web app share. This
 // module imports nothing, so the web app can use it (as
-// @mailbox/core/mail-rules) without pulling Effect into its bundle.
+// @couriercrow/core/mail-rules) without pulling Effect into its bundle.
 
 export const mebibyte = 1024 * 1024
 
@@ -164,7 +164,7 @@ export const queriesPerInvocation = 800
 // sends its changes in lists of this size.
 export const maxChangesPerRequest = 200
 
-export const tooManyChangesMessage = `That change list has more than ${maxChangesPerRequest} changes. Update the mailbox CLI to the version of the app and run deploy again; it sends changes in lists of ${maxChangesPerRequest}.`
+export const tooManyChangesMessage = `That change list has more than ${maxChangesPerRequest} changes. Update the Courier Crow CLI to the version of the app and run deploy again; it sends changes in lists of ${maxChangesPerRequest}.`
 
 // An address as the API, the CLI and the web app accept it: a local part, an
 // @, and a domain with a dot. The local part and every label of the domain are

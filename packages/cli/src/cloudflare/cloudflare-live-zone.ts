@@ -1,7 +1,8 @@
-import type { DomainName } from '@mailbox/core'
+import type { DomainName } from '@couriercrow/core'
 import { Effect, Schema } from 'effect'
 
 import { printable } from '../printable'
+import { catchAllRuleName } from '../product'
 import { CloudflareError, workerName } from './cloudflare-client'
 import type { CloudflareShape } from './cloudflare-client'
 import {
@@ -256,7 +257,7 @@ export function zoneMethods(
             actions: [{ type: 'drop' }],
             enabled: false,
             matchers: [{ type: 'all' }],
-            name: 'Mailbox catch-all'
+            name: catchAllRuleName
           },
           Schema.Unknown
         )
@@ -353,7 +354,7 @@ export function zoneMethods(
             actions: [{ type: 'worker', value: [workerName] }],
             enabled: true,
             matchers: [{ type: 'all' }],
-            name: 'Mailbox catch-all'
+            name: catchAllRuleName
           },
           Schema.Unknown
         )

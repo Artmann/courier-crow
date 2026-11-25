@@ -1,5 +1,5 @@
 {
-  "name": "@mailbox/client",
+  "name": "@couriercrow/client",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -14,7 +14,7 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@mailbox/core": "workspace:*"
+    "@couriercrow/core": "workspace:*"
   },
   "devDependencies": {
     "@react-email/render": "^2.3.1",

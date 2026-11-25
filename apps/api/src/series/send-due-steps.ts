@@ -1,4 +1,4 @@
-import { stuckAfterMilliseconds } from '@mailbox/core'
+import { stuckAfterMilliseconds } from '@couriercrow/core'
 import { Clock, Duration, Effect, Option } from 'effect'
 
 import { SeriesQueries } from '../database/series-queries'
@@ -17,7 +17,7 @@ import {
 import { missingKeyReason, SeriesSender } from './series-sender'
 
 // A run stays within D1's queries per invocation (queriesPerInvocation in
-// @mailbox/core). One step runs at most 16 statements: the claim, up to 9 to
+// @couriercrow/core). One step runs at most 16 statements: the claim, up to 9 to
 // prepare it (an unsubscribe found then is 3 of them), up to 5 to record
 // what came of it, and 1 more to put it back when that record failed. The
 // start of a run is 7, plus 1 for each enrolment of a stuck step it gives up.

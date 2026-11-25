@@ -3,7 +3,7 @@ import {
   EmailAddress,
   maxChangesPerRequest,
   tooManyChangesMessage
-} from '@mailbox/core'
+} from '@couriercrow/core'
 import { Clock, Effect, Option, Schema } from 'effect'
 import { HttpApiBuilder } from 'effect/http-api'
 
@@ -24,7 +24,7 @@ import { RawMailStore } from '../storage/raw-mail-store'
 import { purgeMailboxAndMail } from './purge-mailbox'
 
 const notValid =
-  'The change list is not valid. Update the mailbox CLI and API to the same version.'
+  'The change list is not valid. Update the Courier Crow CLI and API to the same version.'
 
 const decodeChanges = Schema.decodeUnknownOption(Schema.Array(Change))
 const decodeEmailAddress = Schema.decodeUnknownOption(EmailAddress)

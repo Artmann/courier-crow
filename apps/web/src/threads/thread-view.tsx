@@ -1,5 +1,5 @@
-import { replySubject } from '@mailbox/core/mail-rules'
-import { Button, Skeleton } from '@mailbox/ui'
+import { replySubject } from '@couriercrow/core/mail-rules'
+import { Button, Skeleton } from '@couriercrow/ui'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ChevronLeft } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'

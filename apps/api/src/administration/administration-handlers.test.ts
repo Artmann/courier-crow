@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { EmailAddress, queriesPerInvocation } from '@mailbox/core'
+import { EmailAddress, queriesPerInvocation } from '@couriercrow/core'
 import { Effect, Layer, Logger, Option, Schema, Scope } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 
@@ -421,7 +421,7 @@ test('a bare list of changes is not valid', async () => {
   ).toEqual({
     body: {
       message:
-        'The change list is not valid. Update the mailbox CLI and API to the same version.'
+        'The change list is not valid. Update the Courier Crow CLI and API to the same version.'
     },
     status: 422
   })
@@ -434,7 +434,7 @@ test('a bare list of changes is not valid', async () => {
 test('changes that are not valid are refused and none is applied', async () => {
   const { json } = await setup()
   const message =
-    'The change list is not valid. Update the mailbox CLI and API to the same version.'
+    'The change list is not valid. Update the Courier Crow CLI and API to the same version.'
 
   for (const body of [
     { changes: [...exampleChanges, { _tag: 'Explode' }] },
@@ -464,7 +464,7 @@ test('more than 200 changes are refused and none is applied', async () => {
   ).toEqual({
     body: {
       message:
-        'That change list has more than 200 changes. Update the mailbox CLI to the version of the app and run deploy again; it sends changes in lists of 200.'
+        'That change list has more than 200 changes. Update the Courier Crow CLI to the version of the app and run deploy again; it sends changes in lists of 200.'
     },
     status: 422
   })
@@ -569,7 +569,7 @@ test('an app name that is not valid is refused', async () => {
   ).toEqual({
     body: {
       message:
-        'The change list is not valid. Update the mailbox CLI and API to the same version.'
+        'The change list is not valid. Update the Courier Crow CLI and API to the same version.'
     },
     status: 422
   })

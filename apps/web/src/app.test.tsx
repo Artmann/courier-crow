@@ -56,7 +56,7 @@ describe('AppRoutes', () => {
     expect(screen.getByTestId('location').textContent).toEqual(
       '/hello%40acme.dev'
     )
-    expect(document.title).toEqual('(3) Mailbox')
+    expect(document.title).toEqual('(3) Courier Crow')
   })
 
   it('redirects / to the first mailbox when none is active', async () => {

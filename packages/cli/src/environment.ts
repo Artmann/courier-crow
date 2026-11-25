@@ -6,6 +6,7 @@ import { Effect, Option, Schema } from 'effect'
 import { MailboxApiError } from './mailbox-api'
 import type { AccessCredentials } from './mailbox-api'
 import { tokenInstructions } from './permissions'
+import { credentialsPath, localFolder } from './product'
 
 export class MissingEnvironment extends Schema.TaggedError<MissingEnvironment>()(
   'MissingEnvironment',
@@ -26,7 +27,7 @@ export function readCloudflareSettings(
     ? Effect.succeed({ accountId, token })
     : Effect.fail(
         new MissingEnvironment({
-          message: `Set ${missing.join(' and ')} before running mailbox. ${tokenInstructions}`
+          message: `Set ${missing.join(' and ')} before running crow. ${tokenInstructions}`
         })
       )
 }
@@ -44,7 +45,7 @@ export function readCredentialsSync(
 ): Option.Option<AccessCredentials> {
   try {
     const content: unknown = JSON.parse(
-      readFileSync(join(directory, '.mailbox', 'credentials.json'), 'utf8')
+      readFileSync(join(directory, localFolder, 'credentials.json'), 'utf8')
     )
 
     return Schema.decodeUnknownOption(credentialsFile)(content)
@@ -59,7 +60,7 @@ export function readCredentials(
   directory: string
 ): Effect.Effect<Option.Option<AccessCredentials>, MailboxApiError> {
   return Effect.gen(function* () {
-    const file = Bun.file(join(directory, '.mailbox', 'credentials.json'))
+    const file = Bun.file(join(directory, localFolder, 'credentials.json'))
     const exists = yield* Effect.promise(() => file.exists())
 
     if (!exists) {
@@ -70,8 +71,7 @@ export function readCredentials(
       try: () => file.json(),
       catch: () =>
         new MailboxApiError({
-          message:
-            'Could not read .mailbox/credentials.json. Delete the file and run deploy again.'
+          message: `Could not read ${credentialsPath}. Delete the file and run deploy again.`
         })
     })
 
@@ -80,8 +80,7 @@ export function readCredentials(
       Effect.mapError(
         () =>
           new MailboxApiError({
-            message:
-              '.mailbox/credentials.json must contain clientId and clientSecret. Delete the file and run deploy again.'
+            message: `${credentialsPath} must contain clientId and clientSecret. Delete the file and run deploy again.`
           })
       )
     )

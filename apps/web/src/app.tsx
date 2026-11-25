@@ -1,4 +1,4 @@
-import { Button, cn, Skeleton } from '@mailbox/ui'
+import { Button, cn, Skeleton } from '@couriercrow/ui'
 import { ChevronDown, PenSquare } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import {
@@ -287,7 +287,7 @@ function Shell() {
 
   return (
     <div className="flex h-dvh flex-col md:flex-row">
-      <h1 className="sr-only">Mailbox</h1>
+      <h1 className="sr-only">Courier Crow</h1>
 
       <header className="border-b border-border bg-surface md:hidden">
         <button
@@ -304,7 +304,7 @@ function Shell() {
           }}
           type="button"
         >
-          <span className="truncate">{current ?? 'Mailbox'}</span>
+          <span className="truncate">{current ?? 'Courier Crow'}</span>
 
           <ChevronDown
             aria-hidden="true"
@@ -322,7 +322,7 @@ function Shell() {
         id="mailbox-switcher"
       >
         <p className="hidden px-4 pt-4 pb-2 text-sm font-semibold md:block">
-          Mailbox
+          Courier Crow
         </p>
 
         <MailboxSwitcher
@@ -353,7 +353,7 @@ function mailboxPageOf(pathname: string): MailboxPage | undefined {
 function ShellSkeleton() {
   return (
     <main className="p-4">
-      <h1 className="sr-only">Mailbox</h1>
+      <h1 className="sr-only">Courier Crow</h1>
 
       <div
         aria-busy="true"
@@ -372,7 +372,7 @@ function ShellSkeleton() {
 function StatePage({ children }: { children: ReactNode }) {
   return (
     <main className="flex flex-col items-start gap-3 p-6">
-      <h1 className="sr-only">Mailbox</h1>
+      <h1 className="sr-only">Courier Crow</h1>
 
       {children}
     </main>

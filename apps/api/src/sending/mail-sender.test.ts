@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { SendEmail } from '@cloudflare/workers-types'
-import { EmailAddress } from '@mailbox/core'
+import { EmailAddress } from '@couriercrow/core'
 import { Effect, Exit, Fiber, Layer, Schema } from 'effect'
 import { TestClock } from 'effect/testing'
 

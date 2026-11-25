@@ -1,4 +1,4 @@
-import { Button, cn, Skeleton } from '@mailbox/ui'
+import { Button, cn, Skeleton } from '@couriercrow/ui'
 import { ChevronLeft } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router'

@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { ConfigError } from '@mailbox/core'
+import { ConfigError } from '@couriercrow/core'
 import { Effect } from 'effect'
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 
@@ -13,7 +13,7 @@ let directory = ''
 // All files exist before the first import, because Bun caches directory
 // listings while it resolves modules.
 beforeAll(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'mailbox-config-'))
+  directory = await mkdtemp(join(tmpdir(), 'courier-crow-config-'))
 
   await writeFile(
     join(directory, 'valid.ts'),

@@ -1,4 +1,4 @@
-import type { EmailAddress, MessageId, ThreadId } from '@mailbox/core'
+import type { EmailAddress, MessageId, ThreadId } from '@couriercrow/core'
 
 export interface Authentication {
   dkim: string | null

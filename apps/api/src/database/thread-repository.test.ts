@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test'
-import { DomainName, EmailAddress } from '@mailbox/core'
+import { DomainName, EmailAddress } from '@couriercrow/core'
 import type {
   Message,
   MessageId,
   ReceivedMessage,
   ThreadId
-} from '@mailbox/core'
+} from '@couriercrow/core'
 import { Effect, Layer, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 import { TestClock } from 'effect/testing'

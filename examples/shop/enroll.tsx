@@ -1,14 +1,14 @@
-import { createMailClient } from '@mailbox/client'
+import { createMailClient } from '@couriercrow/client'
 
 import { Welcome } from './emails/welcome'
 
-// The three values mailbox deploy printed for this app. The app needs
+// The three values crow deploy printed for this app. The app needs
 // series: { from, postalAddress } in mail.config.ts, and the deployment
-// needs RESEND_API_KEY (mailbox set-secret RESEND_API_KEY).
+// needs RESEND_API_KEY (crow set-secret RESEND_API_KEY).
 const mail = createMailClient({
-  clientId: process.env['MAILBOX_CLIENT_ID'],
-  clientSecret: process.env['MAILBOX_CLIENT_SECRET'],
-  url: process.env['MAILBOX_URL']
+  clientId: process.env['COURIER_CROW_CLIENT_ID'],
+  clientSecret: process.env['COURIER_CROW_CLIENT_SECRET'],
+  url: process.env['COURIER_CROW_URL']
 })
 
 const to = process.argv[2] ?? 'kim@example.com'
@@ -51,7 +51,7 @@ const result = await mail.enroll({
 })
 
 if (result.state === 'unknown') {
-  // Mailbox did not answer. Enrolling again with the same key is safe.
+  // Courier Crow did not answer. Enrolling again with the same key is safe.
   console.error(result.notice)
   process.exit(1)
 }

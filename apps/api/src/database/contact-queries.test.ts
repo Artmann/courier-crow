@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
-import { EmailAddress } from '@mailbox/core'
-import type { Message, MessageId, ThreadId } from '@mailbox/core'
+import { EmailAddress } from '@couriercrow/core'
+import type { Message, MessageId, ThreadId } from '@couriercrow/core'
 import { Effect, Layer, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 

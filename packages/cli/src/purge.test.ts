@@ -1,4 +1,4 @@
-import { EmailAddress } from '@mailbox/core'
+import { EmailAddress } from '@couriercrow/core'
 import { Effect, Layer, Schema } from 'effect'
 import { expect, test } from 'bun:test'
 

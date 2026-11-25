@@ -1,4 +1,4 @@
-import { Button } from '@mailbox/ui'
+import { Button } from '@couriercrow/ui'
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 
 type ErrorBoundaryProps = {
@@ -31,7 +31,7 @@ export class ErrorBoundary extends Component<
 
     return (
       <main className="flex flex-col items-start gap-3 p-6">
-        <h1 className="sr-only">Mailbox</h1>
+        <h1 className="sr-only">Courier Crow</h1>
 
         <p className="text-sm" role="alert">
           Something went wrong. Reload the page.

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import type { EmailAddress } from '@mailbox/core'
+import type { EmailAddress } from '@couriercrow/core'
 
 import type { ContactSummary } from '../database/contact-queries'
 import { contactsCsvStream, csvCell } from './contacts-csv'

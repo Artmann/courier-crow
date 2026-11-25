@@ -5,8 +5,8 @@ import {
   exampleConfig,
   planChanges,
   validateMailConfig
-} from '@mailbox/core'
-import type { CurrentState, MailConfig } from '@mailbox/core'
+} from '@couriercrow/core'
+import type { CurrentState, MailConfig } from '@couriercrow/core'
 import { Effect, Layer, Option, Schema } from 'effect'
 import { expect, test } from 'bun:test'
 
@@ -106,8 +106,8 @@ test('plans everything when nothing is deployed', async () => {
       seriesProvider: null
     }),
     resources: [
-      { _tag: 'Database', name: 'mailbox', state: 'create' },
-      { _tag: 'Bucket', name: 'mailbox', state: 'create' },
+      { _tag: 'Database', name: 'courier-crow', state: 'create' },
+      { _tag: 'Bucket', name: 'courier-crow', state: 'create' },
       { _tag: 'AccessApplication', name: 'mail.acme.dev', state: 'create' }
     ]
   })
@@ -119,16 +119,16 @@ test('plans to use what exists and to replace a foreign Worker', async () => {
       accessApplications: {
         'mail.acme.dev': { audience: 'a', id: 'application-0' }
       },
-      buckets: ['mailbox'],
-      databases: ['mailbox'],
-      workers: ['mailbox']
+      buckets: ['courier-crow'],
+      databases: ['courier-crow'],
+      workers: ['courier-crow']
     },
     { version: Option.some('0.0.0-old') }
   )
 
   expect(result.resources).toEqual([
-    { _tag: 'Database', name: 'mailbox', state: 'use' },
-    { _tag: 'Bucket', name: 'mailbox', state: 'use' },
+    { _tag: 'Database', name: 'courier-crow', state: 'use' },
+    { _tag: 'Bucket', name: 'courier-crow', state: 'use' },
     { _tag: 'AccessApplication', name: 'mail.acme.dev', state: 'use' }
   ])
 })
@@ -166,18 +166,18 @@ test('plans SameSite=Lax only for a cookie that is none or empty, never over str
 })
 
 const foreignWorker =
-  'A Worker named mailbox already exists in this account and is not a Mailbox app. Deploying would replace it. Run deploy with --take-over to replace it, or rename that Worker.'
+  'A Worker named courier-crow already exists in this account and is not a Courier Crow app. Deploying would replace it. Run deploy with --take-over to replace it, or rename that Worker.'
 
 test('blocks a Worker named mailbox that is not ours', async () => {
-  expect(await failure({ workers: ['mailbox'] }, {})).toEqual(
+  expect(await failure({ workers: ['courier-crow'] }, {})).toEqual(
     new DeployBlocked({ message: foreignWorker })
   )
 })
 
 test('plans to replace a foreign Worker with --take-over', async () => {
   expect(
-    (await plan({ workers: ['mailbox'] }, {}, true)).resources.at(-1)
-  ).toEqual({ _tag: 'Worker', name: 'mailbox', state: 'replace' })
+    (await plan({ workers: ['courier-crow'] }, {}, true)).resources.at(-1)
+  ).toEqual({ _tag: 'Worker', name: 'courier-crow', state: 'replace' })
 })
 
 test('plans eight mail changes for the example config', async () => {
@@ -249,7 +249,7 @@ test('blocks a domain with an existing mail setup', async () => {
   expect(await failure(existing, {})).toEqual(
     new DeployBlocked({
       message:
-        'acme.dev already has MX records pointing to aspmx.l.google.com and 2 Email Routing rules. Deploying would move incoming mail to Mailbox and replace those rules. Run deploy with --take-over to continue.'
+        'acme.dev already has MX records pointing to aspmx.l.google.com and 2 Email Routing rules. Deploying would move incoming mail to Courier Crow and replace those rules. Run deploy with --take-over to continue.'
     })
   )
 })
@@ -278,7 +278,7 @@ test('blocks with only MX records', async () => {
   ).toEqual(
     new DeployBlocked({
       message:
-        'acme.dev already has MX records pointing to a.example.net, b.example.net. Deploying would move incoming mail to Mailbox. Run deploy with --take-over to continue.'
+        'acme.dev already has MX records pointing to a.example.net, b.example.net. Deploying would move incoming mail to Courier Crow. Run deploy with --take-over to continue.'
     })
   )
 })

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { EmailAddress } from '@mailbox/core'
+import { EmailAddress } from '@couriercrow/core'
 import { Effect, Result, Schema } from 'effect'
 
 import { MailSender } from '../sending/mail-sender'

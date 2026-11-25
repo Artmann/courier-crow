@@ -1,6 +1,6 @@
 // The daily Cron Trigger runs every job in this folder in one Worker
 // invocation, so they share D1's queries per invocation
-// (queriesPerInvocation in @mailbox/core). Each job has a slice of it and
+// (queriesPerInvocation in @couriercrow/core). Each job has a slice of it and
 // does at most what fits in its slice; what is left waits for the next day.
 // The slices add up to queriesPerInvocation at most.
 //

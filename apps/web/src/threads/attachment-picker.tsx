@@ -1,5 +1,5 @@
-import { formatSize } from '@mailbox/core/mail-rules'
-import { cn } from '@mailbox/ui'
+import { formatSize } from '@couriercrow/core/mail-rules'
+import { cn } from '@couriercrow/ui'
 import { Paperclip, X } from 'lucide-react'
 import { useState } from 'react'
 

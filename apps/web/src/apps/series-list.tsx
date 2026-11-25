@@ -1,4 +1,4 @@
-import { Button, cn, Skeleton } from '@mailbox/ui'
+import { Button, cn, Skeleton } from '@couriercrow/ui'
 import { useCallback } from 'react'
 import { Link } from 'react-router'
 

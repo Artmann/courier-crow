@@ -4,7 +4,7 @@ import {
   exampleConfig,
   planChanges,
   validateMailConfig
-} from '@mailbox/core'
+} from '@couriercrow/core'
 import { Context, Effect, Layer } from 'effect'
 import * as Reactivity from 'effect/reactivity/Reactivity'
 import * as SqlClientModule from 'effect/sql/SqlClient'

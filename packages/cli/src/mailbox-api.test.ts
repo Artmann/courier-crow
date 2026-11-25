@@ -1,5 +1,5 @@
-import { DomainName, EmailAddress, planChanges } from '@mailbox/core'
-import type { CurrentState } from '@mailbox/core'
+import { DomainName, EmailAddress, planChanges } from '@couriercrow/core'
+import type { CurrentState } from '@couriercrow/core'
 import { Effect, Fiber, Layer, Option, Schema } from 'effect'
 import { HttpClient, HttpClientError, HttpClientResponse } from 'effect/http'
 import type { HttpClientRequest } from 'effect/http'
@@ -105,12 +105,12 @@ function fails<Value>(
 
 const rejected = new MailboxApiError({
   message:
-    'The mailbox app at mail.acme.dev rejected the deploy credentials. Delete .mailbox/credentials.json and run deploy again to create new ones.'
+    'The Courier Crow app at mail.acme.dev rejected the deploy credentials. Delete .courier-crow/credentials.json and run deploy again to create new ones.'
 })
 
 function notAnswering(status: number) {
   return new MailboxApiError({
-    message: `The mailbox app at mail.acme.dev is not answering correctly (status ${status}). Try again in a minute.`
+    message: `The Courier Crow app at mail.acme.dev is not answering correctly (status ${status}). Try again in a minute.`
   })
 }
 
@@ -240,7 +240,7 @@ test('reports another transport error with its reason', async () => {
   ).toEqual(
     new MailboxApiError({
       message:
-        'Could not reach the mailbox app at mail.acme.dev: socket hang up. Check your connection and try again.'
+        'Could not reach the Courier Crow app at mail.acme.dev: socket hang up. Check your connection and try again.'
     })
   )
 })
@@ -263,7 +263,7 @@ test('reports a timeout as unreachable, not as not deployed', async () => {
   expect(result).toEqual(
     new MailboxApiError({
       message:
-        'Could not reach the mailbox app at mail.acme.dev: no answer within 30 seconds. Check your connection and try again.'
+        'Could not reach the Courier Crow app at mail.acme.dev: no answer within 30 seconds. Check your connection and try again.'
     })
   )
 })
@@ -362,7 +362,7 @@ test('fails a write when the app is not reachable', async () => {
   expect(await fails(layer, (service) => service.applyChanges([]))).toEqual(
     new MailboxApiError({
       message:
-        'The mailbox app is not reachable at mail.acme.dev. Run deploy first.'
+        'The Courier Crow app is not reachable at mail.acme.dev. Run deploy first.'
     })
   )
 })

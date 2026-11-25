@@ -10,8 +10,8 @@ import {
   stripControlCharacters,
   stuckAfterMilliseconds,
   tooLargeMessage
-} from '@mailbox/core'
-import type { Draft, MessageId, ThreadId } from '@mailbox/core'
+} from '@couriercrow/core'
+import type { Draft, MessageId, ThreadId } from '@couriercrow/core'
 import { Clock, Effect, Option, Result, Schema, Stream } from 'effect'
 import { HttpServerRequest } from 'effect/http'
 import { HttpApiBuilder } from 'effect/http-api'

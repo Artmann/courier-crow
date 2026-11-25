@@ -1,5 +1,5 @@
-import { stuckAfterMilliseconds } from '@mailbox/core/mail-rules'
-import { Button, cn, Dialog } from '@mailbox/ui'
+import { stuckAfterMilliseconds } from '@couriercrow/core/mail-rules'
+import { Button, cn, Dialog } from '@couriercrow/ui'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronDown, ChevronRight, UserRound } from 'lucide-react'
 import { useState } from 'react'

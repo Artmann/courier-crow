@@ -1,4 +1,4 @@
-import type { Change, MailConfig } from '@mailbox/core'
+import type { Change, MailConfig } from '@couriercrow/core'
 
 import type { CloudflareChange } from './cloudflare/cloudflare-state'
 import type { AppResource, DeployPlan } from './plan'
@@ -35,7 +35,7 @@ function singleLine(change: CloudflareChange): string | undefined {
     case 'ReplaceMxRecords':
       return `- replace MX records pointing to ${change.records.map((record) => record.host).join(', ')}`
     case 'SetCatchAll':
-      return '+ route all mail to the mailbox app'
+      return '+ route all mail to the Courier Crow app'
     case 'CloseUnsubscribePage':
     case 'OpenUnsubscribePage':
     case 'RemoveUnsubscribeBypass':
@@ -300,7 +300,7 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
   for (const address of plan.purgingMailboxes ?? []) {
     addLine(
       domainOf(address),
-      `! ${address} is being purged. Run mailbox purge ${address} again to finish.`
+      `! ${address} is being purged. Run crow purge ${address} again to finish.`
     )
   }
 
@@ -349,7 +349,7 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
     }
   })
 
-  // What Mailbox made for the hostname it moves from. The names come from
+  // What Courier Crow made for the hostname it moves from. The names come from
   // Cloudflare, so they are made printable.
   for (const application of plan.movesFrom?.applications ?? []) {
     accessLines.push(`- remove the Access application of ${printable(application.hostname)}`)
@@ -373,7 +373,7 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
       plan.app === 'deploy'
         ? [
             ...plan.resources.map(resourceLine),
-            `+ deploy mailbox app to ${config.app.hostname}`
+            `+ deploy the Courier Crow app to ${config.app.hostname}`
           ]
         : []
     ),

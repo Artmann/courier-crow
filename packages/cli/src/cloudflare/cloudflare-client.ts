@@ -1,6 +1,15 @@
-import type { DomainName, EmailAddress } from '@mailbox/core'
+import type { DomainName, EmailAddress } from '@couriercrow/core'
 import { Context, Effect, Layer, Option, Schema } from 'effect'
 
+import {
+  applicationName,
+  appsPolicyName,
+  deployPolicyName,
+  peoplePolicyName,
+  resourceName,
+  unsubscribeApplicationName,
+  unsubscribePolicyName
+} from '../product'
 import type { DomainSetup } from './cloudflare-state'
 
 // forbidden: the token is valid but lacks a permission (HTTP 403).
@@ -182,11 +191,11 @@ export function unsubscribeDomain(hostname: string): string {
   return `${hostname}/u/*`
 }
 
-// The name of the app's own Access application.
-export const mailboxApplicationName = 'Mailbox'
+// The name of the app's own Access application, and of the unsubscribe page's
+// application and policy. They come from product.ts.
+export const mailboxApplicationName = applicationName
 
-export const unsubscribePolicyName = 'Mailbox unsubscribe'
-export const unsubscribeApplicationName = 'Mailbox unsubscribe page'
+export { unsubscribeApplicationName, unsubscribePolicyName }
 
 export interface ServiceToken {
   clientId: string
@@ -289,7 +298,7 @@ export interface CloudflareShape {
   // Throws alreadyExists when the sending domain is onboarded already.
   onboardSending: (zone: Zone) => Effect.Effect<void, CloudflareError>
   // The app's own Access applications deploy made, for any hostname: named
-  // "Mailbox", on a domain without a path.
+  // "Courier Crow", on a domain without a path.
   mailboxApplications: () => Effect.Effect<
     readonly { domain: string; id: string }[],
     CloudflareError
@@ -316,7 +325,7 @@ export interface CloudflareShape {
     input: AccessPolicyInput
   ) => Effect.Effect<void, CloudflareError>
   // The unsubscribe applications deploy made, for any hostname: named
-  // "Mailbox unsubscribe page", on a domain that ends in /u/*.
+  // "Courier Crow unsubscribe page", on a domain that ends in /u/*.
   unsubscribeApplications: () => Effect.Effect<
     readonly { domain: string; id: string }[],
     CloudflareError
@@ -330,7 +339,7 @@ export class Cloudflare extends Context.Service<Cloudflare, CloudflareShape>()(
 ) {}
 
 // The name of the Worker that deploy creates.
-export const workerName = 'mailbox'
+export const workerName = resourceName
 
 export interface CloudflareFakeOptions {
   // Fails only the Access calls that read.
@@ -347,13 +356,13 @@ export interface CloudflareFakeOptions {
   // An Access application that exists already, by hostname.
   accessApplications?: Readonly<Record<string, AccessApplication>>
   accessPolicyEmails?: readonly EmailAddress[]
-  // A policy "Mailbox apps" (id policy-apps-seed) that lets these token ids
+  // A policy "Courier Crow apps" (id policy-apps-seed) that lets these token ids
   // through.
   appsPolicyTokenIds?: readonly string[]
   // Names of buckets and databases that exist already.
   buckets?: readonly string[]
   databases?: readonly string[]
-  // A policy "Mailbox deploy" that lets this token id through.
+  // A policy "Courier Crow deploy" that lets this token id through.
   deployPolicyTokenId?: string
   domains?: Readonly<Record<string, Partial<Omit<DomainSetup, 'domain'>>>>
   // Fails every call.
@@ -365,7 +374,8 @@ export interface CloudflareFakeOptions {
   failuresOnCall?: Record<string, { call: number; error: CloudflareError }>
   serviceTokens?: readonly ServiceTokenSummary[]
   teamDomain?: string
-  // Applications that have the bypass policy "Mailbox unsubscribe" already.
+  // Applications that have the bypass policy "Courier Crow unsubscribe"
+  // already.
   unsubscribePolicyApplicationIds?: readonly string[]
   // The domain Cloudflare gives an unsubscribe application it creates.
   // <hostname>/u/* when not given.
@@ -472,7 +482,7 @@ export function CloudflareFake(
               _tag: 'Email' as const,
               email
             })),
-            name: 'Mailbox people',
+            name: peoplePolicyName,
             serviceTokenIds: []
           }
         ]),
@@ -488,7 +498,7 @@ export function CloudflareFake(
                 tokenId: options.deployPolicyTokenId
               }
             ],
-            name: 'Mailbox deploy',
+            name: deployPolicyName,
             serviceTokenIds: [options.deployPolicyTokenId]
           }
         ]),
@@ -502,7 +512,7 @@ export function CloudflareFake(
               _tag: 'ServiceToken' as const,
               tokenId
             })),
-            name: 'Mailbox apps',
+            name: appsPolicyName,
             serviceTokenIds: [...options.appsPolicyTokenIds]
           }
         ]),
@@ -876,7 +886,8 @@ export function CloudflareFake(
           domainState(zone.domain).mxRecords.map((record) => ({ ...record }))
         ),
 
-      // An application's name is "Mailbox" unless its fields say otherwise.
+      // An application's name is "Courier Crow" unless its fields say
+      // otherwise.
       mailboxApplications: () =>
         call(
           'mailboxApplications',

@@ -1,4 +1,4 @@
-import { formatSize, replySubject } from '@mailbox/core/mail-rules'
+import { formatSize, replySubject } from '@couriercrow/core/mail-rules'
 import { describe, expect, it } from 'bun:test'
 
 import type { Message } from '../api/types'

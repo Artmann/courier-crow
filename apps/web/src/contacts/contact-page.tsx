@@ -1,4 +1,4 @@
-import { Button, Skeleton, Textarea } from '@mailbox/ui'
+import { Button, Skeleton, Textarea } from '@couriercrow/ui'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ChevronLeft, PenSquare } from 'lucide-react'
 import { Link, useParams } from 'react-router'

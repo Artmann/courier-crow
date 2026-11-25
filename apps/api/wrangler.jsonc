@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "mailbox",
+  "name": "courier-crow",
   "main": "src/worker.ts",
   // The date of the installed workerd build (2026-11-19) or earlier.
   "compatibility_date": "2026-11-19",
@@ -29,11 +29,11 @@
     {
       "binding": "DATABASE",
       "database_id": "00000000-0000-0000-0000-000000000000",
-      "database_name": "mailbox",
+      "database_name": "courier-crow",
       "migrations_dir": "migrations"
     }
   ],
-  "r2_buckets": [{ "binding": "MAIL_STORE", "bucket_name": "mailbox-mail" }],
+  "r2_buckets": [{ "binding": "MAIL_STORE", "bucket_name": "courier-crow" }],
   "send_email": [{ "name": "SEND_EMAIL" }],
 
   // Once a day at 03:00 UTC the Worker's scheduled handler deletes uploads

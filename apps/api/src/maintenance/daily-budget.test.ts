@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { queriesPerInvocation } from '@mailbox/core'
+import { queriesPerInvocation } from '@couriercrow/core'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 import { TestClock } from 'effect/testing'

@@ -1,5 +1,5 @@
-import { CurrentState, EmailAddress } from '@mailbox/core'
-import type { Change } from '@mailbox/core'
+import { CurrentState, EmailAddress } from '@couriercrow/core'
+import type { Change } from '@couriercrow/core'
 import { Context, Effect, Layer, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 import type { SqlError } from 'effect/sql/SqlError'

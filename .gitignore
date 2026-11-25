@@ -9,8 +9,8 @@ apps/web/browser/.build
 playwright-report
 test-results
 
-# files that mailbox deploy writes next to a config file
-.mailbox
+# files that crow deploy writes next to a config file
+.courier-crow
 *.tgz
 
 # code coverage

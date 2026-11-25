@@ -4,7 +4,7 @@ import type {
   SendEmail
 } from '@cloudflare/workers-types'
 import { D1Client } from '@effect/sql-d1'
-import { enrollmentTooLargeMessage, maxEnrollmentRequestBytes } from '@mailbox/core'
+import { enrollmentTooLargeMessage, maxEnrollmentRequestBytes } from '@couriercrow/core'
 import { Effect, Layer, ManagedRuntime } from 'effect'
 
 import { appVersionLayer } from './app-version'
@@ -58,7 +58,7 @@ export interface Environment {
   DATABASE: D1Database
   DEPLOY_CLIENT_ID: string
   MAIL_STORE: R2Bucket
-  // The Worker secret set with `mailbox set-secret RESEND_API_KEY`. Absent:
+  // The Worker secret set with `crow set-secret RESEND_API_KEY`. Absent:
   // series are refused and nothing is sent through Resend.
   RESEND_API_KEY?: string
   SEND_EMAIL: SendEmail

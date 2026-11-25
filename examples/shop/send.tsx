@@ -1,12 +1,12 @@
-import { createMailClient } from '@mailbox/client'
+import { createMailClient } from '@couriercrow/client'
 
 import { Welcome } from './emails/welcome'
 
-// The three values mailbox deploy printed for this app.
+// The three values crow deploy printed for this app.
 const mail = createMailClient({
-  clientId: process.env['MAILBOX_CLIENT_ID'],
-  clientSecret: process.env['MAILBOX_CLIENT_SECRET'],
-  url: process.env['MAILBOX_URL']
+  clientId: process.env['COURIER_CROW_CLIENT_ID'],
+  clientSecret: process.env['COURIER_CROW_CLIENT_SECRET'],
+  url: process.env['COURIER_CROW_URL']
 })
 
 const to = process.argv[2] ?? 'kim@example.com'

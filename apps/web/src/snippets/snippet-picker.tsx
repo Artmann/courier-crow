@@ -1,4 +1,4 @@
-import { cn, Input } from '@mailbox/ui'
+import { cn, Input } from '@couriercrow/ui'
 import type { KeyboardEvent } from 'react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router'

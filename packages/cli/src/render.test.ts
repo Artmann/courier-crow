@@ -5,7 +5,7 @@ import {
   exampleConfig,
   planChanges,
   validateMailConfig
-} from '@mailbox/core'
+} from '@couriercrow/core'
 import { Effect, Schema } from 'effect'
 import { expect, test } from 'bun:test'
 
@@ -32,10 +32,10 @@ test('renders a first deploy', () => {
       { _tag: 'UpdateAccessPolicy', add: [chris, sam], remove: [] }
     ],
     resources: [
-      { _tag: 'Database', name: 'mailbox', state: 'create' },
-      { _tag: 'Bucket', name: 'mailbox', state: 'use' },
+      { _tag: 'Database', name: 'courier-crow', state: 'create' },
+      { _tag: 'Bucket', name: 'courier-crow', state: 'use' },
       { _tag: 'AccessApplication', name: 'mail.acme.dev', state: 'create' },
-      { _tag: 'Worker', name: 'mailbox', state: 'replace' }
+      { _tag: 'Worker', name: 'courier-crow', state: 'replace' }
     ],
     mail: [
       { _tag: 'AddDomain', domain },
@@ -52,15 +52,15 @@ test('renders a first deploy', () => {
   expect(renderPlan(plan, config)).toEqual(
     [
       'App',
-      '  + create database mailbox',
-      '  ~ use existing bucket mailbox',
+      '  + create database courier-crow',
+      '  ~ use existing bucket courier-crow',
       '  + create Access application for mail.acme.dev',
-      '  ~ replace existing Worker mailbox',
-      '  + deploy mailbox app to mail.acme.dev',
+      '  ~ replace existing Worker courier-crow',
+      '  + deploy the Courier Crow app to mail.acme.dev',
       '',
       'acme.dev',
       '  + enable Email Routing',
-      '  + route all mail to the mailbox app',
+      '  + route all mail to the Courier Crow app',
       '  + set up sending',
       '  + add domain',
       '  + add mailbox billing@acme.dev',

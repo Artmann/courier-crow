@@ -1,6 +1,6 @@
 # Example: shop
 
-A small app that sends a welcome mail through Mailbox with `@mailbox/client` and a React Email template.
+A small app that sends a welcome mail through Courier Crow with `@couriercrow/client` and a React Email template.
 
 1. Add the app to `mail.config.ts` and deploy:
 
@@ -10,7 +10,7 @@ A small app that sends a welcome mail through Mailbox with `@mailbox/client` and
    }
    ```
 
-2. `mailbox deploy` prints `MAILBOX_URL`, `MAILBOX_CLIENT_ID` and `MAILBOX_CLIENT_SECRET` once. Put them in `.env` in this folder.
+2. `crow deploy` prints `COURIER_CROW_URL`, `COURIER_CROW_CLIENT_ID` and `COURIER_CROW_CLIENT_SECRET` once. Put them in `.env` in this folder.
 
 3. Send:
 
@@ -40,7 +40,7 @@ The mail shows up in the web app under **Sent by apps → shop** for the people 
    series: { provider: 'resend' }
    ```
 
-2. Store the Resend API key once: `mailbox set-secret RESEND_API_KEY`.
+2. Store the Resend API key once: `crow set-secret RESEND_API_KEY`.
 
 3. Enrol, and cancel:
 

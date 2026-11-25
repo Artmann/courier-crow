@@ -1,4 +1,4 @@
-import { DomainName, EmailAddress } from '@mailbox/core'
+import { DomainName, EmailAddress } from '@couriercrow/core'
 import { Effect, Layer, Option, Schema } from 'effect'
 import { HttpClient, HttpClientResponse } from 'effect/http'
 import { expect, test } from 'bun:test'
@@ -92,16 +92,16 @@ test('creates a database and reads its uuid', async () => {
   const layer = cloudflareWith(
     {
       'POST /accounts/acct/d1/database': {
-        body: { result: { name: 'mailbox', uuid: 'db-1' }, success: true }
+        body: { result: { name: 'courier-crow', uuid: 'db-1' }, success: true }
       }
     },
     sent
   )
 
-  expect(await use(layer, (cloudflare) => cloudflare.createDatabase('mailbox'))).toEqual('db-1')
+  expect(await use(layer, (cloudflare) => cloudflare.createDatabase('courier-crow'))).toEqual('db-1')
   expect(sent).toEqual([
     {
-      body: { name: 'mailbox' },
+      body: { name: 'courier-crow' },
       method: 'POST',
       path: '/accounts/acct/d1/database',
       query: ''
@@ -114,14 +114,14 @@ test('finds a database by exact name', async () => {
     'GET /accounts/acct/d1/database': {
       body: {
         result: [
-          { name: 'mailbox-old', uuid: 'db-0' },
-          { name: 'mailbox', uuid: 'db-1' }
+          { name: 'courier-crow-old', uuid: 'db-0' },
+          { name: 'courier-crow', uuid: 'db-1' }
         ]
       }
     }
   })
 
-  expect(await use(layer, (cloudflare) => cloudflare.findDatabase('mailbox'))).toEqual(
+  expect(await use(layer, (cloudflare) => cloudflare.findDatabase('courier-crow'))).toEqual(
     Option.some('db-1')
   )
   expect(await use(layer, (cloudflare) => cloudflare.findDatabase('other'))).toEqual(
@@ -132,7 +132,7 @@ test('finds a database by exact name', async () => {
 test('says what is missing when D1 is forbidden', async () => {
   const layer = cloudflareWith({ 'POST /accounts/acct/d1/database': forbidden })
 
-  expect(await failure(layer, (cloudflare) => cloudflare.createDatabase('mailbox'))).toEqual(
+  expect(await failure(layer, (cloudflare) => cloudflare.createDatabase('courier-crow'))).toEqual(
     new CloudflareError({
       kind: 'forbidden',
       message:
@@ -143,29 +143,29 @@ test('says what is missing when D1 is forbidden', async () => {
 
 test('finds a bucket, and treats 404 as no bucket', async () => {
   const layer = cloudflareWith({
-    'GET /accounts/acct/r2/buckets/mailbox': {
-      body: { result: { name: 'mailbox' } }
+    'GET /accounts/acct/r2/buckets/courier-crow': {
+      body: { result: { name: 'courier-crow' } }
     }
   })
 
-  expect(await use(layer, (cloudflare) => cloudflare.findBucket('mailbox'))).toEqual(true)
+  expect(await use(layer, (cloudflare) => cloudflare.findBucket('courier-crow'))).toEqual(true)
   expect(await use(layer, (cloudflare) => cloudflare.findBucket('other'))).toEqual(false)
 })
 
 test('creates a bucket and says what is missing when R2 is forbidden', async () => {
   const sent: Sent[] = []
   const created = cloudflareWith(
-    { 'POST /accounts/acct/r2/buckets': { body: { result: { name: 'mailbox' } } } },
+    { 'POST /accounts/acct/r2/buckets': { body: { result: { name: 'courier-crow' } } } },
     sent
   )
 
-  await use(created, (cloudflare) => cloudflare.createBucket('mailbox'))
+  await use(created, (cloudflare) => cloudflare.createBucket('courier-crow'))
 
-  expect(sent[0]?.body).toEqual({ name: 'mailbox' })
+  expect(sent[0]?.body).toEqual({ name: 'courier-crow' })
   expect(
     await failure(
       cloudflareWith({ 'POST /accounts/acct/r2/buckets': forbidden }),
-      (cloudflare) => cloudflare.createBucket('mailbox')
+      (cloudflare) => cloudflare.createBucket('courier-crow')
     )
   ).toEqual(
     new CloudflareError({
@@ -192,7 +192,7 @@ test('creates a self-hosted Access application with a one month, same-site sessi
   ).toEqual({ audience: 'audience-1', id: 'app-1' })
   expect(sent[0]?.body).toEqual({
     domain: 'mail.acme.dev',
-    name: 'Mailbox',
+    name: 'Courier Crow',
     same_site_cookie_attribute: 'lax',
     session_duration: '720h',
     type: 'self_hosted'
@@ -245,7 +245,7 @@ test('creates the unsubscribe application on the path, lets everyone through it,
       yield* cloudflare.createAccessPolicy(created.id, {
         decision: 'bypass',
         include: [{ _tag: 'Everyone' }],
-        name: 'Mailbox unsubscribe'
+        name: 'Courier Crow unsubscribe'
       })
       yield* cloudflare.deleteAccessApplication(created.id)
     })
@@ -258,14 +258,14 @@ test('creates the unsubscribe application on the path, lets everyone through it,
       {
         app_launcher_visible: false,
         domain: 'mail.acme.dev/u/*',
-        name: 'Mailbox unsubscribe page',
+        name: 'Courier Crow unsubscribe page',
         type: 'self_hosted'
       }
     ],
     [
       'POST',
       '/accounts/acct/access/apps/app-u/policies',
-      { decision: 'bypass', include: [{ everyone: {} }], name: 'Mailbox unsubscribe' }
+      { decision: 'bypass', include: [{ everyone: {} }], name: 'Courier Crow unsubscribe' }
     ],
     ['DELETE', '/accounts/acct/access/apps/app-u', undefined]
   ])
@@ -299,9 +299,9 @@ test('finds the unsubscribe applications by their name and path, for any hostnam
     'GET /accounts/acct/access/apps': {
       body: {
         result: [
-          { aud: 'a', domain: 'mail.acme.dev', id: 'app-0', name: 'Mailbox' },
-          { aud: 'b', domain: 'mail.acme.dev/u/*', id: 'app-1', name: 'Mailbox unsubscribe page' },
-          { aud: 'c', domain: 'old.acme.dev/u/*', id: 'app-2', name: 'Mailbox unsubscribe page' },
+          { aud: 'a', domain: 'mail.acme.dev', id: 'app-0', name: 'Courier Crow' },
+          { aud: 'b', domain: 'mail.acme.dev/u/*', id: 'app-1', name: 'Courier Crow unsubscribe page' },
+          { aud: 'c', domain: 'old.acme.dev/u/*', id: 'app-2', name: 'Courier Crow unsubscribe page' },
           { aud: 'd', domain: 'shop.acme.dev/u/*', id: 'app-3', name: 'Something else' }
         ]
       }
@@ -378,7 +378,7 @@ test('sets the cookie of an Access application to Lax and sends back only the wr
     // spike checks that a PUT without them keeps them.
     mfa_config: { allowed_authenticators: ['totp'] },
     oauth_configuration: { enabled: true },
-    policies: [{ decision: 'allow', id: 'policy-1', include: [], name: 'Mailbox people' }],
+    policies: [{ decision: 'allow', id: 'policy-1', include: [], name: 'Courier Crow people' }],
     same_site_cookie_attribute: 'none',
     scim_config: { enabled: true, remote_uri: 'https://scim.example.com' },
     some_future_field: 'x',
@@ -446,9 +446,9 @@ test('creates a service token that never expires', async () => {
   )
 
   expect(
-    await use(layer, (cloudflare) => cloudflare.createServiceToken('Mailbox deploy'))
+    await use(layer, (cloudflare) => cloudflare.createServiceToken('Courier Crow deploy'))
   ).toEqual({ clientId: 'id.access', clientSecret: 'shh', id: 'token-1' })
-  expect(sent[0]?.body).toEqual({ duration: 'forever', name: 'Mailbox deploy' })
+  expect(sent[0]?.body).toEqual({ duration: 'forever', name: 'Courier Crow deploy' })
 })
 
 test('creates and updates policies for people and for the service token', async () => {
@@ -467,14 +467,14 @@ test('creates and updates policies for people and for the service token', async 
     cloudflare.createAccessPolicy('app-1', {
       decision: 'allow',
       include: [{ _tag: 'Email', email: chris }],
-      name: 'Mailbox people'
+      name: 'Courier Crow people'
     })
   )
   await use(layer, (cloudflare) =>
     cloudflare.updateAccessPolicy('app-1', 'policy-1', {
       decision: 'non_identity',
       include: [{ _tag: 'ServiceToken', tokenId: 'token-1' }],
-      name: 'Mailbox deploy'
+      name: 'Courier Crow deploy'
     })
   )
 
@@ -483,7 +483,7 @@ test('creates and updates policies for people and for the service token', async 
       body: {
         decision: 'allow',
         include: [{ email: { email: 'chris@example.com' } }],
-        name: 'Mailbox people'
+        name: 'Courier Crow people'
       },
       method: 'POST'
     },
@@ -491,7 +491,7 @@ test('creates and updates policies for people and for the service token', async 
       body: {
         decision: 'non_identity',
         include: [{ service_token: { token_id: 'token-1' } }],
-        name: 'Mailbox deploy'
+        name: 'Courier Crow deploy'
       },
       method: 'PUT'
     }
@@ -501,12 +501,12 @@ test('creates and updates policies for people and for the service token', async 
 test('lists policies with their ids', async () => {
   const layer = cloudflareWith({
     'GET /accounts/acct/access/apps/app-1/policies': {
-      body: { result: [{ decision: 'allow', id: 'policy-1', name: 'Mailbox people' }] }
+      body: { result: [{ decision: 'allow', id: 'policy-1', name: 'Courier Crow people' }] }
     }
   })
 
   expect(await use(layer, (cloudflare) => cloudflare.accessPolicies('app-1'))).toEqual([
-    { decision: 'allow', id: 'policy-1', name: 'Mailbox people', serviceTokenIds: [] }
+    { decision: 'allow', id: 'policy-1', name: 'Courier Crow people', serviceTokenIds: [] }
   ])
 })
 
@@ -532,10 +532,10 @@ test('enables routing, sets and disables the catch-all rule', async () => {
     },
     {
       body: {
-        actions: [{ type: 'worker', value: ['mailbox'] }],
+        actions: [{ type: 'worker', value: ['courier-crow'] }],
         enabled: true,
         matchers: [{ type: 'all' }],
-        name: 'Mailbox catch-all'
+        name: 'Courier Crow catch-all'
       },
       method: 'PUT',
       path: '/zones/zone-1/email/routing/rules/catch_all'
@@ -545,7 +545,7 @@ test('enables routing, sets and disables the catch-all rule', async () => {
         actions: [{ type: 'drop' }],
         enabled: false,
         matchers: [{ type: 'all' }],
-        name: 'Mailbox catch-all'
+        name: 'Courier Crow catch-all'
       },
       method: 'PUT',
       path: '/zones/zone-1/email/routing/rules/catch_all'
@@ -662,7 +662,7 @@ test('reads a policy that lets a service token through', async () => {
             decision: 'non_identity',
             id: 'policy-2',
             include: [{ service_token: { token_id: 'token-1' } }],
-            name: 'Mailbox deploy'
+            name: 'Courier Crow deploy'
           }
         ]
       }
@@ -673,7 +673,7 @@ test('reads a policy that lets a service token through', async () => {
     {
       decision: 'non_identity',
       id: 'policy-2',
-      name: 'Mailbox deploy',
+      name: 'Courier Crow deploy',
       serviceTokenIds: ['token-1']
     }
   ])
@@ -688,7 +688,7 @@ test('lists service tokens and deletes one', async () => {
       },
       'GET /accounts/acct/access/service_tokens': {
         body: {
-          result: [{ client_id: 'id.access', id: 'token-1', name: 'mailbox deploy x' }]
+          result: [{ client_id: 'id.access', id: 'token-1', name: 'courier-crow deploy x' }]
         }
       }
     },
@@ -696,7 +696,7 @@ test('lists service tokens and deletes one', async () => {
   )
 
   expect(await use(layer, (cloudflare) => cloudflare.serviceTokens())).toEqual([
-    { clientId: 'id.access', id: 'token-1', name: 'mailbox deploy x' }
+    { clientId: 'id.access', id: 'token-1', name: 'courier-crow deploy x' }
   ])
   await use(layer, (cloudflare) => cloudflare.deleteServiceToken('token-1'))
   expect(sent.at(-1)?.method).toEqual('DELETE')
@@ -764,19 +764,19 @@ test('ends the open Access sessions of a person', async () => {
 
 test('checks whether a Worker exists', async () => {
   const layer = cloudflareWith({
-    'GET /accounts/acct/workers/scripts/mailbox/settings': {
+    'GET /accounts/acct/workers/scripts/courier-crow/settings': {
       body: { result: {} }
     }
   })
 
-  expect(await use(layer, (cloudflare) => cloudflare.workerExists('mailbox'))).toEqual(true)
+  expect(await use(layer, (cloudflare) => cloudflare.workerExists('courier-crow'))).toEqual(true)
   expect(await use(layer, (cloudflare) => cloudflare.workerExists('other'))).toEqual(false)
   expect(
     await failure(
       cloudflareWith({
-        'GET /accounts/acct/workers/scripts/mailbox/settings': forbidden
+        'GET /accounts/acct/workers/scripts/courier-crow/settings': forbidden
       }),
-      (cloudflare) => cloudflare.workerExists('mailbox')
+      (cloudflare) => cloudflare.workerExists('courier-crow')
     )
   ).toEqual(
     new CloudflareError({
@@ -820,7 +820,7 @@ test('does not read a Workers Paid text outside the sending call', async () => {
     }
   })
 
-  expect((await failure(layer, (cloudflare) => cloudflare.createDatabase('mailbox'))).kind).toEqual(
+  expect((await failure(layer, (cloudflare) => cloudflare.createDatabase('courier-crow'))).kind).toEqual(
     'other'
   )
 })
@@ -830,11 +830,11 @@ test('maps an answer of the wrong shape to other', async () => {
     'POST /accounts/acct/d1/database': { body: { result: { id: 'no-uuid' } } }
   })
 
-  expect(await failure(layer, (cloudflare) => cloudflare.createDatabase('mailbox'))).toEqual(
+  expect(await failure(layer, (cloudflare) => cloudflare.createDatabase('courier-crow'))).toEqual(
     new CloudflareError({
       kind: 'other',
       message:
-        'Cloudflare answered in a format Mailbox does not understand. Update the mailbox CLI and try again.'
+        'Cloudflare answered in a format Courier Crow does not understand. Update the Courier Crow CLI and try again.'
     })
   )
 })

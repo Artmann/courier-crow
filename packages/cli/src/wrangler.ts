@@ -175,7 +175,7 @@ export function WranglerLive(settings: {
   const putSecret = (name: string, value: string) =>
     Effect.tryPromise({
       try: async (signal) => {
-        const folder = await mkdtemp(join(tmpdir(), 'mailbox-secret-'))
+        const folder = await mkdtemp(join(tmpdir(), 'courier-crow-secret-'))
 
         try {
           const child = Bun.spawn({

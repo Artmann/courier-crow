@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { DomainName } from '@mailbox/core'
+import { DomainName } from '@couriercrow/core'
 import { Cause, Effect, Exit, Fiber, Layer, Logger, Schema } from 'effect'
 import { HttpServerRequest } from 'effect/http'
 import { TestClock } from 'effect/testing'

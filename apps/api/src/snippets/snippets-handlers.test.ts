@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { EmailAddress } from '@mailbox/core'
+import { EmailAddress } from '@couriercrow/core'
 import { Schema } from 'effect'
 
 import { purgeMailboxAndMail } from '../administration/purge-mailbox'

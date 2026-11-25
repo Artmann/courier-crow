@@ -10,7 +10,7 @@ CREATE TABLE domains (
 CREATE TABLE mailboxes (
   address TEXT PRIMARY KEY,
   domain TEXT NOT NULL,
-  -- purging: `mailbox purge` started deleting it. It never becomes active
+  -- purging: `crow purge` started deleting it. It never becomes active
   -- again; running purge again finishes the job.
   state TEXT NOT NULL CHECK (state IN ('active', 'archived', 'purging'))
 );

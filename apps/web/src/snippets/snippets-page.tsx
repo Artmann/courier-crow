@@ -3,8 +3,8 @@ import {
   outreachLimits,
   outreachMessages,
   snippetTooLongMessage
-} from '@mailbox/core/mail-rules'
-import { Button, Dialog, Input, Skeleton, Textarea } from '@mailbox/ui'
+} from '@couriercrow/core/mail-rules'
+import { Button, Dialog, Input, Skeleton, Textarea } from '@couriercrow/ui'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useId, useState } from 'react'
 import { useForm } from 'react-hook-form'
