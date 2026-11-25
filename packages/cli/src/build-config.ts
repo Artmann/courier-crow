@@ -1,16 +1,20 @@
 import { mkdir, stat } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 
+import type { MailConfig } from '@couriercrow/core'
 import { Effect } from 'effect'
 
 import { DeployFailed } from './cloudflare/first-run'
 import { localFolder, resourceName } from './product'
+
+export type Branding = MailConfig['app']['branding']
 
 // What the placeholders in the Worker config are replaced with.
 export interface ConfigValues {
   accessAudience: string
   accessTeamDomain: string
   appVersion: string
+  branding: Branding
   databaseId: string
   deployClientId: string
   hostname: string
@@ -109,6 +113,25 @@ export function readAppVersion(
   )
 }
 
+// The version the deployed app answers with: the build id of the bundle, and
+// a short hash of the branding when there is one. The branding reaches the
+// Worker as variables, so a change to it alone deploys the Worker again.
+export function appVersionFor(bundleVersion: string, branding: Branding): string {
+  const name = branding?.name
+  const accentColor = branding?.accentColor
+
+  if (name === undefined && accentColor === undefined) {
+    return bundleVersion
+  }
+
+  const hash = new Bun.CryptoHasher('sha256')
+    .update(JSON.stringify({ accentColor: accentColor ?? null, name: name ?? null }))
+    .digest('hex')
+    .slice(0, 8)
+
+  return `${bundleVersion}+${hash}`
+}
+
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? Object.fromEntries(Object.entries(value))
@@ -159,6 +182,8 @@ export function fillConfig(
       ACCESS_TEAM_DOMAIN: values.accessTeamDomain,
       APP_HOSTNAME: values.hostname,
       APP_VERSION: values.appVersion,
+      BRANDING_ACCENT_COLOR: values.branding?.accentColor ?? '',
+      BRANDING_NAME: values.branding?.name ?? '',
       DEPLOY_CLIENT_ID: values.deployClientId
     }
   }

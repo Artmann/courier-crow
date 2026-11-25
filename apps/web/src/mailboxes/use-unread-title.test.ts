@@ -16,6 +16,12 @@ describe('useUnreadTitle', () => {
     expect(document.title).toEqual('Courier Crow')
   })
 
+  it('uses the name of the app when it has one', () => {
+    renderHook(() => useUnreadTitle(4, 'Acme Mail'))
+
+    expect(document.title).toEqual('(4) Acme Mail')
+  })
+
   it('updates the title when the total changes', () => {
     const { rerender } = renderHook(({ total }) => useUnreadTitle(total), {
       initialProps: { total: 2 }

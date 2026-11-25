@@ -1,6 +1,9 @@
 // Values and small rules that the API, the CLI and the web app share. This
-// module imports nothing, so the web app can use it (as
-// @couriercrow/core/mail-rules) without pulling Effect into its bundle.
+// module imports nothing but branding.ts, which imports nothing either, so
+// the web app can use it (as @couriercrow/core/mail-rules) without pulling
+// Effect into its bundle.
+
+export * from './branding'
 
 export const mebibyte = 1024 * 1024
 

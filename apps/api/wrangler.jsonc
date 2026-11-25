@@ -48,13 +48,17 @@
   // "dev". AUTHENTICATION_HOST may stay empty: no Authentication-Results
   // header is stored then. Deploy passes the value written here through.
   // APP_HOSTNAME is app.hostname, for the unsubscribe links of series mail;
-  // series are not sent while it is empty.
+  // series are not sent while it is empty. BRANDING_NAME and
+  // BRANDING_ACCENT_COLOR are app.branding; empty means Courier Crow and its
+  // own accent.
   "vars": {
     "ACCESS_AUDIENCE": "",
     "ACCESS_TEAM_DOMAIN": "",
     "APP_HOSTNAME": "",
     "APP_VERSION": "",
     "AUTHENTICATION_HOST": "",
+    "BRANDING_ACCENT_COLOR": "",
+    "BRANDING_NAME": "",
     "DEPLOY_CLIENT_ID": ""
   }
 }

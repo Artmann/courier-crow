@@ -59,6 +59,42 @@ describe('AppRoutes', () => {
     expect(document.title).toEqual('(3) Courier Crow')
   })
 
+  it('uses the name and accent colour of app.branding', async () => {
+    serve({
+      ...me([{ address: 'hello@acme.dev', state: 'active', unreadCount: 2 }]),
+      branding: { accentColor: '#fde047', name: 'Acme Mail' }
+    })
+
+    const { unmount } = renderApp('/')
+
+    expect(await screen.findByText('No mail in hello@acme.dev yet.')).not.toBeNull()
+    expect(document.title).toEqual('(2) Acme Mail')
+    expect(screen.getByRole('heading', { level: 1, name: 'Acme Mail' })).not.toBeNull()
+    expect(
+      ['--accent', '--accent-foreground', '--accent-soft'].map((name) =>
+        document.documentElement.style.getPropertyValue(name)
+      )
+    ).toEqual([
+      '#fde047',
+      '#0b0f19',
+      'color-mix(in oklch, #fde047 18%, var(--background))'
+    ])
+
+    unmount()
+
+    expect(document.documentElement.style.getPropertyValue('--accent')).toEqual('')
+  })
+
+  it('keeps its own accent without app.branding', async () => {
+    serve(me([{ address: 'hello@acme.dev', state: 'active', unreadCount: 0 }]))
+
+    renderApp('/')
+
+    expect(await screen.findByText('No mail in hello@acme.dev yet.')).not.toBeNull()
+    expect(document.title).toEqual('Courier Crow')
+    expect(document.documentElement.style.getPropertyValue('--accent')).toEqual('')
+  })
+
   it('redirects / to the first mailbox when none is active', async () => {
     serve(me([{ address: 'a@old.io', state: 'archived', unreadCount: 0 }]))
 

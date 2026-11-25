@@ -6,7 +6,7 @@ import { Effect, Layer, Result, Schema } from 'effect'
 import { FetchHttpClient } from 'effect/http'
 
 import packageJson from '../package.json'
-import { readAppVersion } from './build-config'
+import { appVersionFor, readAppVersion } from './build-config'
 import { CloudflareLive } from './cloudflare/cloudflare-live'
 import { deploy } from './deploy'
 import {
@@ -272,7 +272,10 @@ function runPlan(command: Extract<Command, { _tag: 'Plan' }>) {
     // Names a variable that is set without the other.
     yield* readCredentials(directory, process.env)
 
-    const appVersion = yield* readAppVersion(bundleDirectory, 'plan')
+    const appVersion = appVersionFor(
+      yield* readAppVersion(bundleDirectory, 'plan'),
+      config.app.branding
+    )
 
     const plan = yield* buildPlan(config, {
       appVersion,
@@ -402,7 +405,9 @@ function runDoctor(command: Extract<Command, { _tag: 'Doctor' }>) {
 
       checks.push(
         ...(yield* accountChecks(config, {
-          appVersion: Result.isSuccess(version) ? version.success : undefined,
+          appVersion: Result.isSuccess(version)
+            ? appVersionFor(version.success, config?.app.branding)
+            : undefined,
           forDeploy: false
         }).pipe(
           Effect.provide(

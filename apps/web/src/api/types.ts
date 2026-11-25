@@ -17,6 +17,9 @@ export type AppSummary = {
 export type Me = {
   // Absent from older servers.
   apps?: AppSummary[]
+  // app.branding: the name of the app and its accent colour (null for the
+  // app's own). Absent from older servers.
+  branding?: { accentColor: string | null; name: string }
   email: string
   mailboxes: MailboxSummary[]
   name: string

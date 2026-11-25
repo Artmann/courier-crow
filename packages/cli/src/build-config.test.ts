@@ -6,6 +6,7 @@ import { expect, test } from 'bun:test'
 import { Effect } from 'effect'
 
 import {
+  appVersionFor,
   bundlePaths,
   checkBundle,
   fillConfig,
@@ -42,6 +43,7 @@ test('fills the placeholders and points the paths into the bundle', () => {
         accessAudience: 'aud',
         accessTeamDomain: 'team.cloudflareaccess.com',
         appVersion: '0.0.0-0123456789ab',
+        branding: { accentColor: '#2563eb', name: 'Acme Mail' },
         databaseId: 'db-1',
         deployClientId: 'client',
         hostname: 'mail.acme.dev'
@@ -75,9 +77,57 @@ test('fills the placeholders and points the paths into the bundle', () => {
       APP_VERSION: '0.0.0-0123456789ab',
       // The template's value is kept, so it can be set without a code change.
       AUTHENTICATION_HOST: 'x',
+      BRANDING_ACCENT_COLOR: '#2563eb',
+      BRANDING_NAME: 'Acme Mail',
       DEPLOY_CLIENT_ID: 'client'
     }
   })
+})
+
+test('without branding the two variables are empty', () => {
+  const filled = fillConfig(
+    template,
+    {
+      accessAudience: 'aud',
+      accessTeamDomain: 'team.cloudflareaccess.com',
+      appVersion: '0.0.0-0123456789ab',
+      branding: undefined,
+      databaseId: 'db-1',
+      deployClientId: 'client',
+      hostname: 'mail.acme.dev'
+    },
+    bundlePaths('/pkg/bundle'),
+    '/work/.courier-crow/build'
+  )
+
+  expect(filled['vars']).toEqual({
+    ACCESS_AUDIENCE: 'aud',
+    ACCESS_TEAM_DOMAIN: 'team.cloudflareaccess.com',
+    APP_HOSTNAME: 'mail.acme.dev',
+    APP_VERSION: '0.0.0-0123456789ab',
+    AUTHENTICATION_HOST: 'x',
+    BRANDING_ACCENT_COLOR: '',
+    BRANDING_NAME: '',
+    DEPLOY_CLIENT_ID: 'client'
+  })
+})
+
+// The branding is in Worker variables, so a change to it must deploy the
+// Worker again: it is part of the version deploy compares.
+test('the version of the app includes the branding', () => {
+  const versions = [
+    appVersionFor('0.1.0-abc', undefined),
+    appVersionFor('0.1.0-abc', {}),
+    appVersionFor('0.1.0-abc', { name: 'Acme Mail' }),
+    appVersionFor('0.1.0-abc', { accentColor: '#2563eb', name: 'Acme Mail' })
+  ]
+
+  expect(versions.slice(0, 2)).toEqual(['0.1.0-abc', '0.1.0-abc'])
+  expect(versions.slice(2).map((version) => /^0\.1\.0-abc\+[0-9a-f]{8}$/.test(version))).toEqual([
+    true,
+    true
+  ])
+  expect(new Set(versions).size).toEqual(3)
 })
 
 // A folder laid out like the repository, with an empty bundle folder.

@@ -6,6 +6,7 @@ import {
   EmailAddress,
   isDomainNameTooLong
 } from './addresses'
+import { accentColorProblem, defaultAppName, maxBrandNameLength } from './branding'
 import { ConfigError } from './errors'
 
 const appNamePattern = /^[a-z0-9-]+$/
@@ -44,7 +45,17 @@ function isWellFormed(name: string): boolean {
 const badEnds = 'Start and end it with a letter or digit, and do not put two dots in a row.'
 
 const mailConfigSchema = Schema.Struct({
-  app: Schema.Struct({ hostname: DomainName }),
+  app: Schema.Struct({
+    // The name and accent colour of the web app. Courier Crow and its own
+    // accent when left out.
+    branding: Schema.optionalKey(
+      Schema.Struct({
+        accentColor: Schema.optionalKey(Schema.String),
+        name: Schema.optionalKey(Schema.String)
+      })
+    ),
+    hostname: DomainName
+  }),
   // Apps that send transactional mail through the deployment. The key is the
   // app's name; senders are local parts on its domain; viewers are keys of
   // people.
@@ -175,6 +186,10 @@ function describeIssue(path: readonly PropertyKey[], message: string): string {
         return "app.hostname must be a host name in lower case, for example 'mail.acme.dev'."
       }
 
+      if (second === 'branding') {
+        return "app.branding takes a name and an accentColor, for example branding: { accentColor: '#2563eb', name: 'Acme Mail' }."
+      }
+
       return isMissing && path.length === 1
         ? "app is missing. Say where the web app lives, for example app: { hostname: 'mail.acme.dev' }."
         : "app needs a hostname, for example app: { hostname: 'mail.acme.dev' }."
@@ -302,6 +317,36 @@ export function validateMailConfig(
   )
 }
 
+function findBrandingProblem(branding: MailConfig['app']['branding']): string | undefined {
+  const name = branding?.name
+  const accentColor = branding?.accentColor
+
+  if (name !== undefined) {
+    if (name.trim() === '') {
+      return `app.branding.name is empty. Give the app a name, or leave it out to use ${defaultAppName}.`
+    }
+
+    if (lineBreakPattern.test(name)) {
+      return 'app.branding.name must fit on one line.'
+    }
+
+    if ([...name].length > maxBrandNameLength) {
+      return `app.branding.name is longer than ${maxBrandNameLength} characters. Shorten it.`
+    }
+  }
+
+  switch (accentColor === undefined ? undefined : accentColorProblem(accentColor)) {
+    case 'dark':
+      return `app.branding.accentColor "${accentColor}" is hard to read on a dark background. Pick a lighter colour.`
+    case 'light':
+      return `app.branding.accentColor "${accentColor}" is hard to read on a light background. Pick a darker colour.`
+    case 'notAColour':
+      return `app.branding.accentColor "${accentColor}" is not a hex colour. Write it like "#2563eb".`
+    case undefined:
+      return undefined
+  }
+}
+
 function findProblem(config: MailConfig): string | undefined {
   // A key that names a property of every object is refused before anything
   // looks a name up.
@@ -329,6 +374,12 @@ function findProblem(config: MailConfig): string | undefined {
   // for a domain goes to its apex.
   if (Object.hasOwn(config.domains, config.app.hostname)) {
     return `app.hostname cannot be the same as a mail domain (${config.app.hostname}). Use a subdomain such as mail.${config.app.hostname}.`
+  }
+
+  const brandingProblem = findBrandingProblem(config.app.branding)
+
+  if (brandingProblem !== undefined) {
+    return brandingProblem
   }
 
   // The name is the sender name on mail, a header of one line.

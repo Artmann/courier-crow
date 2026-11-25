@@ -16,6 +16,7 @@ import invariant from 'tiny-invariant'
 import { useMe } from './api/queries'
 import type { MailboxSummary, Me } from './api/types'
 import { AppMessageView } from './apps/app-message-view'
+import { appNameOf, useAccentColor } from './branding/use-branding'
 import { ContactPage } from './contacts/contact-page'
 import { ContactsPage } from './contacts/contacts-page'
 import { AppPage } from './apps/app-page'
@@ -246,8 +247,10 @@ function Shell() {
   const [isSwitcherOpen, setIsSwitcherOpen] = useState(false)
   const current = address ?? name
   const currentPage = address === undefined ? undefined : mailboxPageOf(location.pathname)
+  const appName = appNameOf(me.data)
 
-  useUnreadTitle(totalUnread(me.data))
+  useUnreadTitle(totalUnread(me.data), appName)
+  useAccentColor(me.data?.branding?.accentColor)
 
   // A failed refresh keeps the data it already has, so only a first load that
   // failed replaces the app with an error.
@@ -287,7 +290,7 @@ function Shell() {
 
   return (
     <div className="flex h-dvh flex-col md:flex-row">
-      <h1 className="sr-only">Courier Crow</h1>
+      <h1 className="sr-only">{appName}</h1>
 
       <header className="border-b border-border bg-surface md:hidden">
         <button
@@ -304,7 +307,7 @@ function Shell() {
           }}
           type="button"
         >
-          <span className="truncate">{current ?? 'Courier Crow'}</span>
+          <span className="truncate">{current ?? appName}</span>
 
           <ChevronDown
             aria-hidden="true"
@@ -321,8 +324,8 @@ function Shell() {
         )}
         id="mailbox-switcher"
       >
-        <p className="hidden px-4 pt-4 pb-2 text-sm font-semibold md:block">
-          Courier Crow
+        <p className="hidden truncate px-4 pt-4 pb-2 text-sm font-semibold md:block">
+          {appName}
         </p>
 
         <MailboxSwitcher

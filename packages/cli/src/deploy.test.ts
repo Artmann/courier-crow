@@ -14,6 +14,7 @@ import type { MailConfig } from '@couriercrow/core'
 import { Effect, Option, Schema } from 'effect'
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 
+import { appVersionFor } from './build-config'
 import { CloudflareError } from './cloudflare/cloudflare-client'
 import { DeployBlocked } from './cloudflare/cloudflare-state'
 import { paidPlanMessage } from './cloudflare/cloudflare-live'
@@ -227,6 +228,8 @@ test('fills the Worker config in .courier-crow/build', async () => {
       APP_HOSTNAME: hostname,
       APP_VERSION: appVersion,
       AUTHENTICATION_HOST: '',
+      BRANDING_ACCENT_COLOR: '',
+      BRANDING_NAME: '',
       DEPLOY_CLIENT_ID: 'client-token-2'
     }
   })
@@ -274,8 +277,48 @@ test('reuses what exists: database, bucket, application and credentials', async 
     APP_HOSTNAME: 'mail.acme.dev',
     APP_VERSION: appVersion,
     AUTHENTICATION_HOST: '',
+    BRANDING_ACCENT_COLOR: '',
+    BRANDING_NAME: '',
     DEPLOY_CLIENT_ID: 'stored-id'
   })
+})
+
+test('a change of the branding alone deploys the app again with it in the variables', async () => {
+  const branding = { accentColor: '#2563eb', name: 'Acme Mail' }
+  const branded = await Effect.runPromise(
+    validateMailConfig({ ...exampleConfig, app: { branding, hostname } })
+  )
+
+  await mkdir(join(directory, '.courier-crow'))
+  await writeFile(
+    join(directory, '.courier-crow', 'credentials.json'),
+    JSON.stringify({ clientId: 'stored-id', clientSecret: 'stored-secret' })
+  )
+
+  // The app runs this bundle, without branding.
+  const { calls, run } = setup({
+    api: { version: Option.some(appVersion) },
+    cloudflare: {
+      accessApplications: { [hostname]: { audience: 'audience', id: 'application-0' } },
+      buckets: ['courier-crow'],
+      databases: ['courier-crow'],
+      deployPolicyTokenId: 'token-9',
+      serviceTokens: [{ clientId: 'stored-id', id: 'token-9', name: `courier-crow deploy ${hostname}` }]
+    }
+  })
+
+  await Effect.runPromise(run(branded))
+
+  const filled: { vars: Record<string, string> } = JSON.parse(
+    await readFile(buildConfigPath(), 'utf8')
+  )
+
+  expect(calls).toContain(`wrangler deploy ${buildConfigPath()}`)
+  expect([filled.vars['BRANDING_NAME'], filled.vars['BRANDING_ACCENT_COLOR']]).toEqual([
+    'Acme Mail',
+    '#2563eb'
+  ])
+  expect(filled.vars['APP_VERSION']).toEqual(appVersionFor(appVersion, branding))
 })
 
 test('creates new deploy credentials when the file is missing', async () => {

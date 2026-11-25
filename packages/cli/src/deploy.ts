@@ -4,7 +4,7 @@ import { Effect, Option } from 'effect'
 
 import { appNeedsTerminalMessage, applyAppCredentials, printCredentials } from './app-credentials'
 import type { AppCredentials } from './app-credentials'
-import { checkBundle, readAppVersion, writeBuildConfig } from './build-config'
+import { appVersionFor, checkBundle, readAppVersion, writeBuildConfig } from './build-config'
 import {
   Cloudflare,
   CloudflareError,
@@ -300,7 +300,10 @@ export function deploy(
       }
     })
 
-    const appVersion = yield* readAppVersion(options.bundleDirectory, 'deploy')
+    const appVersion = appVersionFor(
+      yield* readAppVersion(options.bundleDirectory, 'deploy'),
+      config.app.branding
+    )
     const planOptions = { appVersion, takeOver: options.takeOver }
     const first = yield* buildPlan(config, planOptions)
 
@@ -428,6 +431,7 @@ export function deploy(
           accessAudience: setup.accessAudience,
           accessTeamDomain: setup.accessTeamDomain,
           appVersion,
+          branding: config.app.branding,
           databaseId: setup.databaseId,
           deployClientId: setup.deployClientId,
           hostname

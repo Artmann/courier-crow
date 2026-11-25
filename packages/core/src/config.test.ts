@@ -22,6 +22,58 @@ describe('defineMail', () => {
   })
 })
 
+describe('app.branding', () => {
+  const branded = (branding: unknown) => ({
+    ...exampleConfig,
+    app: { branding, hostname: 'mail.acme.dev' }
+  })
+
+  test('accepts a name and an accent colour that reads on both themes', async () => {
+    const config = await Effect.runPromise(
+      validateMailConfig(branded({ accentColor: '#2563eb', name: 'Acme Mail' }))
+    )
+
+    expect<unknown>(config.app).toEqual({
+      branding: { accentColor: '#2563eb', name: 'Acme Mail' },
+      hostname: 'mail.acme.dev'
+    })
+  })
+
+  test('refuses a colour that is hard to read, saying on which theme', async () => {
+    expect(
+      await Promise.all([
+        failureMessage(branded({ accentColor: '#fff' })),
+        failureMessage(branded({ accentColor: '#1e1b4b' })),
+        failureMessage(branded({ accentColor: 'blue' }))
+      ])
+    ).toEqual([
+      'app.branding.accentColor "#fff" is hard to read on a light background. Pick a darker colour.',
+      'app.branding.accentColor "#1e1b4b" is hard to read on a dark background. Pick a lighter colour.',
+      'app.branding.accentColor "blue" is not a hex colour. Write it like "#2563eb".'
+    ])
+  })
+
+  test('refuses a name that is empty, too long or on two lines', async () => {
+    expect(
+      await Promise.all([
+        failureMessage(branded({ name: '  ' })),
+        failureMessage(branded({ name: 'x'.repeat(41) })),
+        failureMessage(branded({ name: 'Acme\nMail' }))
+      ])
+    ).toEqual([
+      'app.branding.name is empty. Give the app a name, or leave it out to use Courier Crow.',
+      'app.branding.name is longer than 40 characters. Shorten it.',
+      'app.branding.name must fit on one line.'
+    ])
+  })
+
+  test('takes no other setting', async () => {
+    expect(await failureMessage(branded({ logo: 'x.png' }))).toEqual(
+      expect.stringContaining('app.branding')
+    )
+  })
+})
+
 describe('validateMailConfig', () => {
   test('accepts the example config', async () => {
     const config = await Effect.runPromise(validateMailConfig(exampleConfig))

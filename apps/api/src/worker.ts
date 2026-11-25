@@ -8,6 +8,7 @@ import { enrollmentTooLargeMessage, maxEnrollmentRequestBytes } from '@couriercr
 import { Effect, Layer, ManagedRuntime } from 'effect'
 
 import { appVersionLayer } from './app-version'
+import { brandingLayer } from './branding'
 import { ContactQueries } from './database/contact-queries'
 import { DirectoryRepository } from './database/directory-repository'
 import { ReadingQueries } from './database/reading-queries'
@@ -55,6 +56,10 @@ export interface Environment {
   ASSETS: { fetch: (request: Request) => Promise<Response> }
   // The authserv-id of Cloudflare's receiving servers. May be empty or absent.
   AUTHENTICATION_HOST?: string
+  // app.branding, filled in by deploy. Empty or absent: Courier Crow and the
+  // web app's own accent.
+  BRANDING_ACCENT_COLOR?: string
+  BRANDING_NAME?: string
   DATABASE: D1Database
   DEPLOY_CLIENT_ID: string
   MAIL_STORE: R2Bucket
@@ -519,9 +524,10 @@ export function createWorker(layers: WorkerLayers) {
 
       try {
         webHandler ??= makeWebHandler(
-          Layer.merge(
+          Layer.mergeAll(
             layers.web(environment),
-            appVersionLayer(environment.APP_VERSION)
+            appVersionLayer(environment.APP_VERSION),
+            brandingLayer(environment.BRANDING_NAME, environment.BRANDING_ACCENT_COLOR)
           )
         )
 

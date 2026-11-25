@@ -1,5 +1,6 @@
 // Test helpers shared by the deploy tests: fakes that share one call log, and
 // a folder with a small bundle in it.
+import { readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -15,6 +16,7 @@ import type {
 import { deploy } from './deploy'
 import type { DeployOptions } from './deploy'
 import { MailboxApiFake } from './mailbox-api'
+import { localFolder } from './product'
 import type {
   MailboxApiFakeCalls,
   MailboxApiFakeOptions
@@ -86,6 +88,27 @@ export interface World {
   wranglerFailures: Record<string, WranglerError>
 }
 
+// The APP_VERSION in the Worker config deploy wrote, if there is one.
+function writtenVersion(directory: string): string | undefined {
+  try {
+    const config: unknown = JSON.parse(
+      readFileSync(join(directory, localFolder, 'build', 'wrangler.json'), 'utf8')
+    )
+
+    if (typeof config === 'object' && config !== null && 'vars' in config) {
+      const vars: unknown = config.vars
+
+      return typeof vars === 'object' && vars !== null && 'APP_VERSION' in vars
+        ? String(vars.APP_VERSION)
+        : undefined
+    }
+
+    return undefined
+  } catch {
+    return undefined
+  }
+}
+
 // The app counts as deployed once wrangler deploy has run.
 export function setup(world: Partial<World> & { directory: string }) {
   const calls = world.calls ?? []
@@ -99,6 +122,8 @@ export function setup(world: Partial<World> & { directory: string }) {
     purged: []
   }
   let deployed = false
+  // What the deployed Worker answers: the APP_VERSION deploy wrote.
+  let deployedVersion = appVersion
 
   // The answer before wrangler deploy has run.
   const initialVersion = (): Option.Option<string> => {
@@ -117,7 +142,7 @@ export function setup(world: Partial<World> & { directory: string }) {
           : {}),
         version: () =>
           deployed && world.appAnswers !== false
-            ? Option.some(appVersion)
+            ? Option.some(deployedVersion)
             : initialVersion()
       },
       apiCalls
@@ -128,6 +153,7 @@ export function setup(world: Partial<World> & { directory: string }) {
         failures: world.wranglerFailures ?? {},
         onDeploy: () => {
           deployed = true
+          deployedVersion = writtenVersion(world.directory) ?? appVersion
           inspect.workers?.add(workerName)
         }
       },

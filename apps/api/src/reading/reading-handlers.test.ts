@@ -4,6 +4,7 @@ import type { MessageId, ThreadId } from '@couriercrow/core'
 import { Context, Effect, Layer, Logger, Schema, Scope } from 'effect'
 import { SqlError, UnknownError } from 'effect/sql/SqlError'
 
+import { Branding } from '../branding'
 import { DatabaseTimeout } from '../database/database-timeout'
 import { DirectoryRepository } from '../database/directory-repository'
 import { ReadingQueries } from '../database/reading-queries'
@@ -148,6 +149,9 @@ async function setup() {
   }
 }
 
+// The branding without app.branding in the config.
+const courierCrow = { accentColor: null, name: 'Courier Crow' }
+
 const noAccessToBilling =
   'You do not have access to billing@acme.dev. Ask the owner to add you to that mailbox in mail.config.ts.'
 const threadGone =
@@ -159,6 +163,7 @@ test('me lists the mailboxes of the person with unread counts, and their name', 
   expect(await json(chris, '/api/me')).toEqual({
     body: {
       apps: [],
+      branding: courierCrow,
       email: 'chris@example.com',
       mailboxes: [
         { address: 'billing@acme.dev', state: 'active', unreadCount: 1 },
@@ -171,6 +176,7 @@ test('me lists the mailboxes of the person with unread counts, and their name', 
   expect(await json(sam, '/api/me')).toEqual({
     body: {
       apps: [],
+      branding: courierCrow,
       email: 'sam@example.com',
       mailboxes: [
         { address: 'hello@acme.dev', state: 'active', unreadCount: 1 }
@@ -178,6 +184,19 @@ test('me lists the mailboxes of the person with unread counts, and their name', 
       name: 'Sam'
     },
     status: 200
+  })
+})
+
+test('me gives the branding of the deployment', async () => {
+  const { handlerFor } = await setup()
+  const response = await handlerFor(chris, (context) =>
+    Context.add(context, Branding, { accentColor: '#2563eb', name: 'Acme Mail' })
+  )(new Request('https://mail.acme.dev/api/me'))
+  const body: unknown = await response.json()
+
+  expect(typeof body === 'object' && body !== null && 'branding' in body ? body.branding : undefined).toEqual({
+    accentColor: '#2563eb',
+    name: 'Acme Mail'
   })
 })
 
@@ -195,6 +214,7 @@ test('me shows an archived mailbox with its state', async () => {
   expect(await json(chris, '/api/me')).toEqual({
     body: {
       apps: [],
+      branding: courierCrow,
       email: 'chris@example.com',
       mailboxes: [
         { address: 'billing@acme.dev', state: 'archived', unreadCount: 1 },
@@ -484,6 +504,7 @@ test('the unread filter lists unread threads, and reading one drops it from the 
   })
   expect(me.body).toEqual({
     apps: [],
+    branding: courierCrow,
     email: 'chris@example.com',
     mailboxes: [
       { address: 'billing@acme.dev', state: 'active', unreadCount: 1 },
@@ -734,7 +755,7 @@ test('a person who lost their access to every mailbox sees an empty list', async
   )
 
   expect(await json(sam, '/api/me')).toEqual({
-    body: { apps: [], email: 'sam@example.com', mailboxes: [], name: 'Sam' },
+    body: { apps: [], branding: courierCrow, email: 'sam@example.com', mailboxes: [], name: 'Sam' },
     status: 200
   })
 })

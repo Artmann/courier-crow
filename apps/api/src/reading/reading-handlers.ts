@@ -4,6 +4,7 @@ import { HttpServerResponse } from 'effect/http'
 import { HttpApiBuilder } from 'effect/http-api'
 
 import { Api } from '../api'
+import { Branding } from '../branding'
 import { ReadingQueries } from '../database/reading-queries'
 import { ThreadRepository } from '../database/thread-repository'
 import { TransactionalQueries } from '../database/transactional-queries'
@@ -144,6 +145,7 @@ export const ReadingHandlers = HttpApiBuilder.group(
 
             return {
               apps: yield* transactional.appsOf(person.email),
+              branding: yield* Branding,
               email: person.email,
               mailboxes: yield* queries.mailboxesOf(person.email),
               name: person.name
