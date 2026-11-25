@@ -1,12 +1,25 @@
 # Courier Crow
 
+Courier Crow is a self-hosted shared inbox for your side projects, defined in TypeScript and running in your own Cloudflare account.
+
 ## What it is
 
-Courier Crow is a shared inbox for your side projects that runs in your own Cloudflare account. You list your domains, mailboxes, people and apps in one file, `mail.config.ts`, and one command sets up receiving, sending, sign-in, storage and the web app. Your people read and answer mail in the browser, and your apps send transactional mail through it; it is not a mail server, so there is no IMAP, POP or SMTP.
+You list your domains, mailboxes, people and apps in one file, `mail.config.ts`, and one command sets up receiving, sending, sign-in, storage and the web app. Your people read and answer mail in the browser, and your apps send transactional mail and timed series through it. It is not a mail server, so there is no IMAP, POP or SMTP.
+
+```bash
+mkdir my-mail && cd my-mail
+bunx couriercrow init   # writes package.json, mail.config.ts, .gitignore and .env.example
+bun install
+bunx crow doctor        # checks the token, its permissions, the plan, Zero Trust and your domains
+bunx crow plan          # shows what deploy would change
+bunx crow deploy
+```
 
 ## Project status
 
 Courier Crow is built and tested locally and in CI. It has never been deployed to a real Cloudflare account yet, so parts of it rest on Cloudflare's and Resend's documentation only. The open questions are listed in `docs/superpowers/specs/2026-11-23-mailbox-design.md`, under "Open questions for the Cloudflare spike".
+
+**The packages are not on npm yet.** `bunx couriercrow init` and `bun add couriercrow` start working once `couriercrow`, `@couriercrow/client` and `@couriercrow/core` are published. Until then, use the steps under "From source", which work today; everything after setup (`crow doctor`, `crow plan`, `crow deploy`) is the same.
 
 ## What you need before you start
 
@@ -17,9 +30,10 @@ You need:
 - A Cloudflare account, and every domain you want mail for added to it as a zone that uses Cloudflare's nameservers.
 - The Workers Paid plan on that account, for sending and for D1's query limits (see above).
 - Zero Trust set up once in that account (see below). Sign-in to the app goes through it.
-- [Bun](https://bun.sh), the version named in `packageManager` in this repository's `package.json` (1.4.0) or later.
-- Git, to clone this repository.
+- [Bun](https://bun.sh) 1.4.0 or later. The `crow` command runs on Bun; your apps can use `@couriercrow/client` anywhere `fetch` works.
 - A Cloudflare API token and your account id (below).
+
+`crow doctor` checks all of these and says what to do about each one that is missing.
 
 ### Set up Zero Trust
 
@@ -30,7 +44,9 @@ These steps follow Cloudflare's documentation; we have not yet checked them agai
 
 ### Create the API token
 
-1. In the Cloudflare dashboard, open My Profile > API Tokens and choose Create Token.
+`crow init` and `crow doctor` print a link that opens Cloudflare's "create token" page with most of the permissions below already chosen. Cloudflare documents a key for seven of the ten; add the others by hand, and check the form against this list either way.
+
+1. In the Cloudflare dashboard, open My Profile > API Tokens and choose Create Token (or open the link).
 2. Choose Create Custom Token. Give it a name such as `courier-crow`.
 3. Under Permissions, add one row for each of these (the first part is the type, then the permission, then the level):
 
@@ -53,46 +69,56 @@ The CLI reads both from the environment, as `CLOUDFLARE_API_TOKEN` and `CLOUDFLA
 
 ## Set up
 
-### 1. Build Courier Crow
+### 1. Start a config folder
+
+Keep your config in its own folder or repository:
 
 ```bash
-git clone https://github.com/Artmann/mailbox-next mailbox
-cd mailbox
-bun install
-bun run build
-```
-
-`bun run build` builds the web app, the API Worker and the bundle that `deploy` uploads (`packages/cli/bundle`). Run it again after you pull changes.
-
-### 2. Make the crow command available
-
-The packages are not published to npm. Register them with `bun link` from the repository:
-
-```bash
-cd packages/core && bun link
-cd ../cli && bun link
-```
-
-### 3. Create a folder for your config
-
-Keep your config in its own folder or repository, outside this one. Step 2 left you in `packages/cli`, so first leave the repository:
-
-```bash
-cd ~
 mkdir my-mail && cd my-mail
 git init
-echo '{ "private": true, "type": "module" }' > package.json
-printf 'node_modules\n.courier-crow\n.env\n' > .gitignore
-bun link --save couriercrow @couriercrow/core
+bunx couriercrow init
+bun install
 ```
 
-`bun link --save` adds both packages to that `package.json` and installs the `crow` command into `node_modules/.bin`, so `bunx crow` runs it. The `.gitignore` keeps installed packages, the deploy credentials (`.courier-crow/`) and your token (`.env`) out of git.
+`crow init` asks for a domain, a mailbox on it, the app's hostname (`mail.<domain>` when you press Enter), your name and your email. Without a terminal, pass them as `--domain`, `--mailbox`, `--hostname`, `--name` and `--email`. It writes four files and never overwrites one:
+
+- `package.json`, with `couriercrow` as a dependency and the scripts `plan` and `deploy`;
+- `mail.config.ts`, a commented config with your answers;
+- `.gitignore`, which keeps `node_modules`, the deploy credentials (`.courier-crow/`) and your token (`.env`) out of git;
+- `.env.example`, the two Cloudflare variables.
+
+It ends with the next steps, including the token link. In a folder that has a `mail.config.ts` it says `mail.config.ts already exists here. Nothing was changed.`
+
+Until the packages are on npm, set up the folder with the steps under "From source" instead.
+
+### 2. Set the token
+
+Copy `.env.example` to `.env` and fill in both values. Bun reads `.env` in the folder you run a command from:
+
+```bash
+CLOUDFLARE_ACCOUNT_ID=...
+CLOUDFLARE_API_TOKEN=...
+```
+
+Exporting the two variables in your shell works too.
+
+### 3. Check the setup
+
+```bash
+bunx crow doctor
+```
+
+Doctor changes nothing. It prints one line per check, `✓` for a pass, `✗` for a problem with what to do about it, `!` for something to look at and `-` for what it could not check yet: Bun, the two variables, `mail.config.ts`, the app bundle, the token, each permission of the token (one harmless read per area), the Workers Paid plan, Zero Trust and a sign-in method, each domain (a zone in this account, mail set up elsewhere), the app's hostname, the version of the deployed app and `RESEND_API_KEY` when an app has series. It exits with 1 when a line is `✗`. Reading the plan needs the permission `Account > Billing > Read`; without it doctor says it could not read the plan and goes on.
+
+`crow deploy` runs the same Cloudflare checks first and stops, before it changes anything, with the `✗` lines.
 
 ### 4. Write mail.config.ts
 
+`crow init` wrote a start. A fuller example:
+
 ```ts
 // mail.config.ts
-import { defineMail } from '@couriercrow/core'
+import { defineMail } from 'couriercrow'
 
 export default defineMail({
   // Where the web app lives. It must be on a domain in your Cloudflare
@@ -125,16 +151,41 @@ export default defineMail({
 })
 ```
 
-### 5. Set the token
+### Make it yours
 
-Bun reads a `.env` file in the folder you run a command from, so you can put the values there:
+`app.branding` gives the web app your name and accent colour, in the title, the header and the unread count, and on buttons and links in the light and the dark theme:
 
-```bash
-CLOUDFLARE_ACCOUNT_ID=...
-CLOUDFLARE_API_TOKEN=...
+```ts
+app: {
+  branding: { accentColor: '#0f766e', name: 'Acme Mail' },
+  hostname: 'mail.acme.dev'
+},
 ```
 
-The `.gitignore` from step 3 keeps `.env` out of git. Exporting the two variables in your shell works too.
+The name is at most 40 characters. The colour is a hex colour that must stand out against the backgrounds of both themes (a contrast of at least 3:1); otherwise the config says so, for example `app.branding.accentColor "#fff" is hard to read on a light background. Pick a darker colour.` Without `branding` the app is called Courier Crow and keeps its own blue. A change to the branding alone deploys the app again.
+
+## From source
+
+This is the way to set up a config folder until the packages are on npm, and the way to work on Courier Crow itself. It builds the app from this repository and links the `crow` command into your config folder:
+
+```bash
+git clone https://github.com/Artmann/mailbox-next courier-crow
+cd courier-crow
+bun install
+bun run build
+cd packages/core && bun run build && cd ../..
+cd packages/cli && bun link && cd ../..
+cd ..
+mkdir my-mail && cd my-mail
+git init
+bun ../courier-crow/packages/cli/bin/crow.js init
+bun link --save couriercrow
+bunx crow --version
+```
+
+- `bun run build` builds the web app, the API Worker and the bundle that `deploy` uploads (`packages/cli/bundle`). `bun run build` in `packages/core` writes the type declarations editors read. Run both again after you pull changes.
+- `bun link` registers the command line of this checkout; `bun link --save couriercrow` points the `couriercrow` dependency that `init` wrote at it, and puts `crow` into `node_modules/.bin`.
+- Then go on with "Set the token" above. For an app that sends, link the client the same way: `bun run build` and `bun link` in `packages/client`, then `bun link --save @couriercrow/client` in the app.
 
 ## First deploy
 
@@ -178,7 +229,7 @@ How long it takes:
 Warnings do not stop the deploy:
 
 - `Sending is not set up for acme.dev yet. Receiving works. ...` Cloudflare did not accept the sending setup through the API. Open the link in the message, finish the step in the dashboard, and run deploy again.
-- `Sending mail needs the Workers Paid plan ($5 a month). ...` Upgrade the account and run deploy again. Until then mail is received, but the daily clean-up and messages with many attachments fail.
+- `Sending mail needs the Workers Paid plan ($5 a month). ...` Upgrade the account and run deploy again. Until then mail is received, but the daily clean-up and messages with many attachments fail. (When the token may read the plan, deploy stops before any change on the Free plan, like `crow doctor`.)
 - `Could not end <email>'s open sessions ...` A person you removed lost access to mail at once, but stays signed in until their session ends.
 
 ### Sign in for the first time
@@ -336,7 +387,7 @@ The plan also shows `- delete unused credentials of <app>` for app tokens that n
 
 ### Send from the app
 
-`@couriercrow/client` is in `packages/client`. It is not published to npm; link it like the CLI (`cd packages/client && bun link`, then `bun link --save @couriercrow/client` in your app). It uses plain `fetch`, so it runs in Node, Bun, Workers and edge runtimes. To send React Email templates, install `@react-email/render` and React in the app too.
+Install the client in the app with `bun add @couriercrow/client` (or npm, pnpm or yarn); until it is on npm, link it as described under "From source". It uses plain `fetch`, so it runs in Node, Bun, Workers and edge runtimes. To send React Email templates, install `@react-email/render` and React in the app too.
 
 ```ts
 import { createMailClient } from '@couriercrow/client'
@@ -549,7 +600,17 @@ When a mailbox has written to 20 or more new addresses today (UTC), compose show
 | `No Access service token found in .courier-crow/credentials.json. Run deploy to create one.` | Purge or rotate-app-secret ran before the first deploy, or from a folder without `.courier-crow/`. Run it from the folder of your config, or run deploy first. |
 | `Sending is not set up for acme.dev yet. Receiving works. ...` | Finish the sending step at the link in the message, then run deploy again. |
 | `Sending mail needs the Workers Paid plan ($5 a month). ...` | Upgrade the account to Workers Paid, then run deploy again. Courier Crow needs that plan for D1's query limits too. |
-| `The Courier Crow app has not been built yet. Run bun run build in the Courier Crow repository, then run plan again.` | Run `bun run build` in this repository. |
+| `The Courier Crow app has not been built yet. Run bun run build in the Courier Crow repository, then run plan again.` | You set up from source: run `bun run build` in the checkout. |
+| `The couriercrow package is incomplete (missing <path>). ...` | Reinstall it with `bun add couriercrow`. |
+| `Courier Crow needs Bun 1.4.0 or newer. You have <version>. Run bun upgrade.` | Run `bun upgrade`. |
+| `Courier Crow's command line needs Bun. ...` | Install Bun from https://bun.sh and run the command with `bunx`. |
+| `Cloudflare Zero Trust is not set up for this account. ...` | Open the Zero Trust dashboard, choose a team name (the free plan is enough), then run `crow doctor` again. |
+| `No sign-in method is set up in Zero Trust, ...` | Add One-time PIN under Zero Trust > Integrations > Identity providers. |
+| `mail.acme.dev is not under a domain in this Cloudflare account. ...` | Add the domain of the hostname to Cloudflare, or change `app.hostname`. |
+| `Deploy credentials are missing or no longer valid. ...` | A run without a terminal (CI) cannot make deploy credentials. Deploy once from a terminal, then copy the values with `crow credentials show` into your CI secrets. |
+| `App shop needs credentials. Run crow deploy from a terminal to create and see them.` | Run deploy in a terminal; it prints the app's values once. |
+| `Set both COURIER_CROW_DEPLOY_CLIENT_ID and COURIER_CROW_DEPLOY_CLIENT_SECRET, or neither: ...` | Set the missing one, or remove the other. |
+| `mail.config.ts already exists here. Nothing was changed.` | `crow init` only starts a new folder. Edit the config you have. |
 | A config message such as `people.chris needs an email and a name.` | Fix the entry it names. Each line names one entry. |
 | `Series need a mail provider that allows them. ...` | Add `series: { provider: 'resend' }` to the config, deploy, and run `crow set-secret RESEND_API_KEY`. |
 | `Series for shop will not send until you run crow set-secret RESEND_API_KEY.` | Run `bunx crow set-secret RESEND_API_KEY` and paste the Resend key. |
@@ -574,29 +635,40 @@ When a mailbox has written to 20 or more new addresses today (UTC), compose show
 - Series: Resend's answers, an Access bypass application on a path, and `wrangler secret put` against the deployed Worker are not checked against the real services yet. They are on the spike list.
 - SPF, DKIM and DMARC show "Not checked" until `AUTHENTICATION_HOST` is set in the Worker config (`apps/api/wrangler.jsonc`), which needs a value only the spike can tell. After editing that file, run `bun run build` in this repository, then `bunx crow deploy`: deploy uploads the built bundle, not the file.
 - One Courier Crow app per Cloudflare account, deployed by one person at a time.
-- The packages are not published to npm; use `bun link` as above.
+- The packages are not published to npm yet; set up from source as above until they are.
+- The token link preselects seven of the ten permissions: Cloudflare documents no link key for Access: Service Tokens, Email Routing Rules and Email Sending. Add those by hand.
+- Doctor reads the Workers plan only when the token has `Account > Billing > Read`.
 
 ## Development
 
 The repository is a Bun workspace:
 
-- `packages/core`: the config (`defineMail`), addresses, message states and the change planner, shared by the others.
+- `packages/core` (`@couriercrow/core`): the config (`defineMail`), addresses, message states and the change planner, shared by the others.
 - `apps/api`: the Cloudflare Worker: receiving, reading, sending, sign-in checks, the admin endpoints for the CLI, D1 and R2 storage.
 - `apps/web`: the React web app.
 - `packages/ui`: shared React components.
-- `packages/cli`: the `crow` command (`plan`, `deploy`, `purge`, `rotate-app-secret`, `set-secret`).
-- `packages/client`: `@couriercrow/client`, the library apps send transactional mail with. No Effect, plain `fetch`.
+- `packages/cli` (`couriercrow`): the `crow` command (`init`, `doctor`, `plan`, `deploy`, `purge`, `rotate-app-secret`, `set-secret`, `credentials show`), with the built app in `bundle/` and `defineMail` re-exported.
+- `packages/client` (`@couriercrow/client`): the library apps send transactional mail and series with. No Effect, plain `fetch`.
 - `examples/shop`: a small app that sends a React Email template with the client. It is type-checked with the rest, not run.
+- `examples/github-action`: a workflow that plans and deploys a config repository.
+- `scripts/`: the check for the old product name, the version script and `pack:check`.
 - `docs/superpowers/specs/`: the design.
+
+Inside the repository the packages read each other's TypeScript sources through a `source` export condition; installed from npm, core and the client are read as built JavaScript and declarations from `dist/`.
 
 Commands, from the repository root:
 
 ```bash
 bun run check   # type check every package
 bun run lint    # oxlint, with type-aware rules
-bun run test    # every package's tests (bun test)
+bun run test    # every package's tests (bun test), and the check for the old product name
 bun run build   # the web app, the Worker and packages/cli/bundle
+bun run pack:check          # pack the three packages, check them, install and use them in an empty project
+bun run version:set 0.2.0   # one version for the three packages (and bun.lock); add a CHANGELOG.md section
+bun run --cwd apps/api schema:snapshot   # after adding a migration on purpose
 ```
+
+Publishing is not automated. Publish with Bun (`bun publish` in `packages/core`, `packages/client` and `packages/cli`, in that order), which writes the real version in place of `workspace:*`; `npm publish` from a package folder would not.
 
 The mail sanitiser has a test that runs in a real Chromium. It is not part of `bun run test`:
 

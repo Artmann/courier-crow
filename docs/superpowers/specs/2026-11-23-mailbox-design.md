@@ -6,7 +6,7 @@ The product got its name, Courier Crow, in slice 5 (see [2026-11-25-first-releas
 
 Email is a recurring hurdle for side projects. Each project needs mailboxes, transactional mail and some outreach, and the usual answer is several paid services (Google Workspace per seat, a transactional provider, a mailbox API). The goal is a TypeScript library, in the style of SST or Alchemy, where one repo declares domains, mailboxes, people, templates and sequences, and a `deploy` command makes it real in the owner's own Cloudflare account for about $5 a month.
 
-This document is the design for the whole product and the scope for the first slice. All four slices are built on `main`, but nothing has run against a real Cloudflare account yet: the spike (Build order, step 0) is still open, and its questions are listed under "Open questions for the Cloudflare spike". Where building changed the design, the text below says what was built, and "Changes made while building" at the end lists each change with its reason.
+This document is the design for the whole product and the scope for the first slice. All five slices are built on `main`, but nothing has run against a real Cloudflare account yet: the spike (Build order, step 0) is still open, and its questions are listed under "Open questions for the Cloudflare spike". Where building changed the design, the text below says what was built, and "Changes made while building" at the end lists each change with its reason.
 
 ## Decisions made with Chris
 
@@ -61,12 +61,13 @@ This document is the design for the whole product and the scope for the first sl
 
 ## Slices
 
-All four slices are built and tested locally and in CI. None has run against a real Cloudflare account yet.
+All five slices are built and tested locally and in CI. None has run against a real Cloudflare account yet.
 
 1. **Foundation and mailboxes:** built. Mailboxes on your domains, read and answered in the web app, set up by `crow deploy`. The design is this document.
 2. **Transactional:** built. Apps send mail rendered from their own templates through `@couriercrow/client`, with a log per app. The design is [2026-11-24-transactional-design.md](2026-11-24-transactional-design.md).
 3. **Series:** built. Timed mails to one person through Resend, sent by a Cron Trigger every 5 minutes, with unsubscribe. The design is [2026-11-24-series-design.md](2026-11-24-series-design.md).
 4. **Outreach helpers:** built. Saved snippets and a contact list with a status and a note per person, worked out from the stored mail. The design is [2026-11-24-outreach-design.md](2026-11-24-outreach-design.md).
+5. **Ready for other developers (Courier Crow):** built. The product's name, publishable packages (`couriercrow`, `@couriercrow/client`, `@couriercrow/core`; not published yet), `crow init`, `crow doctor`, frozen migrations, deploy credentials for CI, and branding. The design is [2026-11-25-first-release-design.md](2026-11-25-first-release-design.md).
 
 Each later slice got its own design pass.
 
@@ -304,7 +305,7 @@ Before step 1, save this design to `docs/superpowers/specs/2026-11-23-mailbox-de
 
 ## Open questions for the Cloudflare spike
 
-Collected while building, from all four designs and the build log. Each is answered on a spare domain before the first real deploy, and the answer goes back into this document. For each: what in the code depends on the answer, and what to change if the answer is "no".
+Collected while building, from all five designs and the build log. Each is answered on a spare domain before the first real deploy, and the answer goes back into this document. For each: what in the code depends on the answer, and what to change if the answer is "no".
 
 ### Receiving
 
@@ -357,6 +358,15 @@ Collected while building, from all four designs and the build log. Each is answe
 
 30. What is the real per-invocation D1 query limit for the scheduled handler (the daily run and the 5-minute series run), the email handler and fetch, on Workers Paid and on Free? Cloudflare's D1 limits page says 1,000 queries per Worker invocation on Workers Paid and 50 on Free, with a `db.batch()` counting as one, while the Workers limits page lists 10,000 subrequests to internal services on Workers Paid and 1,000 on Free. Run a scheduled invocation and an email invocation that each issue 1,100 single statements and see where they fail. Depends: `queriesPerInvocation` (800) in `@couriercrow/core`, the daily slices in `apps/api/src/maintenance/daily-budget.ts`, 40 steps per series run, 200 changes per admin request, 100 stored attachments per received message, and the README's statement that Courier Crow needs Workers Paid. If the limit is higher: raise `queriesPerInvocation` and the bounds worked out from it. If lower: lower them.
 
+### Setup and first release (slice 5)
+
+31. Does the token template link (`dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=…&accountId=*&zoneId=all&name=courier-crow`) open the form with D1, Workers R2 Storage, Workers Scripts, Access: Apps and Policies, Access: Organizations, Identity Providers, and Groups, Workers Routes and DNS chosen, at Edit, for every account and zone? Cloudflare's page documents the keys `d1`, `workers_r2`, `workers_scripts`, `access`, `access_acct`, `workers_routes` and `dns` but describes `access` and `access_acct` only as "Access applications" and "Access organizations", and gives no key for Access: Service Tokens, Email Routing Rules or Email Sending; a user-token link drops unknown keys without a word. Depends: `tokenTemplateUrl` in `packages/cli/src/permissions.ts`. If keys differ or more exist: change the keys there; the list stays printed either way.
+32. What does an account without Zero Trust answer to `GET /accounts/:account/access/organizations`, and does `GET /accounts/:account/access/identity_providers` list One-time PIN once it is added? Depends: the Zero Trust lines of `crow doctor` (`doctor.ts`), which take 404 as "not set up" and zero providers as "no sign-in method". If not: read the answer that does tell.
+33. Does `GET /user/tokens/verify` accept the token people create from the link, and does `GET /accounts/:account/tokens/verify` accept an account-owned token? Depends: `verifyToken` in `cloudflare-live-checks.ts`, the first line of `crow doctor`. If not: verify with the endpoint that does.
+34. What does `GET /accounts/:account/subscriptions` answer for an account on Workers Paid, and is the rate plan id `workers_paid` (Cloudflare's reference does not name it)? It needs Billing Read, which the token does not have by default. Depends: `accountPlan` in `cloudflare-live-checks.ts`: forbidden is "unknown" (a warning), no `workers_paid` subscription is "free" (a failure that stops deploy). If the id differs: change it; if the read is unreliable, make "free" a warning.
+35. Do the reads `crow doctor` makes per permission answer 403 exactly when the permission is missing (D1, R2 and Workers lists, Access apps, service tokens and identity providers, a zone's Workers routes, DNS records, Email Routing rules and sending subdomains), and 404 for Email Routing and sending on a zone that never used them? Depends: `probePermission` in `cloudflare-live-checks.ts`. A read can only show read access, so a token with Read instead of Edit passes doctor and fails at deploy. If an area answers otherwise: change its read.
+36. Does `bun publish` replace `workspace:*` with the version in `bun.lock`, as `bun pm pack` does, and does the published `couriercrow` run with `bunx couriercrow init` from npm? Depends: `scripts/set-version.ts`, which keeps `bun.lock` in step, and the release steps in the README. Only `pack:check` with local tarballs has run.
+
 ## Known gaps
 
 The same list as the README's "Known gaps".
@@ -374,7 +384,8 @@ The same list as the README's "Known gaps".
 - Series: Resend's answers, an Access bypass application on a path, and `wrangler secret put` against the deployed Worker are not checked against the real services yet (questions 27, 17 and 24).
 - SPF, DKIM and DMARC show "Not checked" until `AUTHENTICATION_HOST` is set (question 2).
 - One Courier Crow app per Cloudflare account, deployed by one person at a time.
-- The packages are not published to npm; they are used with `bun link`.
+- The packages are not published to npm yet; until they are, a config folder is set up from source with `bun link` (README, "From source").
+- The token link preselects seven of the ten permissions (question 31), and doctor reads the plan only with Billing Read (question 34).
 
 ## Changes made while building
 

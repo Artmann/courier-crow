@@ -117,3 +117,12 @@ Read-only. Checks, in order, and prints one line per check with a mark, what was
 - Tests for `init` (files written, nothing overwritten, flags and prompts), `doctor` (each check's pass and fail line with the stateful fakes), the migration freeze and snapshot tests, credentials from the environment, the non-interactive rules, branding validation and its use in the web app.
 - A full-text check that the old product name no longer appears in user-facing strings, package names, resource names or docs, while the domain word "mailbox" is untouched.
 - Not verified: anything against real Cloudflare or npm. The token-template link and the Zero Trust sign-in-method read go on the spike list.
+
+## Changes made while building
+
+- The token link carries only the seven permissions whose keys Cloudflare documents, and the list is printed with it: a user-token link drops unknown keys without a word (spike question 31).
+- Doctor reads the plan through the account's subscriptions, which needs Billing Read; without it the plan line is a warning, not a failure (spike question 34).
+- Core and the client ship built JavaScript and declarations; in the repository every tool reads the sources through a `source` export condition, because `bun pm pack` ignores `publishConfig`. `bun run version:set` also updates `bun.lock`, because `bun pm pack` takes the version of a workspace dependency from there.
+- `deploy` decides whether the deploy credentials can be reused before it creates anything, so a run without a terminal changes nothing when it must stop.
+- The branding is part of the app version deploy compares, so a change to it alone deploys the Worker again.
+- The next steps say `bunx crow …`: after `bun install` the command is in `node_modules/.bin`, not on the PATH.
