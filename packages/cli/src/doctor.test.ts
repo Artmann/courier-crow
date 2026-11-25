@@ -39,7 +39,18 @@ async function lines(
   return checks.map(formatCheck)
 }
 
-const allPermissions = requiredPermissions.map((permission) => `✓ ${permission}`)
+const reached = (area: string) =>
+  `✓ The token can reach ${area} (doctor cannot tell Read from Edit; deploy needs Edit)`
+
+const allPermissions = requiredPermissions.map((permission) =>
+  reached(permission.replace(/ > Edit$/, ''))
+)
+
+test('a permission line says doctor cannot tell Read from Edit', async () => {
+  expect((await lines())[1]).toEqual(
+    '✓ The token can reach Account > D1 (doctor cannot tell Read from Edit; deploy needs Edit)'
+  )
+})
 
 const passing = [
   '✓ Cloudflare accepts the API token',
@@ -82,15 +93,15 @@ test('names each missing permission and what to do', async () => {
   const result = await lines({ forbiddenAreas: ['accessServiceTokens', 'emailSending'] })
 
   expect(result.slice(1, 11)).toEqual([
-    '✓ Account > D1 > Edit',
-    '✓ Account > Workers R2 Storage > Edit',
-    '✓ Account > Workers Scripts > Edit',
-    '✓ Account > Access: Apps and Policies > Edit',
+    reached('Account > D1'),
+    reached('Account > Workers R2 Storage'),
+    reached('Account > Workers Scripts'),
+    reached('Account > Access: Apps and Policies'),
     '✗ Account > Access: Service Tokens > Edit is missing. Edit the token under My Profile > API Tokens and add it.',
-    '✓ Account > Access: Organizations, Identity Providers, and Groups > Edit',
-    '✓ Zone > Workers Routes > Edit',
-    '✓ Zone > DNS > Edit',
-    '✓ Zone > Email Routing Rules > Edit',
+    reached('Account > Access: Organizations, Identity Providers, and Groups'),
+    reached('Zone > Workers Routes'),
+    reached('Zone > DNS'),
+    reached('Zone > Email Routing Rules'),
     '✗ Zone > Email Sending > Edit is missing for acme.dev. Edit the token under My Profile > API Tokens: add the permission, and include acme.dev under Zone Resources.'
   ])
 })

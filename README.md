@@ -46,7 +46,9 @@ These steps follow Cloudflare's documentation; we have not yet checked them agai
 
 ### Create the API token
 
-`crow init` and `crow doctor` print a link that opens Cloudflare's "create token" page with most of the permissions below already chosen. Cloudflare documents a key for seven of the ten; add the others by hand, and check the form against this list either way.
+`crow init` and `crow doctor` print a link that opens Cloudflare's "create token" page with most of the permissions below already chosen. The link preselects seven permissions. Add these three by hand before creating the token: Access: Service Tokens (Edit), Email Routing Rules (Edit), Email Sending (Edit). Cloudflare documents no link key for those three. Check the form against this list either way.
+
+Doctor reads one thing in each area to see that the token reaches it. A read works with Read as well as with Edit, so doctor cannot tell them apart: its lines say `can reach <area> (doctor cannot tell Read from Edit; deploy needs Edit)`. Make sure every permission is Edit.
 
 1. In the Cloudflare dashboard, open My Profile > API Tokens and choose Create Token (or open the link).
 2. Choose Create Custom Token. Give it a name such as `courier-crow`.
@@ -645,7 +647,8 @@ When a mailbox has written to 20 or more new addresses today (UTC), compose show
 - SPF, DKIM and DMARC show "Not checked" until `AUTHENTICATION_HOST` is set in the Worker config (`apps/api/wrangler.jsonc`), which needs a value only the spike can tell. After editing that file, run `bun run build` in this repository, then `bunx couriercrow deploy`: deploy uploads the built bundle, not the file.
 - One Courier Crow app per Cloudflare account, deployed by one person at a time.
 - The packages are not published to npm yet; set up from source as above until they are.
-- The token link preselects seven of the ten permissions: Cloudflare documents no link key for Access: Service Tokens, Email Routing Rules and Email Sending. Add those by hand.
+- The token link preselects seven of the ten permissions: Cloudflare documents no link key for Access: Service Tokens, Email Routing Rules and Email Sending. Add those by hand. The link also cannot preset your one account: Cloudflare documents only "all accounts" for it.
+- Doctor cannot tell a permission at Read from one at Edit. Deploy needs Edit and fails later on a Read permission.
 - Doctor reads the Workers plan only when the token has `Account > Billing > Read`, and it can only confirm Workers Paid: any other answer is a `?` line.
 
 ## Development

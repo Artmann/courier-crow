@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 
 import { expect, test } from 'bun:test'
 
-import { requiredPermissions, tokenSteps, tokenTemplateUrl } from './permissions'
+import { linkCoverage, requiredPermissions, tokenSteps, tokenTemplateUrl } from './permissions'
 
 // Cloudflare's token template link: the documented short keys, type edit,
 // every account and zone, the name courier-crow.
@@ -16,14 +16,21 @@ test('the token link preselects the permissions that have a documented key', () 
   )
 })
 
-test('the token steps give the link and still list every permission', () => {
+test('the token steps give the link, name what it cannot carry, and still list every permission', () => {
   expect(tokenSteps).toEqual([
-    'Create a Cloudflare API token. This link opens the form with most of the permissions chosen:',
+    'Create a Cloudflare API token with this link:',
     tokenTemplateUrl,
-    'Check the form against this list and add what it is missing:',
+    'The link preselects seven permissions. Add these three by hand before creating the token: Access: Service Tokens (Edit), Email Routing Rules (Edit), Email Sending (Edit).',
+    'The token needs all ten:',
     ...requiredPermissions.map((permission) => `- ${permission}`),
     'Include your account under Account Resources, and the zones of your domains and of the app hostname (or all zones) under Zone Resources.'
   ])
+})
+
+test('the README says what the link cannot carry, in the same words', async () => {
+  const readme = await Bun.file(resolve(import.meta.dir, '..', '..', '..', 'README.md')).text()
+
+  expect(readme.includes(linkCoverage)).toEqual(true)
 })
 
 // The README lists the token permissions for people to copy. This list is

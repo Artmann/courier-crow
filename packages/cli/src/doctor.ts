@@ -5,7 +5,7 @@ import { Cloudflare, CloudflareError } from './cloudflare/cloudflare-client'
 import type { Zone } from './cloudflare/cloudflare-client'
 import { existingSetupMessage, hasExistingSetup } from './cloudflare/cloudflare-state'
 import { MailboxApi } from './mailbox-api'
-import { permissions, tokenSteps } from './permissions'
+import { needsEdit, permissionArea, permissions, tokenSteps } from './permissions'
 import { printable } from './printable'
 import { bunVersionProblem } from './runtime'
 
@@ -172,8 +172,16 @@ function permissionChecks(probeZone: ProbeZone) {
 
       const probed = yield* cloudflare.probePermission(permission.area, zone).pipe(Effect.result)
 
+      // A read answers the same for Read and Edit, so a pass says only that
+      // the token reaches the area.
       if (probed._tag === 'Success') {
-        checks.push(pass(permission.name))
+        checks.push(
+          pass(
+            needsEdit(permission)
+              ? `The token can reach ${permissionArea(permission)} (doctor cannot tell Read from Edit; deploy needs Edit)`
+              : `The token can reach ${permissionArea(permission)}`
+          )
+        )
       } else if (probed.failure.kind !== 'forbidden') {
         checks.push(couldNotCheck(permission.name, probed.failure))
       } else if (permission.scope === 'zone' && zone !== undefined) {
