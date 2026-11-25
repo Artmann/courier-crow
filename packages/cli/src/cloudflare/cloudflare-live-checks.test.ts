@@ -172,15 +172,18 @@ test('a plan read that is forbidden or not understood fails with its kind', asyn
   expect(failures.map((error) => error.kind)).toEqual(['forbidden', 'other'])
 })
 
-test('counts the identity providers', async () => {
+test('lists the types of the identity providers', async () => {
   expect(
     await use(
       cloudflareWith({
-        'GET /accounts/acct/access/identity_providers': ok([{ id: 'a', type: 'onetimepin' }])
+        'GET /accounts/acct/access/identity_providers': ok([
+          { id: 'a', type: 'onetimepin' },
+          { id: 'b', type: 'github' }
+        ])
       }),
-      (cloudflare) => cloudflare.identityProviderCount()
+      (cloudflare) => cloudflare.identityProviderTypes()
     )
-  ).toEqual(1)
+  ).toEqual(['onetimepin', 'github'])
 })
 
 test('finds a zone by its exact name', async () => {

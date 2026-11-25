@@ -333,23 +333,34 @@ function zeroTrustChecks() {
       ]
     }
 
-    const providers = yield* cloudflare.identityProviderCount().pipe(Effect.result)
+    const providers = yield* cloudflare.identityProviderTypes().pipe(Effect.result)
 
-    return [
-      pass(`Zero Trust is set up (${printable(team.success)})`),
-      providers._tag === 'Failure'
-        ? couldNotCheck('the sign-in methods of Zero Trust', providers.failure)
-        : providers.success === 0
-          ? fail(
-              `No sign-in method is set up in Zero Trust, so nobody could sign in to the app. Open ${zeroTrustLink} and add One-time PIN.`
-            )
-          : pass(
-              providers.success === 1
-                ? 'Zero Trust has a sign-in method'
-                : `Zero Trust has ${providers.success} sign-in methods`
-            )
-    ]
+    return [pass(`Zero Trust is set up (${printable(team.success)})`), signInCheck(providers)]
   })
+}
+
+const addOneTimePin = 'Zero Trust > Integrations > Identity providers > Add new > One-time PIN'
+
+// Cloudflare's docs: a new organization signs in members of the Cloudflare
+// account through the Cloudflare identity provider, and nobody else. They do
+// not say whether the list of identity providers shows it, so an empty list
+// is unknown, not a failure. Everyone else needs One-time PIN.
+function signInCheck(providers: Result.Result<readonly string[], CloudflareError>): Check {
+  if (Result.isFailure(providers)) {
+    return couldNotCheck('the sign-in methods of Zero Trust', providers.failure)
+  }
+
+  if (providers.success.includes('onetimepin')) {
+    return pass('Zero Trust has One-time PIN, so people outside your Cloudflare account can sign in')
+  }
+
+  return providers.success.length === 0
+    ? unknown(
+        `Zero Trust lists no sign-in method. A new organization signs in members of your Cloudflare account through Cloudflare, which may not be listed. For anyone else, add One-time PIN under ${addOneTimePin}.`
+      )
+    : warn(
+        `Zero Trust has no One-time PIN. Only people its other sign-in methods know can sign in. For anyone else, add it under ${addOneTimePin}.`
+      )
 }
 
 function domainChecks(config: MailConfig) {

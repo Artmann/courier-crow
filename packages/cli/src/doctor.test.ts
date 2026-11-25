@@ -69,7 +69,7 @@ const passing = [
   ...allPermissions,
   '✓ The account is on Workers Paid',
   '✓ Zero Trust is set up (acme.cloudflareaccess.com)',
-  '✓ Zero Trust has a sign-in method',
+  '✓ Zero Trust has One-time PIN, so people outside your Cloudflare account can sign in',
   '✓ acme.dev is a zone in this account',
   '✓ mail.acme.dev is under acme.dev, a zone in this account'
 ]
@@ -225,7 +225,7 @@ test('Zero Trust, its sign-in methods and a domain that cannot be read are unkno
   expect(
     [
       ...(await lines({ failures: { accessTeamDomain: serverError } })).slice(12, 13),
-      ...(await lines({ failures: { identityProviderCount: serverError } })).slice(13, 14),
+      ...(await lines({ failures: { identityProviderTypes: serverError } })).slice(13, 14),
       ...(await lines({ failures: { domainSetup: serverError } })).slice(14, 15)
     ]
   ).toEqual([
@@ -246,13 +246,25 @@ test('the running app that cannot be read is unknown', async () => {
   ).toEqual('? Could not read the version of the app at mail.acme.dev: The app did not answer.')
 })
 
-test('Zero Trust that is not set up, and one without a sign-in method', async () => {
+test('Zero Trust that is not set up', async () => {
   expect((await lines({ accessOrganization: false })).slice(12, 13)).toEqual([
     '✗ Cloudflare Zero Trust is not set up for this account. Open https://one.dash.cloudflare.com/, choose a team name (the free plan is enough), then run bunx couriercrow doctor again.'
   ])
-  expect((await lines({ identityProviders: 0 })).slice(12, 14)).toEqual([
-    '✓ Zero Trust is set up (acme.cloudflareaccess.com)',
-    '✗ No sign-in method is set up in Zero Trust, so nobody could sign in to the app. Open https://one.dash.cloudflare.com/ and add One-time PIN.'
+})
+
+// A new organization signs in members of the Cloudflare account through the
+// Cloudflare identity provider; everyone else needs One-time PIN.
+test('the sign-in methods: One-time PIN, others without it, and none listed', async () => {
+  expect(
+    await Promise.all(
+      [['onetimepin', 'github'], ['github'], []].map(
+        async (identityProviders) => (await lines({ identityProviders }))[13]
+      )
+    )
+  ).toEqual([
+    '✓ Zero Trust has One-time PIN, so people outside your Cloudflare account can sign in',
+    '! Zero Trust has no One-time PIN. Only people its other sign-in methods know can sign in. For anyone else, add it under Zero Trust > Integrations > Identity providers > Add new > One-time PIN.',
+    '? Zero Trust lists no sign-in method. A new organization signs in members of your Cloudflare account through Cloudflare, which may not be listed. For anyone else, add One-time PIN under Zero Trust > Integrations > Identity providers > Add new > One-time PIN.'
   ])
 })
 

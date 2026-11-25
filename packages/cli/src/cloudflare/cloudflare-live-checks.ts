@@ -14,6 +14,7 @@ const subscription = Schema.Struct({
   state: Schema.optional(Schema.String)
 })
 const zoneItem = Schema.Struct({ id: Schema.String })
+const identityProvider = Schema.Struct({ type: Schema.String })
 
 // The rate plan of Workers Paid in the account's subscriptions. Not in
 // Cloudflare's API reference; it is on the spike list.
@@ -68,7 +69,7 @@ export function checkMethods(
 ): Pick<
   CloudflareShape,
   | 'accountPlan'
-  | 'identityProviderCount'
+  | 'identityProviderTypes'
   | 'probePermission'
   | 'verifyToken'
   | 'zoneIdOf'
@@ -93,11 +94,11 @@ export function checkMethods(
       ),
 
     // GET /accounts/:account/access/identity_providers
-    identityProviderCount: () =>
+    identityProviderTypes: () =>
       api
-        .getAll(`${api.account}/access/identity_providers`, Schema.Unknown, 'identity providers')
+        .getAll(`${api.account}/access/identity_providers`, identityProvider, 'identity providers')
         .pipe(
-          Effect.map((providers) => providers.length),
+          Effect.map((providers) => providers.map((provider) => provider.type)),
           Effect.mapError(accountNotFound)
         ),
 

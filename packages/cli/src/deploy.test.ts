@@ -133,9 +133,12 @@ test('shows the plan before it changes anything', async () => {
   expect(lines.at(-1)).toEqual('Deploy finished.')
 })
 
+const zeroTrustMissing =
+  '✗ Cloudflare Zero Trust is not set up for this account. Open https://one.dash.cloudflare.com/, choose a team name (the free plan is enough), then run bunx couriercrow doctor again.'
+
 test('stops with the lines of crow doctor before any change when a check fails', async () => {
   const { calls, run } = setup({
-    cloudflare: { forbiddenAreas: ['databases'], identityProviders: 0 }
+    cloudflare: { accessOrganization: false, forbiddenAreas: ['databases'] }
   })
   const error = await Effect.runPromise(Effect.flip(run()))
 
@@ -143,7 +146,7 @@ test('stops with the lines of crow doctor before any change when a check fails',
     new DeployBlocked({
       message: [
         '✗ Account > D1 > Edit is missing. Edit the token under My Profile > API Tokens and add it.',
-        '✗ No sign-in method is set up in Zero Trust, so nobody could sign in to the app. Open https://one.dash.cloudflare.com/ and add One-time PIN.',
+        zeroTrustMissing,
         // The fix of the first line is the token: the steps doctor prints.
         '',
         ...tokenSteps
@@ -157,13 +160,10 @@ test('stops with the lines of crow doctor before any change when a check fails',
 })
 
 test('a failed check whose fix is not the token stops without the token steps', async () => {
-  const { run } = setup({ cloudflare: { identityProviders: 0 } })
+  const { run } = setup({ cloudflare: { accessOrganization: false } })
 
   expect(await Effect.runPromise(Effect.flip(run()))).toEqual(
-    new DeployBlocked({
-      message:
-        '✗ No sign-in method is set up in Zero Trust, so nobody could sign in to the app. Open https://one.dash.cloudflare.com/ and add One-time PIN.'
-    })
+    new DeployBlocked({ message: zeroTrustMissing })
   )
 })
 
@@ -180,9 +180,7 @@ test('a check that cannot tell is a warning and does not stop deploy', async () 
 })
 
 test('--skip-checks skips the checks and says so', async () => {
-  const { calls, run } = setup({
-    cloudflare: { forbiddenAreas: ['databases'], identityProviders: 0 }
-  })
+  const { calls, run } = setup({ cloudflare: { forbiddenAreas: ['databases'] } })
   const result = await Effect.runPromise(run(config, { skipChecks: true }))
 
   expect({ applied: result.applied, warnings: result.warnings }).toEqual({

@@ -42,7 +42,7 @@ You need:
 These steps follow Cloudflare's documentation; we have not yet checked them against a real account.
 
 1. In the Cloudflare dashboard, open Zero Trust. The first time, it asks for a team name and a plan. Choose any team name (it becomes `<team>.cloudflareaccess.com`) and the Free plan, which covers up to 50 people.
-2. A new Zero Trust organization only lets members of your Cloudflare account sign in. For anyone else, such as collaborators, add the One-time PIN login method once: Zero Trust > Integrations > Identity providers > Add new > One-time PIN. Access then mails a code to the address someone enters, and lets them in if that address is listed under `people`.
+2. A new Zero Trust organization only lets members of your Cloudflare account sign in: Cloudflare adds its own identity provider to it, limited to account members. For anyone else, such as collaborators, add the One-time PIN login method once: Zero Trust > Integrations > Identity providers > Add new > One-time PIN. Access then mails a code to the address someone enters, and lets them in if that address is listed under `people`.
 
 ### Create the API token
 
@@ -616,7 +616,7 @@ When a mailbox has written to 20 or more new addresses today (UTC), compose show
 | `Courier Crow needs Bun 1.4.0 or newer. You have <version>. Run bun upgrade.` | Run `bun upgrade`. |
 | `Courier Crow's command line needs Bun. ...` | Install Bun from https://bun.sh and run the command with `bunx`. |
 | `Cloudflare Zero Trust is not set up for this account. ...` | Open the Zero Trust dashboard, choose a team name (the free plan is enough), then run `bunx couriercrow doctor` again. |
-| `No sign-in method is set up in Zero Trust, ...` | Add One-time PIN under Zero Trust > Integrations > Identity providers. |
+| `Zero Trust has no One-time PIN. ...` or `Zero Trust lists no sign-in method. ...` | Members of your Cloudflare account can sign in without it. For anyone else, add One-time PIN under Zero Trust > Integrations > Identity providers > Add new > One-time PIN. |
 | `mail.acme.dev is not under a domain in this Cloudflare account. ...` | Add the domain of the hostname to Cloudflare, or change `app.hostname`. |
 | `Deploy credentials are missing or no longer valid. ...` | A run without a terminal (CI) cannot make deploy credentials. Deploy once from a terminal, then copy the values with `bunx couriercrow credentials show` into your CI secrets. |
 | `App shop needs credentials. Run bunx couriercrow deploy from a terminal to create and see them.` | Run deploy in a terminal; it prints the app's values once. |

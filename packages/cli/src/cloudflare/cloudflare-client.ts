@@ -299,8 +299,9 @@ export interface CloudflareShape {
   foreignMxRecords: (
     zone: Zone
   ) => Effect.Effect<readonly MxRecord[], CloudflareError>
-  // The sign-in methods (identity providers) set up in Zero Trust.
-  identityProviderCount: () => Effect.Effect<number, CloudflareError>
+  // The types of the sign-in methods (identity providers) Zero Trust lists,
+  // for example onetimepin.
+  identityProviderTypes: () => Effect.Effect<readonly string[], CloudflareError>
   // Throws alreadyExists when the sending domain is onboarded already.
   onboardSending: (zone: Zone) => Effect.Effect<void, CloudflareError>
   // The app's own Access applications deploy made, for any hostname: named
@@ -372,8 +373,9 @@ export interface CloudflareFakeOptions {
   forbiddenAreas?: readonly PermissionArea[]
   // Zone areas the token cannot read in one zone, by the zone's name.
   forbiddenZoneAreas?: Readonly<Record<string, readonly PermissionArea[]>>
-  // Sign-in methods set up in Zero Trust. 1 when not given.
-  identityProviders?: number
+  // The types of the sign-in methods Zero Trust lists. One-time PIN when not
+  // given.
+  identityProviders?: readonly string[]
   // False: Cloudflare does not accept the token as active.
   tokenActive?: boolean
   // What an application update sends. The real body when not given; tests
@@ -923,8 +925,13 @@ export function CloudflareFake(
           domainState(zone.domain).mxRecords.map((record) => ({ ...record }))
         ),
 
-      identityProviderCount: () =>
-        call('identityProviderCount', '', () => options.identityProviders ?? 1, accessFailure),
+      identityProviderTypes: () =>
+        call(
+          'identityProviderTypes',
+          '',
+          () => options.identityProviders ?? ['onetimepin'],
+          accessFailure
+        ),
 
       // An application's name is "Courier Crow" unless its fields say
       // otherwise.
