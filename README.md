@@ -108,9 +108,9 @@ Exporting the two variables in your shell works too.
 bunx crow doctor
 ```
 
-Doctor changes nothing. It prints one line per check, `✓` for a pass, `✗` for a problem with what to do about it, `!` for something to look at and `-` for what it could not check yet: Bun, the two variables, `mail.config.ts`, the app bundle, the token, each permission of the token (one harmless read per area), the Workers Paid plan, Zero Trust and a sign-in method, each domain (a zone in this account, mail set up elsewhere), the app's hostname, the version of the deployed app and `RESEND_API_KEY` when an app has series. It exits with 1 when a line is `✗`. Reading the plan needs the permission `Account > Billing > Read`; without it doctor says it could not read the plan and goes on.
+Doctor changes nothing. It prints one line per check, `✓` for a pass, `✗` for a problem it knows about with what to do about it, `?` for something it could not tell (Cloudflare did not answer, or answered in a way doctor does not recognise) with what to check by hand, `!` for something to look at and `-` for what it could not check yet: Bun, the two variables, `mail.config.ts`, the app bundle, the token, each permission of the token (one harmless read per area), the Workers Paid plan, Zero Trust and a sign-in method, each domain (a zone in this account, mail set up elsewhere), the app's hostname, the version of the deployed app and `RESEND_API_KEY` when an app has series. It exits with 1 when a line is `✗`; a `?` line never does. Reading the plan needs the permission `Account > Billing > Read`, and Cloudflare documents no answer that proves an account is on the Free plan, so the plan line is a `✓` or a `?`, never a `✗`.
 
-`crow deploy` runs the same Cloudflare checks first and stops, before it changes anything, with the `✗` lines.
+`crow deploy` runs the same Cloudflare checks first and stops, before it changes anything, with the `✗` lines. It prints the `?` lines as warnings and goes on. `crow deploy --skip-checks` leaves the checks out and says `Skipped the checks. Run crow doctor to see them.`
 
 ### 4. Write mail.config.ts
 
@@ -229,7 +229,7 @@ How long it takes:
 Warnings do not stop the deploy:
 
 - `Sending is not set up for acme.dev yet. Receiving works. ...` Cloudflare did not accept the sending setup through the API. Open the link in the message, finish the step in the dashboard, and run deploy again.
-- `Sending mail needs the Workers Paid plan ($5 a month). ...` Upgrade the account and run deploy again. Until then mail is received, but the daily clean-up and messages with many attachments fail. (When the token may read the plan, deploy stops before any change on the Free plan, like `crow doctor`.)
+- `Sending mail needs the Workers Paid plan ($5 a month). ...` Upgrade the account and run deploy again. Until then mail is received, but the daily clean-up and messages with many attachments fail.
 - `Could not end <email>'s open sessions ...` A person you removed lost access to mail at once, but stays signed in until their session ends.
 
 ### Sign in for the first time
@@ -637,7 +637,7 @@ When a mailbox has written to 20 or more new addresses today (UTC), compose show
 - One Courier Crow app per Cloudflare account, deployed by one person at a time.
 - The packages are not published to npm yet; set up from source as above until they are.
 - The token link preselects seven of the ten permissions: Cloudflare documents no link key for Access: Service Tokens, Email Routing Rules and Email Sending. Add those by hand.
-- Doctor reads the Workers plan only when the token has `Account > Billing > Read`.
+- Doctor reads the Workers plan only when the token has `Account > Billing > Read`, and it can only confirm Workers Paid: any other answer is a `?` line.
 
 ## Development
 

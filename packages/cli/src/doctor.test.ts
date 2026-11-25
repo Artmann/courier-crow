@@ -4,7 +4,7 @@ import { Effect, Layer, Option, Result } from 'effect'
 import { expect, test } from 'bun:test'
 
 import { parseArguments } from './bin'
-import { CloudflareFake } from './cloudflare/cloudflare-client'
+import { CloudflareError, CloudflareFake } from './cloudflare/cloudflare-client'
 import type { CloudflareFakeOptions } from './cloudflare/cloudflare-client'
 import {
   accountChecks,
@@ -16,7 +16,7 @@ import {
   localChecks
 } from './doctor'
 import type { AccountCheckOptions } from './doctor'
-import { MailboxApiFake } from './mailbox-api'
+import { MailboxApiError, MailboxApiFake } from './mailbox-api'
 import type { MailboxApiFakeOptions } from './mailbox-api'
 import { requiredPermissions, tokenSteps } from './permissions'
 
@@ -95,13 +95,81 @@ test('names each missing permission and what to do', async () => {
   ])
 })
 
-test('the Workers plan: free fails, unknown warns', async () => {
-  expect((await lines({ accountPlan: 'free' }))[11]).toEqual(
-    "✗ The account is on the Workers Free plan. Courier Crow needs Workers Paid ($5 a month) for sending and for D1's query limits. Upgrade it under Workers & Pages > Plans in the Cloudflare dashboard, then run crow doctor again."
-  )
-  expect((await lines({ accountPlan: 'unknown' }))[11]).toEqual(
-    "! Could not read the account's plan: that needs the permission Account > Billing > Read, which the token does not need otherwise. Courier Crow needs Workers Paid ($5 a month); check the plan under Workers & Pages > Plans in the Cloudflare dashboard."
-  )
+const serverError = new CloudflareError({
+  kind: 'other',
+  message: 'Cloudflare answered with HTTP 500. Try again in a moment.'
+})
+
+test('the Workers plan: an answer it does not recognise, or cannot read, is unknown', async () => {
+  expect(
+    await Promise.all(
+      [
+        { accountPlan: 'unrecognised' as const },
+        {
+          failures: {
+            accountPlan: new CloudflareError({ kind: 'forbidden', message: 'HTTP 403' })
+          }
+        },
+        { failures: { accountPlan: serverError } }
+      ].map(async (options) => (await lines(options))[11])
+    )
+  ).toEqual([
+    '? Could not tell whether this account is on Workers Paid. Courier Crow needs it. Check under Workers & Pages > Plans.',
+    '? Could not tell whether this account is on Workers Paid. Courier Crow needs it. Check under Workers & Pages > Plans. Reading the plan needs Account > Billing > Read, which the token does not need otherwise.',
+    '? Could not tell whether this account is on Workers Paid. Courier Crow needs it. Check under Workers & Pages > Plans. Reading the plan failed: Cloudflare answered with HTTP 500. Try again in a moment.'
+  ])
+})
+
+test('a token check that fails on the way is unknown, and the other checks still run', async () => {
+  expect(await lines({ failures: { verifyToken: serverError } }, { version: Option.some('0.1.0-abc') })).toEqual([
+    '? Could not check the API token: Cloudflare answered with HTTP 500. Try again in a moment.',
+    ...passing.slice(1),
+    '✓ The app at mail.acme.dev runs this version (0.1.0-abc)'
+  ])
+})
+
+test('a permission probe that fails on the way is unknown', async () => {
+  expect((await lines({ failures: { probePermission: serverError } })).slice(1, 3)).toEqual([
+    '? Could not check Account > D1 > Edit: Cloudflare answered with HTTP 500. Try again in a moment.',
+    '? Could not check Account > Workers R2 Storage > Edit: Cloudflare answered with HTTP 500. Try again in a moment.'
+  ])
+})
+
+test('zone lookups that fail on the way are unknown', async () => {
+  const result = await lines({ failures: { zoneIdOf: serverError } })
+
+  expect([...result.slice(7, 11), result[15]]).toEqual([
+    '? Could not check Zone > Workers Routes > Edit: the zone of acme.dev could not be looked up. Cloudflare answered with HTTP 500. Try again in a moment.',
+    '? Could not check Zone > DNS > Edit: the zone of acme.dev could not be looked up. Cloudflare answered with HTTP 500. Try again in a moment.',
+    '? Could not check Zone > Email Routing Rules > Edit: the zone of acme.dev could not be looked up. Cloudflare answered with HTTP 500. Try again in a moment.',
+    '? Could not check Zone > Email Sending > Edit: the zone of acme.dev could not be looked up. Cloudflare answered with HTTP 500. Try again in a moment.',
+    '? Could not check mail.acme.dev: Cloudflare answered with HTTP 500. Try again in a moment.'
+  ])
+})
+
+test('Zero Trust, its sign-in methods and a domain that cannot be read are unknown', async () => {
+  expect(
+    [
+      ...(await lines({ failures: { accessTeamDomain: serverError } })).slice(12, 13),
+      ...(await lines({ failures: { identityProviderCount: serverError } })).slice(13, 14),
+      ...(await lines({ failures: { domainSetup: serverError } })).slice(14, 15)
+    ]
+  ).toEqual([
+    '? Could not check Zero Trust: Cloudflare answered with HTTP 500. Try again in a moment.',
+    '? Could not check the sign-in methods of Zero Trust: Cloudflare answered with HTTP 500. Try again in a moment.',
+    '? Could not check acme.dev: Cloudflare answered with HTTP 500. Try again in a moment.'
+  ])
+})
+
+test('the running app that cannot be read is unknown', async () => {
+  expect(
+    (
+      await lines(
+        {},
+        { versionFailure: new MailboxApiError({ message: 'The app did not answer.' }) }
+      )
+    ).at(-1)
+  ).toEqual('? Could not read the version of the app at mail.acme.dev: The app did not answer.')
 })
 
 test('Zero Trust that is not set up, and one without a sign-in method', async () => {
@@ -230,7 +298,7 @@ test('fails only on a failing line', async () => {
   const checks = await Effect.runPromise(
     accountChecks(config, { appVersion: '0.1.0-abc', forDeploy: false }).pipe(
       Effect.provide(
-        Layer.mergeAll(CloudflareFake({ accountPlan: 'unknown' }), MailboxApiFake({}))
+        Layer.mergeAll(CloudflareFake({ accountPlan: 'unrecognised' }), MailboxApiFake({}))
       )
     )
   )

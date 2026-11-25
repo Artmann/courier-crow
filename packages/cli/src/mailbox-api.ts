@@ -87,6 +87,8 @@ export interface MailboxApiFakeOptions {
   // A function lets a test change the answer while it runs, for example when
   // the app gets deployed.
   version?: Option.Option<string> | (() => Option.Option<string>)
+  // Fails every version call.
+  versionFailure?: MailboxApiError
 }
 
 export interface MailboxApiFakeCalls {
@@ -379,14 +381,18 @@ export function MailboxApiFake(
           })
         }),
       version: () =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
           log('version')
+
+          if (options.versionFailure !== undefined) {
+            return Effect.fail(options.versionFailure)
+          }
 
           const version = options.version
 
-          return typeof version === 'function'
-            ? version()
-            : (version ?? Option.none())
+          return Effect.succeed(
+            typeof version === 'function' ? version() : (version ?? Option.none())
+          )
         })
     })
   )

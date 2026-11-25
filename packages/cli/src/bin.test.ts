@@ -66,17 +66,20 @@ test('parses deploy with its flags', () => {
   expect(parseArguments(['deploy'])).toEqual({
     _tag: 'Deploy',
     configPath: './mail.config.ts',
+    skipChecks: false,
     takeOver: false,
     yes: false
   })
   expect(
-    parseArguments(['deploy', '--yes', '--take-over', '--config', 'a/mail.ts'])
+    parseArguments(['deploy', '--yes', '--take-over', '--skip-checks', '--config', 'a/mail.ts'])
   ).toEqual({
     _tag: 'Deploy',
     configPath: 'a/mail.ts',
+    skipChecks: true,
     takeOver: true,
     yes: true
   })
+  expect(parseArguments(['plan', '--skip-checks'])).toEqual({ _tag: 'Usage', message: usage })
 })
 
 test('parses purge with an address and has no --yes', () => {

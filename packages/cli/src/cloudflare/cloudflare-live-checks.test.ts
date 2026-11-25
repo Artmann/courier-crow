@@ -139,7 +139,7 @@ test('a forbidden probe fails as forbidden', async () => {
   expect(error.kind).toEqual('forbidden')
 })
 
-test('reads the plan from the subscriptions, and unknown when they are forbidden', async () => {
+test('reads Workers Paid from the subscriptions; any other answer is unrecognised', async () => {
   const path = 'GET /accounts/acct/subscriptions'
 
   expect(
@@ -148,12 +148,28 @@ test('reads the plan from the subscriptions, and unknown when they are forbidden
         ok([{ rate_plan: { id: 'workers_paid' }, state: 'Paid' }]),
         ok([{ rate_plan: { id: 'workers_paid' }, state: 'Cancelled' }, { rate_plan: { id: 'free' } }]),
         ok([]),
-        forbidden
+        ok([{ rate_plan: { id: 'free' }, state: 'Paid' }])
       ].map((answer) =>
         use(cloudflareWith({ [path]: answer }), (cloudflare) => cloudflare.accountPlan())
       )
     )
-  ).toEqual(['paid', 'free', 'free', 'unknown'])
+  ).toEqual(['paid', 'unrecognised', 'unrecognised', 'unrecognised'])
+})
+
+test('a plan read that is forbidden or not understood fails with its kind', async () => {
+  const path = 'GET /accounts/acct/subscriptions'
+  const failures = await Promise.all(
+    [forbidden, ok({ not: 'a list' })].map((answer) =>
+      Effect.runPromise(
+        Cloudflare.use((cloudflare) => cloudflare.accountPlan()).pipe(
+          Effect.flip,
+          Effect.provide(cloudflareWith({ [path]: answer }))
+        )
+      )
+    )
+  )
+
+  expect(failures.map((error) => error.kind)).toEqual(['forbidden', 'other'])
 })
 
 test('counts the identity providers', async () => {

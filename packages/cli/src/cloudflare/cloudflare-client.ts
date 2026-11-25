@@ -244,8 +244,8 @@ export interface CloudflareShape {
     CloudflareError
   >
   accessTeamDomain: () => Effect.Effect<string, CloudflareError>
-  // Whether the account is on Workers Paid. unknown: the token may not read
-  // the account's subscriptions.
+  // Whether the account is on Workers Paid. Fails forbidden when the token
+  // may not read the account's subscriptions (that needs Billing Read).
   accountPlan: () => Effect.Effect<AccountPlan, CloudflareError>
   createAccessApplication: (
     hostname: string
@@ -350,7 +350,9 @@ export interface CloudflareShape {
   zoneIdOf: (name: string) => Effect.Effect<Option.Option<string>, CloudflareError>
 }
 
-export type AccountPlan = 'free' | 'paid' | 'unknown'
+// paid: a subscription names Workers Paid. unrecognised: anything else.
+// Cloudflare documents no marker of Workers Free, so no answer proves it.
+export type AccountPlan = 'paid' | 'unrecognised'
 
 export class Cloudflare extends Context.Service<Cloudflare, CloudflareShape>()(
   'Cloudflare'
@@ -364,7 +366,7 @@ export interface CloudflareFakeOptions {
   accessFailure?: CloudflareError
   // False: Zero Trust was never set up, so there is no Access organization.
   accessOrganization?: boolean
-  // paid when not given.
+  // paid when not given. Use `failures` for a plan that cannot be read.
   accountPlan?: AccountPlan
   // Areas the token cannot read (crow doctor's probes answer forbidden).
   forbiddenAreas?: readonly PermissionArea[]

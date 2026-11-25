@@ -152,6 +152,31 @@ test('stops with the lines of crow doctor before any change when a check fails',
   )
 })
 
+test('a check that cannot tell is a warning and does not stop deploy', async () => {
+  const { run } = setup({ cloudflare: { accountPlan: 'unrecognised' } })
+  const result = await Effect.runPromise(run())
+
+  expect({ applied: result.applied, warnings: result.warnings }).toEqual({
+    applied: true,
+    warnings: [
+      '? Could not tell whether this account is on Workers Paid. Courier Crow needs it. Check under Workers & Pages > Plans.'
+    ]
+  })
+})
+
+test('--skip-checks skips the checks and says so', async () => {
+  const { calls, run } = setup({
+    cloudflare: { forbiddenAreas: ['databases'], identityProviders: 0 }
+  })
+  const result = await Effect.runPromise(run(config, { skipChecks: true }))
+
+  expect({ applied: result.applied, warnings: result.warnings }).toEqual({
+    applied: true,
+    warnings: ['Skipped the checks. Run crow doctor to see them.']
+  })
+  expect(calls.slice(0, 1)).toEqual(['version'])
+})
+
 test('does nothing for a blocked plan', async () => {
   const { calls, run } = setup({
     cloudflare: {

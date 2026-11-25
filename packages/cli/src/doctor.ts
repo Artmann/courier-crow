@@ -12,9 +12,11 @@ import { bunVersionProblem } from './runtime'
 // crow doctor: read-only checks, one line each, with what to do when one
 // fails. crow deploy runs the Cloudflare checks first and stops on a failure.
 
-// fail: deploy cannot work until it is fixed. warn: deploy works, but
-// something needs attention. skip: not checked, or nothing to check yet.
-export type CheckMark = 'fail' | 'pass' | 'skip' | 'warn'
+// fail: positively known to be wrong; deploy cannot work until it is fixed.
+// unknown: could not be determined (an HTTP or decode problem, an answer
+// not recognised); never blocks. warn: deploy works, but something needs
+// attention. skip: not checked, or nothing to check yet.
+export type CheckMark = 'fail' | 'pass' | 'skip' | 'unknown' | 'warn'
 
 export interface Check {
   mark: CheckMark
@@ -24,7 +26,13 @@ export interface Check {
   tokenSteps?: true
 }
 
-const symbols: Record<CheckMark, string> = { fail: '✗', pass: '✓', skip: '-', warn: '!' }
+const symbols: Record<CheckMark, string> = {
+  fail: '✗',
+  pass: '✓',
+  skip: '-',
+  unknown: '?',
+  warn: '!'
+}
 
 export function formatCheck(check: Check): string {
   return `${symbols[check.mark]} ${check.text}`
@@ -62,6 +70,7 @@ const fail = (text: string): Check => ({ mark: 'fail', text })
 const tokenFail = (text: string): Check => ({ mark: 'fail', text, tokenSteps: true })
 const warn = (text: string): Check => ({ mark: 'warn', text })
 const skip = (text: string): Check => ({ mark: 'skip', text })
+const unknown = (text: string): Check => ({ mark: 'unknown', text })
 
 export const zeroTrustLink = 'https://one.dash.cloudflare.com/'
 
@@ -97,9 +106,17 @@ export interface AccountCheckOptions {
   forDeploy: boolean
 }
 
-function couldNotCheck(what: string, error: CloudflareError): Check {
-  return fail(`Could not check ${what}: ${printable(error.message)}`)
+// An HTTP or decode problem: the check could not tell.
+function couldNotCheck(what: string, error: { message: string }): Check {
+  return unknown(`Could not check ${what}: ${printable(error.message)}`)
 }
+
+// The zone the zone permissions are probed in: found, none of the config's
+// domains is a zone, or the lookup failed.
+type ProbeZone =
+  | { _tag: 'Found'; zone: Zone }
+  | { _tag: 'None' }
+  | { _tag: 'Unreadable'; domain: Zone['domain']; error: CloudflareError }
 
 // The zone of the first domain in the config, for the zone permissions.
 function firstZone(config: MailConfig | undefined) {
@@ -109,24 +126,40 @@ function firstZone(config: MailConfig | undefined) {
     const domain = (Object.keys(config?.domains ?? {}) as Zone['domain'][])[0]
 
     if (domain === undefined || config === undefined) {
-      return undefined
+      const none: ProbeZone = { _tag: 'None' }
+
+      return none
     }
 
-    const id = yield* cloudflare
-      .zoneIdOf(domain)
-      .pipe(Effect.catch(() => Effect.succeed(Option.none<string>())))
-    const zone: Zone | undefined = Option.isSome(id) ? { domain, id: id.value } : undefined
+    const id = yield* cloudflare.zoneIdOf(domain).pipe(Effect.result)
+    const zone: ProbeZone =
+      id._tag === 'Failure'
+        ? { _tag: 'Unreadable', domain, error: id.failure }
+        : Option.isSome(id.success)
+          ? { _tag: 'Found', zone: { domain, id: id.success.value } }
+          : { _tag: 'None' }
 
     return zone
   })
 }
 
-function permissionChecks(zone: Zone | undefined) {
+function permissionChecks(probeZone: ProbeZone) {
   return Effect.gen(function* () {
     const cloudflare = yield* Cloudflare
     const checks: Check[] = []
+    const zone = probeZone._tag === 'Found' ? probeZone.zone : undefined
 
     for (const permission of permissions) {
+      if (permission.scope === 'zone' && probeZone._tag === 'Unreadable') {
+        checks.push(
+          unknown(
+            `Could not check ${permission.name}: the zone of ${probeZone.domain} could not be looked up. ${printable(probeZone.error.message)}`
+          )
+        )
+
+        continue
+      }
+
       if (permission.scope === 'zone' && zone === undefined) {
         checks.push(
           skip(
@@ -162,26 +195,26 @@ function permissionChecks(zone: Zone | undefined) {
   })
 }
 
+export const planUnknownMessage =
+  'Could not tell whether this account is on Workers Paid. Courier Crow needs it. Check under Workers & Pages > Plans.'
+
+// Passes on Workers Paid. Cloudflare documents no marker of Workers Free, so
+// every other answer is unknown, never a failure.
 function planCheck() {
   return Effect.gen(function* () {
     const plan = yield* (yield* Cloudflare).accountPlan().pipe(Effect.result)
 
-    if (plan._tag === 'Failure') {
-      return couldNotCheck("the account's plan", plan.failure)
+    if (plan._tag === 'Success') {
+      return plan.success === 'paid'
+        ? pass('The account is on Workers Paid')
+        : unknown(planUnknownMessage)
     }
 
-    switch (plan.success) {
-      case 'paid':
-        return pass('The account is on Workers Paid')
-      case 'free':
-        return fail(
-          "The account is on the Workers Free plan. Courier Crow needs Workers Paid ($5 a month) for sending and for D1's query limits. Upgrade it under Workers & Pages > Plans in the Cloudflare dashboard, then run crow doctor again."
-        )
-      case 'unknown':
-        return warn(
-          "Could not read the account's plan: that needs the permission Account > Billing > Read, which the token does not need otherwise. Courier Crow needs Workers Paid ($5 a month); check the plan under Workers & Pages > Plans in the Cloudflare dashboard."
-        )
-    }
+    return unknown(
+      plan.failure.kind === 'forbidden'
+        ? `${planUnknownMessage} Reading the plan needs Account > Billing > Read, which the token does not need otherwise.`
+        : `${planUnknownMessage} Reading the plan failed: ${printable(plan.failure.message)}`
+    )
   })
 }
 
@@ -281,7 +314,9 @@ function appChecks(config: MailConfig, appVersion: string | undefined) {
     const running = yield* api.version().pipe(Effect.result)
 
     if (running._tag === 'Failure') {
-      checks.push(warn(`Could not read the version of the app at ${hostname}: ${running.failure.message}`))
+      checks.push(
+        unknown(`Could not read the version of the app at ${hostname}: ${running.failure.message}`)
+      )
     } else if (Option.isNone(running.success)) {
       checks.push(skip('The app is not deployed yet. crow deploy deploys it.'))
     } else if (appVersion !== undefined && running.success.value === appVersion) {
@@ -300,7 +335,7 @@ function appChecks(config: MailConfig, appVersion: string | undefined) {
       const key = yield* api.hasSeriesProviderKey().pipe(Effect.result)
 
       if (key._tag === 'Failure') {
-        checks.push(warn(`Could not check RESEND_API_KEY: ${key.failure.message}`))
+        checks.push(unknown(`Could not check RESEND_API_KEY: ${key.failure.message}`))
       } else if (Option.isSome(key.success) && key.success.value) {
         checks.push(pass('RESEND_API_KEY is set'))
       } else {
@@ -324,14 +359,9 @@ export function accountChecks(config: MailConfig | undefined, options: AccountCh
     const cloudflare = yield* Cloudflare
     const token = yield* cloudflare.verifyToken().pipe(Effect.result)
 
-    if (token._tag === 'Failure') {
-      return [
-        couldNotCheck('the API token', token.failure),
-        skip('The other Cloudflare checks need a token Cloudflare accepts.')
-      ]
-    }
-
-    if (!token.success) {
+    // A token check that failed on the way says nothing about the token: the
+    // other checks still run and tell for themselves.
+    if (token._tag === 'Success' && !token.success) {
       return [
         tokenFail(
           'Cloudflare rejected the API token. Create a new one with the steps below and put it in CLOUDFLARE_API_TOKEN.'
@@ -340,7 +370,11 @@ export function accountChecks(config: MailConfig | undefined, options: AccountCh
       ]
     }
 
-    const checks: Check[] = [pass('Cloudflare accepts the API token')]
+    const checks: Check[] = [
+      token._tag === 'Failure'
+        ? couldNotCheck('the API token', token.failure)
+        : pass('Cloudflare accepts the API token')
+    ]
 
     checks.push(...(yield* permissionChecks(yield* firstZone(config))))
     checks.push(yield* planCheck())

@@ -78,7 +78,8 @@ export function checkMethods(
 
   return {
     // GET /accounts/:account/subscriptions. Needs Billing Read, which the
-    // token does not have to have: forbidden is unknown.
+    // token does not have to have; forbidden passes through. The documented
+    // rate plan ids are zone plans, so nothing here proves Workers Free.
     accountPlan: () =>
       api.get(`${api.account}/subscriptions`, Schema.Array(subscription)).pipe(
         Effect.map((page) =>
@@ -86,13 +87,9 @@ export function checkMethods(
             (item) => item.rate_plan?.id === workersPaidPlan && item.state !== 'Cancelled'
           )
             ? ('paid' as const)
-            : ('free' as const)
+            : ('unrecognised' as const)
         ),
-        Effect.catch((error) =>
-          error.kind === 'forbidden'
-            ? Effect.succeed('unknown' as const)
-            : Effect.fail(accountNotFound(error))
-        )
+        Effect.mapError(accountNotFound)
       ),
 
     // GET /accounts/:account/access/identity_providers

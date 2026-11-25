@@ -51,7 +51,9 @@ Commands:
   doctor                       Check the token, its permissions, the plan, Zero Trust and the
                                domains. Nothing is changed.
   plan [--take-over]           Show what deploy would change. Nothing is changed.
-  deploy [--take-over] [--yes] Apply the changes. --yes skips the question.
+  deploy [--take-over] [--yes] [--skip-checks]
+                               Apply the changes. --yes skips the question. --skip-checks
+                               skips the checks of doctor that deploy runs first.
   purge <address>              Delete an archived mailbox and all its mail for good.
   rotate-app-secret <name>     Give an app a new secret. The old one stops working at once.
   set-secret RESEND_API_KEY    Store the Resend key in the app. Asks for it, or reads it from stdin.
@@ -73,7 +75,7 @@ export const setSecretNeedsName =
 
 export type Command =
   | { _tag: 'CredentialsShow'; configPath: string }
-  | { _tag: 'Deploy'; configPath: string; takeOver: boolean; yes: boolean }
+  | { _tag: 'Deploy'; configPath: string; skipChecks: boolean; takeOver: boolean; yes: boolean }
   | { _tag: 'Doctor'; configPath: string }
   | { _tag: 'Init'; flags: InitFlags }
   | { _tag: 'Plan'; configPath: string; takeOver: boolean }
@@ -181,6 +183,7 @@ export function parseArguments(argv: readonly string[]): Command {
   const takesName =
     command === 'purge' || command === 'rotate-app-secret' || command === 'set-secret'
   let configPath = defaultConfigPath
+  let skipChecks = false
   let takeOver = false
   let yes = false
   const positional: string[] = []
@@ -192,6 +195,8 @@ export function parseArguments(argv: readonly string[]): Command {
       takeOver = true
     } else if (argument === '--yes' && command === 'deploy') {
       yes = true
+    } else if (argument === '--skip-checks' && command === 'deploy') {
+      skipChecks = true
     } else if (argument === '--config') {
       const value = rest[index + 1]
 
@@ -217,7 +222,7 @@ export function parseArguments(argv: readonly string[]): Command {
   }
 
   if (command === 'deploy') {
-    return { _tag: 'Deploy', configPath, takeOver, yes }
+    return { _tag: 'Deploy', configPath, skipChecks, takeOver, yes }
   }
 
   if (command === 'rotate-app-secret') {
@@ -308,6 +313,7 @@ function runDeploy(command: Extract<Command, { _tag: 'Deploy' }>) {
       bundleDirectory,
       directory,
       environment: process.env,
+      skipChecks: command.skipChecks,
       takeOver: command.takeOver,
       yes: command.yes
     }).pipe(

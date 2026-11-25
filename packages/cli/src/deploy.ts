@@ -55,6 +55,8 @@ export const needsYesMessage =
 
 export const nothingChangedMessage = 'Nothing was changed.'
 
+export const skippedChecksMessage = 'Skipped the checks. Run crow doctor to see them.'
+
 export function seriesKeyMissingMessage(app: string): string {
   return `Series for ${app} will not send until you run crow set-secret RESEND_API_KEY.`
 }
@@ -80,6 +82,8 @@ export interface DeployOptions {
   // The variables of the run. COURIER_CROW_DEPLOY_CLIENT_ID and _SECRET win
   // over the credentials file. None when not given.
   environment?: Readonly<Record<string, string | undefined>>
+  // Leaves out the checks of crow doctor that run first.
+  skipChecks?: boolean
   takeOver: boolean
   // Skips the question before anything is applied.
   yes: boolean
@@ -242,17 +246,34 @@ export function deploy(
     // print or keep.
     const interactive = terminal.stdinIsTerminal && terminal.stdoutIsTerminal
 
-    // The checks of crow doctor first: when one fails, nothing is changed and
-    // deploy stops with the same lines.
-    const checks = yield* accountChecks(config, { appVersion: undefined, forDeploy: true })
-
-    if (hasFailed(checks)) {
-      return yield* new DeployBlocked({
-        message: checks
-          .filter((check) => check.mark === 'fail')
-          .map(formatCheck)
-          .join('\n')
+    // A warning is printed when it happens, so a later failure cannot lose
+    // it. The result carries them too.
+    const warn = (text: string) =>
+      Effect.gen(function* () {
+        warnings.push(text)
+        yield* terminal.warn(text)
       })
+
+    // The checks of crow doctor first: when one fails, nothing is changed and
+    // deploy stops with the same lines. A check that could not tell is a
+    // warning. --skip-checks leaves them all out.
+    if (options.skipChecks === true) {
+      yield* warn(skippedChecksMessage)
+    } else {
+      const checks = yield* accountChecks(config, { appVersion: undefined, forDeploy: true })
+
+      if (hasFailed(checks)) {
+        return yield* new DeployBlocked({
+          message: checks
+            .filter((check) => check.mark === 'fail')
+            .map(formatCheck)
+            .join('\n')
+        })
+      }
+
+      for (const check of checks.filter((candidate) => candidate.mark === 'unknown')) {
+        yield* warn(formatCheck(check))
+      }
     }
 
     // The question needs a person: stdin and stdout are terminals.
@@ -269,14 +290,6 @@ export function deploy(
 
       return answer.trim().toLowerCase() === 'yes'
     })
-
-    // A warning is printed when it happens, so a later failure cannot lose
-    // it. The result carries them too.
-    const warn = (text: string) =>
-      Effect.gen(function* () {
-        warnings.push(text)
-        yield* terminal.warn(text)
-      })
 
     // Series need RESEND_API_KEY in the Worker. Deploy cannot set it, so it
     // says so for every app that has series while the key is missing.
