@@ -67,7 +67,13 @@ test('the changelog has a section for the current version', async () => {
   const [version] = Object.values(await readVersions(root))
   const changelog = await readFile(join(root, 'CHANGELOG.md'), 'utf8')
 
-  expect(changelog.split('\n').some((line) => line.startsWith(`## ${version ?? ''}`))).toEqual(true)
+  // Hand-written sections start with "## 0.1.0", the ones Release Please
+  // writes with "## [0.2.0](link)".
+  const headings = [`## ${version ?? ''}`, `## [${version ?? ''}]`]
+
+  expect(
+    changelog.split('\n').some((line) => headings.some((heading) => line.startsWith(heading)))
+  ).toEqual(true)
 })
 
 test('sets the version of every published package and keeps the rest of the manifest', async () => {

@@ -1,6 +1,6 @@
 # Changelog
 
-The packages `couriercrow`, `@couriercrow/client` and `@couriercrow/core` share one version. `bun run version:set <version>` sets it in all three; add a section here for every version.
+The packages `couriercrow`, `@couriercrow/client` and `@couriercrow/core` share one version. Release Please sets it in all three and writes the section for each version here.
 
 ## 0.1.0 (not published yet)
 

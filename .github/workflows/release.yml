@@ -1,0 +1,108 @@
+name: Release
+
+# Release Please keeps a release pull request open with the next version and
+# its changelog. Merging that pull request tags the release and publishes the
+# three packages to npm.
+#
+# Publishing uses npm trusted publishing: npm trusts this file by its name,
+# release.yml, so there is no npm token. Renaming the file breaks publishing
+# until the trusted publisher of each package on npmjs.com names the new file.
+
+on:
+  push:
+    branches:
+      - main
+  # Publishes the version that is on main now. Packages that already have
+  # that version on npm are skipped, so a failed release can be run again.
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release-please:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+    steps:
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: release
+
+      # Release Please sets the version in the manifests. bun.lock holds the
+      # version of each workspace package too, and bun pm pack writes that one
+      # in place of workspace:*, so the release pull request gets it as well.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.release.outputs.pr
+        with:
+          ref: ${{ fromJSON(steps.release.outputs.pr).headBranchName }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: steps.release.outputs.pr
+        with:
+          bun-version-file: package.json
+      - name: Set the version in bun.lock
+        if: steps.release.outputs.pr
+        run: |
+          bun scripts/set-version.ts "$(jq -r .version package.json)"
+
+          if git diff --quiet; then
+            echo "bun.lock already has the version."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --all --message "chore(release): set the version in bun.lock"
+          git push
+
+  publish:
+    needs: release-please
+    # always() lets a manual run publish although release-please is skipped.
+    if: always() && (github.event_name == 'workflow_dispatch' || needs.release-please.outputs.release_created == 'true')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # npm trusted publishing signs in with this token.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install --global npm@latest
+      - run: bun install --frozen-lockfile
+      - run: bun run release:check
+
+      # Bun packs, because it writes the real version in place of workspace:*.
+      # npm publishes the packed file, because bun publish cannot sign in with
+      # trusted publishing. Core goes first: the other two depend on it.
+      - name: Publish
+        run: |
+          mkdir -p "$RUNNER_TEMP/packed"
+
+          for directory in packages/core packages/client packages/cli; do
+            name=$(jq -r .name "$directory/package.json")
+            version=$(jq -r .version "$directory/package.json")
+
+            if npm view "$name@$version" version > /dev/null 2>&1; then
+              echo "$name@$version is already on npm. Skipped."
+              continue
+            fi
+
+            tarball=$(cd "$directory" && bun pm pack --destination "$RUNNER_TEMP/packed" --quiet | tail -n 1)
+
+            npm publish "$RUNNER_TEMP/packed/$(basename "$tarball")" --access public
+          done

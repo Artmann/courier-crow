@@ -81,7 +81,7 @@ if (import.meta.main) {
 
   try {
     await setVersion(resolve(import.meta.dir, '..'), version)
-    console.log(`The published packages are now at ${version}. Add a section for it to CHANGELOG.md.`)
+    console.log(`The published packages and bun.lock are now at ${version}.`)
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error))
     process.exit(1)

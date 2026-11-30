@@ -1,0 +1,30 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "bootstrap-sha": "98090aac48e8b1afef15ffed46f52a73bb807cfb",
+  "bump-minor-pre-major": true,
+  "include-component-in-tag": false,
+  "packages": {
+    ".": {
+      "changelog-path": "CHANGELOG.md",
+      "extra-files": [
+        {
+          "jsonpath": "$.version",
+          "path": "packages/cli/package.json",
+          "type": "json"
+        },
+        {
+          "jsonpath": "$.version",
+          "path": "packages/client/package.json",
+          "type": "json"
+        },
+        {
+          "jsonpath": "$.version",
+          "path": "packages/core/package.json",
+          "type": "json"
+        }
+      ],
+      "package-name": "couriercrow",
+      "release-type": "node"
+    }
+  }
+}

@@ -681,7 +681,7 @@ bun run test    # every package's tests (bun test), and the check for the old pr
 bun run build   # the web app, the Worker and packages/cli/bundle
 bun run pack:check          # pack the three packages, check them, install and use them in an empty project
 bun run release:check       # build, check, lint, test and pack:check, in that order
-bun run version:set 0.2.0   # one version for the three packages (and bun.lock); add a CHANGELOG.md section
+bun run version:set 0.2.0   # one version for the three packages (and bun.lock); the release workflow runs this
 bun run --cwd apps/api schema:snapshot   # after adding a migration on purpose
 ```
 
@@ -695,21 +695,27 @@ bun run test:browser
 
 There is no local setup that runs the web app against a working API today. `bun run --cwd apps/web dev` serves the web app and sends `/api` to `localhost:8787`, but the API refuses every request that does not come through Cloudflare Access with its variables set, so it cannot run on its own. The web app's tests run against a mocked API instead.
 
-### Publishing (the owner runs these)
+### Releasing
 
-Publishing is not automated, and only the owner publishes. The steps:
+Releases are made by `.github/workflows/release.yml` with [Release Please](https://github.com/googleapis/release-please). Nobody runs `publish` by hand.
 
-1. `bun run version:set <version>` and a section for it in `CHANGELOG.md`, if the version changes.
-2. `bun run release:check`: build, check, lint, test and `pack:check`, in that order. Stop if any of them fails.
-3. Publish core, the client and the CLI, in that order, with Bun, which writes the real version in place of `workspace:*` (`npm publish` from a package folder would not):
+1. Commit to `main` with Conventional Commits. `fix:` makes a patch release and `feat:` a minor one. Before 1.0.0 a breaking change (`feat!:`) is a minor release too.
+2. Release Please opens a pull request named `chore(main): release <version>` and keeps it up to date. It sets the version in the three packages and writes the section in `CHANGELOG.md`. The workflow adds a commit that sets the version in `bun.lock`.
+3. Merge that pull request. The workflow tags `v<version>`, makes the GitHub release, runs `bun run release:check`, and publishes core, the client and the CLI, in that order.
 
-   ```bash
-   cd packages/core && bun publish --access public && cd ../..
-   cd packages/client && bun publish --access public && cd ../..
-   cd packages/cli && bun publish && cd ../..
-   ```
+GitHub does not start CI for pull requests that a workflow opens. To run CI on the release pull request, close it and open it again.
 
-   The two scoped packages need `--access public`. Each package's `prepack` builds what it ships: `dist/` for core and the client, the app bundle for the CLI, which stops when a part of the bundle is missing.
+If publishing fails halfway, fix the cause and start the workflow by hand: Actions, Release, Run workflow. It publishes the version on `main` and skips the packages that already have it.
+
+Publishing uses [npm trusted publishing](https://docs.npmjs.com/trusted-publishers), so there is no npm token. Each of the three packages has a trusted publisher on npmjs.com (package, Settings, Trusted publishing) with these values:
+
+- Organization or user: `Artmann`
+- Repository: `courier-crow`
+- Workflow filename: `release.yml`
+- Environment: empty
+- Allowed actions: `npm publish`
+
+The workflow packs with Bun, which writes the real version in place of `workspace:*`, and publishes the packed files with npm, because `bun publish` cannot use trusted publishing. Each package's `prepack` builds what it ships: `dist/` for core and the client, the app bundle for the CLI, which stops when a part of the bundle is missing.
 
 ## License
 
