@@ -17,4 +17,4 @@ The package installs two names for the same command, `crow` and `couriercrow`. T
 
 Commands: `init`, `doctor`, `plan`, `deploy`, `purge`, `rotate-app-secret`, `set-secret` and `credentials show`. `bunx couriercrow` with no command lists them.
 
-Everything else, from the Cloudflare account and the API token to sending from your apps, is in the README of the repository: https://github.com/Artmann/mailbox-next. The repository is private for now, so reading it needs access to it.
+Everything else, from the Cloudflare account and the API token to sending from your apps, is in the README of the repository: https://github.com/Artmann/courier-crow.

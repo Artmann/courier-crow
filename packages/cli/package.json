@@ -2,7 +2,31 @@
   "name": "couriercrow",
   "version": "0.1.0",
   "description": "Courier Crow: a shared inbox for your side projects, in your own Cloudflare account. The crow command and the defineMail config.",
-  "license": "UNLICENSED",
+  "keywords": [
+    "cli",
+    "cloudflare",
+    "cloudflare-workers",
+    "d1",
+    "email",
+    "email-routing",
+    "inbox",
+    "infrastructure-as-code",
+    "self-hosted",
+    "shared-inbox",
+    "transactional-email",
+    "webmail"
+  ],
+  "homepage": "https://github.com/Artmann/courier-crow#readme",
+  "bugs": {
+    "url": "https://github.com/Artmann/courier-crow/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Artmann/courier-crow.git",
+    "directory": "packages/cli"
+  },
+  "license": "MIT",
+  "author": "Christoffer Artmann",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",

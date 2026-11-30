@@ -2,7 +2,28 @@
   "name": "@couriercrow/client",
   "version": "0.1.0",
   "description": "Send transactional mail and series through Courier Crow from your app. Plain fetch: runs in Node, Bun, Workers and edge runtimes.",
-  "license": "UNLICENSED",
+  "keywords": [
+    "cloudflare",
+    "courier-crow",
+    "couriercrow",
+    "drip-email",
+    "email",
+    "email-series",
+    "react-email",
+    "send-email",
+    "transactional-email"
+  ],
+  "homepage": "https://github.com/Artmann/courier-crow#readme",
+  "bugs": {
+    "url": "https://github.com/Artmann/courier-crow/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Artmann/courier-crow.git",
+    "directory": "packages/client"
+  },
+  "license": "MIT",
+  "author": "Christoffer Artmann",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

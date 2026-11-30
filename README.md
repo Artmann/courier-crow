@@ -23,7 +23,7 @@ The package installs a short command, `crow`, next to `couriercrow`. This README
 
 Courier Crow is built and tested locally and in CI. It has never been deployed to a real Cloudflare account yet, so parts of it rest on Cloudflare's and Resend's documentation only. The open questions are listed in `docs/superpowers/specs/2026-11-23-mailbox-design.md`, under "Open questions for the Cloudflare spike".
 
-**The packages are not on npm yet.** `bunx couriercrow init` and `bun add couriercrow` start working once `couriercrow`, `@couriercrow/client` and `@couriercrow/core` are published. Until then, use the steps under "From source". The repository is private for now, so this needs access to it. Everything after setup (`bun run doctor`, `bun run plan`, `bun run deploy`) is the same.
+**The packages are not on npm yet.** `bunx couriercrow init` and `bun add couriercrow` start working once `couriercrow`, `@couriercrow/client` and `@couriercrow/core` are published. Until then, use the steps under "From source". Everything after setup (`bun run doctor`, `bun run plan`, `bun run deploy`) is the same.
 
 ## What you need before you start
 
@@ -172,10 +172,10 @@ The name is at most 40 characters. The colour is a hex colour that must stand ou
 
 ## From source
 
-This is the way to set up a config folder until the packages are on npm, and the way to work on Courier Crow itself. The repository is private for now, so this needs access to it. It builds the app from this repository and links the `crow` command into your config folder:
+This is the way to set up a config folder until the packages are on npm, and the way to work on Courier Crow itself. It builds the app from this repository and links the `crow` command into your config folder:
 
 ```bash
-git clone https://github.com/Artmann/mailbox-next courier-crow
+git clone https://github.com/Artmann/courier-crow
 cd courier-crow
 bun install
 bun run build
@@ -710,3 +710,7 @@ Publishing is not automated, and only the owner publishes. The steps:
    ```
 
    The two scoped packages need `--access public`. Each package's `prepack` builds what it ships: `dist/` for core and the client, the app bundle for the CLI, which stops when a part of the bundle is missing.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
