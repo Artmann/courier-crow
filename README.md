@@ -23,7 +23,7 @@ The package installs a short command, `crow`, next to `couriercrow`. This README
 
 Courier Crow is built and tested locally and in CI. It has never been deployed to a real Cloudflare account yet, so parts of it rest on Cloudflare's and Resend's documentation only. The open questions are listed in `docs/superpowers/specs/2026-11-23-mailbox-design.md`, under "Open questions for the Cloudflare spike".
 
-**The packages are not on npm yet.** `bunx couriercrow init` and `bun add couriercrow` start working once `couriercrow`, `@couriercrow/client` and `@couriercrow/core` are published. Until then, use the steps under "From source". Everything after setup (`bun run doctor`, `bun run plan`, `bun run deploy`) is the same.
+The packages are on npm: `couriercrow`, `@couriercrow/client` and `@couriercrow/core`.
 
 ## What you need before you start
 
@@ -94,9 +94,6 @@ bun install
 - `.env.example`, the two Cloudflare variables.
 
 It ends with the next steps, including the token link. In a folder that has a `mail.config.ts` it says `mail.config.ts already exists here. Nothing was changed.`
-
-Until the packages are on npm, set up the folder with the steps under "From source" instead.
-
 ### 2. Set the token
 
 Copy `.env.example` to `.env` and fill in both values. Bun reads `.env` in the folder you run a command from:
@@ -172,7 +169,7 @@ The name is at most 40 characters. The colour is a hex colour that must stand ou
 
 ## From source
 
-This is the way to set up a config folder until the packages are on npm, and the way to work on Courier Crow itself. It builds the app from this repository and links the `crow` command into your config folder:
+This is the way to work on Courier Crow itself, or to run a version that is not released yet. It builds the app from this repository and links the `crow` command into your config folder:
 
 ```bash
 git clone https://github.com/Artmann/courier-crow
@@ -396,7 +393,7 @@ The plan also shows `- delete unused credentials of <app>` for app tokens that n
 
 ### Send from the app
 
-Install the client in the app with `bun add @couriercrow/client` (or npm, pnpm or yarn); until it is on npm, link it as described under "From source". It uses plain `fetch`, so it runs in Node, Bun, Workers and edge runtimes.
+Install the client in the app with `bun add @couriercrow/client` (or npm, pnpm or yarn). It uses plain `fetch`, so it runs in Node, Bun, Workers and edge runtimes.
 
 The client has two entries:
 

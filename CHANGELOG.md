@@ -2,7 +2,7 @@
 
 The packages `couriercrow`, `@couriercrow/client` and `@couriercrow/core` share one version. Release Please sets it in all three and writes the section for each version here.
 
-## 0.1.0 (not published yet)
+## 0.1.0 (2026-11-30)
 
 The first version for other developers.
 
