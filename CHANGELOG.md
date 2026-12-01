@@ -2,6 +2,13 @@
 
 The packages `couriercrow`, `@couriercrow/client` and `@couriercrow/core` share one version. Release Please sets it in all three and writes the section for each version here.
 
+## [0.1.1](https://github.com/Artmann/courier-crow/compare/v0.1.0...v0.1.1) (2026-12-01)
+
+
+### Miscellaneous Chores
+
+* **release:** publish 0.1.1 to test the release workflow ([eddca38](https://github.com/Artmann/courier-crow/commit/eddca384363c2e10944f3ef4dade621d265d320c))
+
 ## 0.1.0 (2026-11-30)
 
 The first version for other developers.

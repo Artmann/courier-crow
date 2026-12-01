@@ -1,6 +1,6 @@
 {
   "name": "couriercrow",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Courier Crow: a shared inbox for your side projects, in your own Cloudflare account. The crow command and the defineMail config.",
   "keywords": [
     "cli",

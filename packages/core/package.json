@@ -1,6 +1,6 @@
 {
   "name": "@couriercrow/core",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The config, addresses and change planner that the Courier Crow packages share.",
   "keywords": [
     "cloudflare",
