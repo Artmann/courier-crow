@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 import { Effect, Layer } from 'effect'
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 
-import { parseArguments } from './bin'
+import { cliVersion, parseArguments } from './bin'
 import { initProject, InitRefused } from './init'
 import type { InitFlags } from './init'
 import { loadConfig } from './load-config'
@@ -54,6 +54,8 @@ async function files(): Promise<Record<string, string>> {
   return contents
 }
 
+// init writes the version of the command line that runs it, which changes
+// with every release.
 const packageJson = `{
   "private": true,
   "type": "module",
@@ -63,7 +65,7 @@ const packageJson = `{
     "plan": "crow plan"
   },
   "dependencies": {
-    "couriercrow": "^0.1.0"
+    "couriercrow": "^${cliVersion}"
   }
 }
 `
