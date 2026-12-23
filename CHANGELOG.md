@@ -2,6 +2,14 @@
 
 The packages `couriercrow`, `@couriercrow/client` and `@couriercrow/core` share one version. Release Please sets it in all three and writes the section for each version here.
 
+## [0.3.0](https://github.com/Artmann/courier-crow/compare/v0.2.0...v0.3.0) (2026-12-23)
+
+
+### Features
+
+* **web:** show details beside a conversation and line centred mail up ([580fc35](https://github.com/Artmann/courier-crow/commit/580fc356240aa2f31c26933747a61392bc7f30b0))
+* **web:** show mail at its full size, with its images, along one left edge ([49d54ec](https://github.com/Artmann/courier-crow/commit/49d54ec35eb56fbba49adead6cf77b2fedc2f13b))
+
 ## [0.2.0](https://github.com/Artmann/courier-crow/compare/v0.1.1...v0.2.0) (2026-12-23)
 
 
