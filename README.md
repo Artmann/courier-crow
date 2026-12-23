@@ -48,7 +48,7 @@ These steps follow Cloudflare's documentation; we have not yet checked them agai
 
 ### Create the API token
 
-`crow init` and `crow doctor` print a link that opens Cloudflare's "create token" page with most of the permissions below already chosen. The link preselects seven permissions. Add these three by hand before creating the token: Access: Service Tokens (Edit), Email Routing Rules (Edit), Email Sending (Edit). Cloudflare documents no link key for those three. Check the form against this list either way.
+`crow init` and `crow doctor` print a link that opens Cloudflare's "create token" page with most of the permissions below already chosen. The link preselects seven permissions. Add these two by hand before creating the token: Email Routing Rules (Edit), Email Sending (Edit). Cloudflare documents no link key for those two. Check the form against this list either way.
 
 Doctor reads one thing in each area to see that the token reaches it. A read works with Read as well as with Edit, so doctor cannot tell them apart: its lines say `can reach <area> (doctor cannot tell Read from Edit; deploy needs Edit)`. Make sure every permission is Edit.
 
@@ -59,13 +59,12 @@ Doctor reads one thing in each area to see that the token reaches it. A read wor
 - `Account > D1 > Edit`
 - `Account > Workers R2 Storage > Edit`
 - `Account > Workers Scripts > Edit`
-- `Account > Access: Apps and Policies > Edit`
-- `Account > Access: Service Tokens > Edit`
-- `Account > Access: Organizations, Identity Providers, and Groups > Edit`
+- `Account > Zero Trust > Edit` (covers Access applications, policies, service tokens and the organization)
+- `Account > Email Sending > Edit`
 - `Zone > Workers Routes > Edit`
 - `Zone > DNS > Edit`
 - `Zone > Email Routing Rules > Edit`
-- `Zone > Email Sending > Edit`
+- `Zone > Zone Settings > Edit` (turning on Email Routing)
 
 4. Under Account Resources, include your account. Under Zone Resources, include every domain in your config and the domain of the app's hostname (or all zones of the account).
 5. Choose Continue to summary, then Create Token, and copy the token. Cloudflare shows it only once.
@@ -647,7 +646,7 @@ When a mailbox has written to 20 or more new addresses today (UTC), compose show
 - SPF, DKIM and DMARC show "Not checked" until `app.authenticationHost` is set in `mail.config.ts`: the host name Cloudflare's receiving servers write into the `Authentication-Results` header of received mail, which only the spike can tell. Set it, for example `app: { authenticationHost: 'mx.example.net', hostname: 'mail.acme.dev' }` with the real name, and run `bun run deploy`. The plan shows the change, and deploy passes it to the Worker as `AUTHENTICATION_HOST`.
 - One Courier Crow app per Cloudflare account, deployed by one person at a time.
 - The packages are not published to npm yet; set up from source as above until they are.
-- The token link preselects seven of the ten permissions: Cloudflare documents no link key for Access: Service Tokens, Email Routing Rules and Email Sending. Add those by hand. The link also cannot preset your one account: Cloudflare documents only "all accounts" for it.
+- The token link preselects seven of the nine permissions: Cloudflare documents no link key for Email Routing Rules and Email Sending. Add those by hand. The link also cannot preset your one account: Cloudflare documents only "all accounts" for it.
 - A project on `moduleResolution: node` (TypeScript 5 and older) finds `couriercrow`, `@couriercrow/core` and `@couriercrow/client`, but not `@couriercrow/client/react`, and the config types there are `any`: Effect, which they are built from, publishes its types only through `exports`. Use `bundler`, `node16` or `nodenext`.
 - Doctor cannot tell a permission at Read from one at Edit. Deploy needs Edit and fails later on a Read permission.
 - Doctor reads the Workers plan only when the token has `Account > Billing > Read`, and it can only confirm Workers Paid: any other answer is a `?` line.

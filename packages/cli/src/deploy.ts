@@ -174,7 +174,7 @@ function changedWhileConfirming(domain: DomainName): string {
 function sessionsNotEnded(email: string, reason: string | undefined): string {
   const needs =
     reason === undefined
-      ? ` (the API token needs ${accountPermissions.accessOrganization})`
+      ? ` (the API token needs ${accountPermissions.zeroTrust})`
       : `: ${printable(reason)}`
 
   return `Could not end ${printable(email)}'s open sessions${needs}. They lose access to mail now, but stay signed in to the app until their session expires.`

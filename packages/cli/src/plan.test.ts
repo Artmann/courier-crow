@@ -371,7 +371,7 @@ test('explains a permission error', async () => {
     new CloudflareError({
       kind: 'forbidden',
       message:
-        'The Cloudflare API token is missing a permission for acme.dev. It needs Zone > DNS > Edit, Zone > Email Routing Rules > Edit, Zone > Email Sending > Edit and Zone > Workers Routes > Edit. Update the token and run again.'
+        'The Cloudflare API token is missing a permission for acme.dev. It needs Zone > Workers Routes > Edit, Zone > DNS > Edit, Zone > Email Routing Rules > Edit, Zone > Zone Settings > Edit, Account > Email Sending > Edit. Update the token and run again.'
     })
   )
 })
@@ -392,7 +392,7 @@ test('explains a permission error on the Access reads', async () => {
     new CloudflareError({
       kind: 'forbidden',
       message:
-        'The Cloudflare API token cannot manage Access applications in this account. Add the permission Account > Access: Apps and Policies > Edit to the token and run deploy again.'
+        'The Cloudflare API token cannot manage Access applications in this account. Add the permission Account > Zero Trust > Edit to the token and run deploy again.'
     })
   )
 })

@@ -104,12 +104,12 @@ const emptyState: CurrentState = {
 }
 
 export function missingPermissionMessage(domain: DomainName): string {
-  return `The Cloudflare API token is missing a permission for ${domain}. It needs ${zonePermissions.slice(1, 4).join(', ')} and ${zonePermissions[0]}. Update the token and run again.`
+  return `The Cloudflare API token is missing a permission for ${domain}. It needs ${[...zonePermissions, accountPermissions.emailSending].join(', ')}. Update the token and run again.`
 }
 
 export const foreignWorkerMessage = `A Worker named ${workerName} already exists in this account and is not a ${productName} app. Deploying would replace it. Run deploy with --take-over to replace it, or rename that Worker.`
 
-const accessPermissionMessage = `The Cloudflare API token cannot manage Access applications in this account. Add the permission ${accountPermissions.accessApplications} to the token and run deploy again.`
+const accessPermissionMessage = `The Cloudflare API token cannot manage Access applications in this account. Add the permission ${accountPermissions.zeroTrust} to the token and run deploy again.`
 
 // appVersion: the build id of the bundle (bundle/version.json). The app is
 // deployed when the running app answers with anything else.

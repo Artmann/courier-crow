@@ -762,7 +762,7 @@ test('ends sessions and revokes first for people removed in the recomputed plan'
 // --- warnings are printed when they happen ----------------------------------
 
 const sessionsForbidden =
-  "Could not end old@example.com's open sessions (the API token needs Account > Access: Organizations, Identity Providers, and Groups > Edit). They lose access to mail now, but stay signed in to the app until their session expires."
+  "Could not end old@example.com's open sessions (the API token needs Account > Zero Trust > Edit). They lose access to mail now, but stay signed in to the app until their session expires."
 
 test('prints a warning at once, so a later failure does not lose it', async () => {
   const { lines, run } = world({

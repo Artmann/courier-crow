@@ -99,13 +99,12 @@ test('probes each area with one read', async () => {
     'databases',
     'buckets',
     'workers',
-    'accessApplications',
-    'accessServiceTokens',
-    'accessOrganization',
+    'zeroTrust',
     'workersRoutes',
     'dns',
     'emailRouting',
-    'emailSending'
+    'emailSending',
+    'zoneSettings'
   ] as const
 
   // Email Routing and sending answer 404 on a zone that never used them:
@@ -119,12 +118,11 @@ test('probes each area with one read', async () => {
     'GET /accounts/acct/r2/buckets?per_page=1',
     'GET /accounts/acct/workers/scripts',
     'GET /accounts/acct/access/apps?per_page=1',
-    'GET /accounts/acct/access/service_tokens?per_page=1',
-    'GET /accounts/acct/access/identity_providers',
     'GET /zones/zone-1/workers/routes',
     'GET /zones/zone-1/dns_records?per_page=1',
     'GET /zones/zone-1/email/routing/rules?per_page=1',
-    'GET /zones/zone-1/email/sending/subdomains'
+    'GET /zones/zone-1/email/sending/subdomains',
+    'GET /zones/zone-1/email/routing'
   ])
 })
 

@@ -7,7 +7,7 @@ import { linkCoverage, requiredPermissions, tokenSteps, tokenTemplateUrl } from 
 // Cloudflare's token template link: the documented short keys, type edit,
 // every account and zone, the name courier-crow.
 test('the token link preselects the permissions that have a documented key', () => {
-  const keys = ['d1', 'workers_r2', 'workers_scripts', 'access', 'access_acct', 'workers_routes', 'dns']
+  const keys = ['d1', 'workers_r2', 'workers_scripts', 'teams', 'workers_routes', 'dns', 'zone_settings']
 
   expect(tokenTemplateUrl).toEqual(
     `https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=${encodeURIComponent(
@@ -20,8 +20,8 @@ test('the token steps give the link, name what it cannot carry, and still list e
   expect(tokenSteps).toEqual([
     'Create a Cloudflare API token with this link:',
     tokenTemplateUrl,
-    'The link preselects seven permissions. Add these three by hand before creating the token: Access: Service Tokens (Edit), Email Routing Rules (Edit), Email Sending (Edit).',
-    'The token needs all ten:',
+    'The link preselects seven permissions. Add these two by hand before creating the token: Email Routing Rules (Edit), Email Sending (Edit).',
+    'The token needs all nine:',
     ...requiredPermissions.map((permission) => `- ${permission}`),
     'Include your account under Account Resources, and the zones of your domains and of the app hostname (or all zones) under Zone Resources.'
   ])

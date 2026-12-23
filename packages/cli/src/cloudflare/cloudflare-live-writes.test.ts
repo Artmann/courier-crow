@@ -415,7 +415,7 @@ test('says what is missing when Access is forbidden', async () => {
     new CloudflareError({
       kind: 'forbidden',
       message:
-        'The Cloudflare API token cannot manage Access applications in this account. Add the permission Account > Access: Apps and Policies > Edit to the token and run deploy again.'
+        'The Cloudflare API token cannot manage Access applications in this account. Add the permission Account > Zero Trust > Edit to the token and run deploy again.'
     })
   )
 })
@@ -526,7 +526,7 @@ test('enables routing, sets and disables the catch-all rule', async () => {
 
   expect(sent.map(({ body, method, path }) => ({ body, method, path }))).toEqual([
     {
-      body: { name: 'acme.dev' },
+      body: {},
       method: 'POST',
       path: '/zones/zone-1/email/routing/dns'
     },
@@ -727,7 +727,7 @@ test('says what is missing when service tokens are forbidden', async () => {
     new CloudflareError({
       kind: 'forbidden',
       message:
-        'The Cloudflare API token cannot manage Access service tokens in this account. Add the permission Account > Access: Service Tokens > Edit to the token and run deploy again.'
+        'The Cloudflare API token cannot manage Access service tokens in this account. Add the permission Account > Zero Trust > Edit to the token and run deploy again.'
     })
   )
 })
@@ -741,7 +741,7 @@ test('says what is missing when the Access organization cannot be read', async (
     new CloudflareError({
       kind: 'forbidden',
       message:
-        'The Cloudflare API token cannot read the Access organization. Add the permission Account > Access: Organizations, Identity Providers, and Groups > Edit to the token and run deploy again.'
+        'The Cloudflare API token cannot read the Access organization. Add the permission Account > Zero Trust > Edit to the token and run deploy again.'
     })
   )
 })

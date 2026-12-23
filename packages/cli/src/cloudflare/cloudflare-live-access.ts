@@ -147,11 +147,11 @@ export function accessMethods(
 > {
   const accessError = accountError(
     'Access applications',
-    accountPermissions.accessApplications
+    accountPermissions.zeroTrust
   )
   const tokensError = accountError(
     'Access service tokens',
-    accountPermissions.accessServiceTokens
+    accountPermissions.zeroTrust
   )
   const apps = `${api.account}/access/apps`
 
@@ -279,7 +279,7 @@ export function accessMethods(
           error.kind === 'forbidden'
             ? new CloudflareError({
                 kind: 'forbidden',
-                message: `The Cloudflare API token cannot read the Access organization. Add the permission ${accountPermissions.accessOrganization} to the token and run deploy again.`
+                message: `The Cloudflare API token cannot read the Access organization. Add the permission ${accountPermissions.zeroTrust} to the token and run deploy again.`
               })
             : accountNotFound(error)
         )

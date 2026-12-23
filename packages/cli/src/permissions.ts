@@ -2,27 +2,27 @@
 // dashboard. One list, so the messages, crow doctor and the README say the
 // same.
 export const accountPermissions = {
-  accessApplications: 'Account > Access: Apps and Policies > Edit',
-  accessOrganization:
-    'Account > Access: Organizations, Identity Providers, and Groups > Edit',
-  accessServiceTokens: 'Account > Access: Service Tokens > Edit',
   buckets: 'Account > Workers R2 Storage > Edit',
   databases: 'Account > D1 > Edit',
-  workers: 'Account > Workers Scripts > Edit'
+  // An account permission, though its calls are made in a zone.
+  emailSending: 'Account > Email Sending > Edit',
+  workers: 'Account > Workers Scripts > Edit',
+  // One permission for every Access call: applications, policies, service
+  // tokens and the organization. Cloudflare's API accepts Zero Trust for
+  // each of them.
+  zeroTrust: 'Account > Zero Trust > Edit'
 } as const
 
 export const zonePermissions = [
   'Zone > Workers Routes > Edit',
   'Zone > DNS > Edit',
   'Zone > Email Routing Rules > Edit',
-  'Zone > Email Sending > Edit'
+  // Reading and turning on Email Routing (/email/routing, /email/routing/dns).
+  'Zone > Zone Settings > Edit'
 ] as const
 
 // What crow doctor reads to see that the token reaches each area.
 export type PermissionArea =
-  | 'accessApplications'
-  | 'accessOrganization'
-  | 'accessServiceTokens'
   | 'buckets'
   | 'databases'
   | 'dns'
@@ -30,6 +30,8 @@ export type PermissionArea =
   | 'emailSending'
   | 'workers'
   | 'workersRoutes'
+  | 'zeroTrust'
+  | 'zoneSettings'
 
 export interface Permission {
   area: PermissionArea
@@ -50,28 +52,13 @@ export const permissions: readonly Permission[] = [
     scope: 'account',
     templateKey: 'workers_scripts'
   },
-  {
-    area: 'accessApplications',
-    name: accountPermissions.accessApplications,
-    scope: 'account',
-    templateKey: 'access'
-  },
-  {
-    area: 'accessServiceTokens',
-    name: accountPermissions.accessServiceTokens,
-    scope: 'account',
-    templateKey: undefined
-  },
-  {
-    area: 'accessOrganization',
-    name: accountPermissions.accessOrganization,
-    scope: 'account',
-    templateKey: 'access_acct'
-  },
+  { area: 'zeroTrust', name: accountPermissions.zeroTrust, scope: 'account', templateKey: 'teams' },
   { area: 'workersRoutes', name: zonePermissions[0], scope: 'zone', templateKey: 'workers_routes' },
   { area: 'dns', name: zonePermissions[1], scope: 'zone', templateKey: 'dns' },
   { area: 'emailRouting', name: zonePermissions[2], scope: 'zone', templateKey: undefined },
-  { area: 'emailSending', name: zonePermissions[3], scope: 'zone', templateKey: undefined }
+  // Probed in each zone, where its calls are made.
+  { area: 'emailSending', name: accountPermissions.emailSending, scope: 'zone', templateKey: undefined },
+  { area: 'zoneSettings', name: zonePermissions[3], scope: 'zone', templateKey: 'zone_settings' }
 ]
 
 export const requiredPermissions: readonly string[] = permissions.map(

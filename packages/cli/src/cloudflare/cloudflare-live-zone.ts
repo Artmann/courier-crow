@@ -292,13 +292,15 @@ export function zoneMethods(
         }
       }),
 
-    // POST /zones/:zone/email/routing/dns (adds the MX and SPF records)
+    // POST /zones/:zone/email/routing/dns (adds the MX and SPF records).
+    // No name: Cloudflare takes `name` for a subdomain and answers 422
+    // ("must be a subdomain") when it is the zone's own domain.
     enableRouting: (zone) =>
       api
         .write(
           'POST',
           `/zones/${segment(zone.id)}/email/routing/dns`,
-          { name: zone.domain },
+          {},
           Schema.Unknown
         )
         .pipe(Effect.asVoid),

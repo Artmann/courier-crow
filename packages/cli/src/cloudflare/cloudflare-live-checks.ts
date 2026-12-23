@@ -24,14 +24,19 @@ const workersPaidPlan = 'workers_paid'
 // sending on a zone, Access in an account without Zero Trust (crow doctor
 // says that on its own line). The token reached them.
 const notFoundIsReached = new Set<PermissionArea>([
-  'accessApplications',
-  'accessOrganization',
-  'accessServiceTokens',
   'emailRouting',
-  'emailSending'
+  'emailSending',
+  'zeroTrust',
+  'zoneSettings'
 ])
 
-const zoneAreas = new Set<PermissionArea>(['dns', 'emailRouting', 'emailSending', 'workersRoutes'])
+const zoneAreas = new Set<PermissionArea>([
+  'dns',
+  'emailRouting',
+  'emailSending',
+  'workersRoutes',
+  'zoneSettings'
+])
 
 function probePath(
   api: LiveApi,
@@ -41,12 +46,6 @@ function probePath(
   const zonePath = `/zones/${segment(zone?.id ?? '')}`
 
   switch (area) {
-    case 'accessApplications':
-      return { path: `${api.account}/access/apps`, query: { per_page: '1' } }
-    case 'accessOrganization':
-      return { path: `${api.account}/access/identity_providers`, query: {} }
-    case 'accessServiceTokens':
-      return { path: `${api.account}/access/service_tokens`, query: { per_page: '1' } }
     case 'buckets':
       return { path: `${api.account}/r2/buckets`, query: { per_page: '1' } }
     case 'databases':
@@ -61,6 +60,10 @@ function probePath(
       return { path: `${api.account}/workers/scripts`, query: {} }
     case 'workersRoutes':
       return { path: `${zonePath}/workers/routes`, query: {} }
+    case 'zeroTrust':
+      return { path: `${api.account}/access/apps`, query: { per_page: '1' } }
+    case 'zoneSettings':
+      return { path: `${zonePath}/email/routing`, query: {} }
   }
 }
 
