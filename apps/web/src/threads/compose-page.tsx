@@ -73,14 +73,14 @@ export function ComposePage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-12 shrink-0 items-center pr-2 pl-1 md:h-11 md:pl-4">
+      <div className="flex h-12 shrink-0 items-center pr-2 pl-1 md:h-11 md:pl-6">
         <BackLink />
 
         <h1 className="text-muted-foreground">New message</h1>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-10 [scrollbar-width:thin] md:px-10 md:pt-6 md:pb-14">
-        <div className="mx-auto flex max-w-170 flex-col gap-4">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-10 [scrollbar-width:thin] md:px-6 md:pt-5 md:pb-14">
+        <div className="flex max-w-170 flex-col gap-4">
           {conflict !== null ? (
             <p className="text-sm" role="alert">
               {conflict}

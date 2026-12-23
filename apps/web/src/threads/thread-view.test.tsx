@@ -6,6 +6,7 @@ import { JSDOM } from 'jsdom'
 import { Link, useLocation } from 'react-router'
 
 import { AppRoutes } from '../app'
+import { setShowsImages } from '../image-setting'
 import { jsonResponse, renderWithProviders } from '../test-utils'
 import { setPurifier } from './prepare-mail-html'
 import {
@@ -35,6 +36,7 @@ afterEach(async () => {
   await pause(30)
   Reflect.set(globalThis, 'fetch', originalFetch)
   forgetUnsaved('t1')
+  setShowsImages(true)
   window.sessionStorage.clear()
 })
 
@@ -344,8 +346,29 @@ describe('ThreadView', () => {
 })
 
 describe('Message display', () => {
-  it('renders HTML in a sandboxed iframe with remote images removed until they are allowed', async () => {
+  it('renders HTML in a sandboxed iframe with its remote images', async () => {
+    serveApi({
+      thread: () =>
+        thread({
+          messages: [
+            message({ html: '<p>Hello</p><img alt="logo" src="https://acme.test/logo.png">' })
+          ]
+        })
+    })
+
+    renderThread()
+
+    const frame = await screen.findByTitle('Message from Sam Lee')
+
+    expect(frame.getAttribute('sandbox')).toEqual('allow-popups allow-popups-to-escape-sandbox allow-same-origin')
+    expect(frame.getAttribute('srcdoc')).toContain('src="https://acme.test/logo.png"')
+    expect(screen.queryByRole('button', { name: 'Show images' })).toBeNull()
+  })
+
+  it('removes remote images until they are allowed when the reader blocks images', async () => {
     const user = userEvent.setup()
+
+    setShowsImages(false)
 
     serveApi({
       thread: () =>
@@ -364,7 +387,7 @@ describe('Message display', () => {
 
     expect(frame.tagName).toEqual('IFRAME')
     expect(frame.getAttribute('sandbox')).toEqual(
-      'allow-popups allow-popups-to-escape-sandbox'
+      'allow-popups allow-popups-to-escape-sandbox allow-same-origin'
     )
     expect(frame.getAttribute('srcdoc')).toContain('Hello')
     expect(frame.getAttribute('srcdoc')).not.toContain('tracker.test')

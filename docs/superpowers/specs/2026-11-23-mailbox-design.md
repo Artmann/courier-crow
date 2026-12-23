@@ -196,12 +196,12 @@ HTML mail is prepared in the page, because the frame runs no scripts, in layers:
 
 1. `<style>` blocks lose the `<!--` and `-->` markers that Outlook and newsletters wrap them in; a block that still holds a `<` is dropped.
 2. DOMPurify, HTML profile only: no svg, math, template, forms, frames, scripts, meta, base or link, and no shadow-root attributes.
-3. Our own pass: links must be absolute `http`, `https` or `mailto` and open in a new tab without an opener; images keep only `https` (after the reader allows images) or `data:image` sources; remote references in CSS are blanked. The two passes run until the result stops changing, or the message is shown as text.
+3. Our own pass: links must be absolute `http`, `https` or `mailto` and open in a new tab without an opener; images keep only `https` (unless the reader blocks images) or `data:image` sources; remote references in CSS are blanked. The two passes run until the result stops changing, or the message is shown as text.
 4. A Content-Security-Policy and `referrer=no-referrer` meta inside the document.
-5. A sandboxed iframe (`allow-popups allow-popups-to-escape-sandbox`, no scripts, no same origin).
+5. A sandboxed iframe (`allow-popups allow-popups-to-escape-sandbox allow-same-origin`, no scripts). Same origin lets the app measure the mail and show it at its full height. It is safe only as long as `allow-scripts` is never added.
 6. App-level headers from `_headers` on the static assets.
 
-Remote images stay blocked until the reader allows them.
+Remote images are shown unless the reader blocks them under Settings. Images from the app's own address are never loaded.
 
 Text that could not be saved (the last save failed, or the session expired and the page reloads) is kept in `sessionStorage`, at most 10 drafts and, apart from them, 10 contact notes, and offered again with Reopen draft and Discard. In an archived mailbox it is shown read-only, to be copied, with Discard. A From mailbox that is archived while the form is open stays shown as `(archived)` and Send is disabled.
 

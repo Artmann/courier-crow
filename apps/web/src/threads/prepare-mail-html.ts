@@ -22,15 +22,24 @@ type PreparedMail =
   // The sanitiser could not reach a stable result. The caller shows the text.
   | { _tag: 'Unsafe' }
 
+// The sandbox of the iframe a mail is shown in. allow-same-origin lets this app
+// measure the mail; the mail itself can do nothing with it, because nothing in
+// it runs. Never add allow-scripts: a script in the mail would then act as the
+// reader. Never add allow-forms, allow-modals or allow-top-navigation either.
+// allow-popups lets a click on a link open a tab, and
+// allow-popups-to-escape-sandbox lets the page in it work normally.
+export const mailSandbox = 'allow-popups allow-popups-to-escape-sandbox allow-same-origin'
+
 const policyWithoutImages =
   "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
 const policyWithImages =
   "default-src 'none'; style-src 'unsafe-inline'; img-src data: https:"
 
 // The reader's own styles come first, so the sender's styles win where they
-// set something.
+// set something. Except the height: a mail as tall as its frame would have no
+// height of its own to measure.
 const baseStyle =
-  'body{margin:0;padding:12px;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;font-size:14px;line-height:1.5;color:#1b1f27;overflow-wrap:anywhere}img{max-width:100%;height:auto}'
+  'body{margin:0;padding:12px;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;font-size:14px;line-height:1.5;color:#1b1f27;overflow-wrap:anywhere;display:flow-root}html,body{height:auto!important;min-height:0!important}img{max-width:100%;height:auto}'
 
 // First pass. HTML only: no svg and no math, which are where the parser of
 // the iframe and ours disagree most. Nothing that can navigate, load or hide a
@@ -105,6 +114,14 @@ function absoluteUrl(
   }
 }
 
+// The address of an image on the internet, or null. An image from this app's
+// own address would be asked for with the reader's session, so it is left out.
+function imageUrl(value: string): string | null {
+  const address = absoluteUrl(value, ['https'])
+
+  return address === null || new URL(address).host === window.location.host ? null : address
+}
+
 function isDataImage(value: string): boolean {
   return /^data:image\//i.test(value.trim())
 }
@@ -139,7 +156,7 @@ function blankStyle(
         return match
       }
 
-      if (allowImages && absoluteUrl(address, ['https']) !== null) {
+      if (allowImages && imageUrl(address) !== null) {
         return match
       }
 
@@ -259,6 +276,9 @@ function sanitise(
     const source = element.getAttribute('src')
     const sourceList = element.getAttribute('srcset')
 
+    // An image that loads later would make the mail taller than its frame.
+    element.removeAttribute('loading')
+
     if (sourceList !== null) {
       element.removeAttribute('srcset')
 
@@ -277,7 +297,7 @@ function sanitise(
       continue
     }
 
-    const address = absoluteUrl(source, ['https'])
+    const address = imageUrl(source)
 
     if (address === null) {
       element.removeAttribute('src')

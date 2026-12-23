@@ -267,7 +267,9 @@ On a phone the list fills the screen, and an open conversation takes its place.
 
 Filter switches between Inbox, Unread and Archived, and can keep only conversations with an attachment. Sort orders them by newest, oldest or sender. Search looks in the mail itself, not only at senders and subjects. The filters, the sort order and the search are part of the page's address, so you can bookmark them.
 
-Open a conversation to read it. Each message shows its sender and time; Details shows From, To, Cc, the date and the SPF, DKIM and DMARC results. Attachments are listed under the message with their size and can be downloaded. HTML mail is shown in a sandbox; images from the internet stay blocked until you choose Show images. A conversation has Archive (or Move to inbox) and Mark unread. Both show at once and are taken back if the server refuses them. After Archive the next conversation opens, and Undo is offered.
+Open a conversation to read it. Each message shows its sender and time; Details shows From, To, Cc, the date and the SPF, DKIM and DMARC results. Attachments are listed under the message with their size and can be downloaded. HTML mail is shown in a sandbox, and shrunk to fit when it is wider than the screen (Show full size undoes that); images from the internet are shown. A conversation has Archive (or Move to inbox) and Mark unread. Both show at once and are taken back if the server refuses them. After Archive the next conversation opens, and Undo is offered.
+
+Showing an image can tell the sender that, when and roughly where the mail was read. To block images, turn off **Show images in mail** under Settings at the top of the list, or choose Block images in mail in the command menu. The choice counts for that browser. Each message with blocked images then has a Show images button.
 
 The app looks for new mail once a minute, and when you come back to its tab.
 
@@ -476,7 +478,7 @@ try {
 
 ### The log
 
-People listed as `viewers` see the app under Sent by apps in the web app. The log lists what the app sent, newest first: time, recipient, subject, template and state (Sent, Failed, May have been sent, Sending…), with All and Failed filters and a search on recipient and subject. A message opens with its details, the notice of a failed send, and the HTML (sandboxed, images blocked until you choose Show images) and the plain text. The HTML and text are kept for 30 days; after that the message says `The content of this message is no longer stored.` The log rows are kept.
+People listed as `viewers` see the app under Sent by apps in the web app. The log lists what the app sent, newest first: time, recipient, subject, template and state (Sent, Failed, May have been sent, Sending…), with All and Failed filters and a search on recipient and subject. A message opens with its details, the notice of a failed send, and the HTML (sandboxed, with its images unless you block them) and the plain text. The HTML and text are kept for 30 days; after that the message says `The content of this message is no longer stored.` The log rows are kept.
 
 Removing an app from the config deletes its token, so it can no longer send. Its log rows are kept and show again if the app is added back under the same name.
 

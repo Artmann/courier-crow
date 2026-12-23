@@ -22,6 +22,7 @@ import type { AppTab } from './apps/app-page'
 import { EnrollmentView } from './apps/enrollment-view'
 import { appNameOf, useAccentColor } from './branding/use-branding'
 import { type Command, CommandMenu } from './command-menu'
+import { setShowsImages, useShowsImages } from './image-setting'
 import { formatParticipants } from './mailboxes/format-thread'
 import { defaultInboxState, type InboxView, writeInboxState } from './mailboxes/inbox-state'
 import { type OpenMenu, searchInputId, Sidebar, viewLabels } from './mailboxes/sidebar'
@@ -243,6 +244,7 @@ function Workbench({ appName, me }: { appName: string; me: Me }) {
   const inbox = useInbox()
   const { toggleArchived, toggleRead } = useThreadActions()
   const [isCommandMenuOpen, setIsCommandMenuOpen] = useState(false)
+  const showsImages = useShowsImages()
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null)
   const { changeState, listLink, move, neighbour, openId, prefetch, state } = inbox
   const hasMailboxes = me.mailboxes.length > 0
@@ -335,6 +337,13 @@ function Workbench({ appName, me }: { appName: string; me: Me }) {
           goTo('archived')
         ]
       : []),
+    {
+      id: 'images',
+      label: showsImages ? 'Block images in mail' : 'Show images in mail',
+      run: () => {
+        setShowsImages(!showsImages)
+      }
+    },
     { id: 'theme', label: 'Switch theme', run: switchTheme },
     ...(me.apps ?? []).map((app) => ({
       id: `app:${app.name}`,

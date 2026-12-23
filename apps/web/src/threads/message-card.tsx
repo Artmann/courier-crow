@@ -59,11 +59,17 @@ export function MessageCard({
 
   const time = message.sentAt ?? message.createdAt
   const sender = senderLabel(message)
+  // Mail laid out with tables, such as a receipt or a newsletter, gets more
+  // room. Lines of plain writing stay short enough to read.
+  const isWide = isExpanded && /<table/i.test(message.html ?? '')
 
   return (
     <article
       aria-label={`Message from ${sender.name}`}
-      className="group/message grid grid-cols-[24px_minmax(0,1fr)] gap-x-3 pb-8 outline-none"
+      className={cn(
+        'group/message grid grid-cols-[24px_minmax(0,1fr)] gap-x-3 pb-8 outline-none',
+        isWide ? 'max-w-240' : 'max-w-170'
+      )}
       tabIndex={-1}
     >
       <span
@@ -146,7 +152,8 @@ export function MessageCard({
         </div>
 
         {isExpanded ? (
-          <div className="mt-1 flex flex-col gap-3.5">
+          // On a phone the mail starts under the avatar, to use the full width.
+          <div className="mt-1 -ml-9 flex flex-col gap-3.5 md:ml-0">
             {isDetailsOpen ? <Details message={message} /> : null}
 
             <MessageBody
@@ -279,7 +286,7 @@ function DraftRow({
     return (
       <article
         aria-label="Draft"
-        className="mb-8 flex flex-col gap-2 rounded-[10px] border border-dashed border-edge px-3.5 py-3 md:ml-9"
+        className="mb-8 flex flex-col gap-2 rounded-[10px] border border-dashed border-edge px-3.5 py-3 md:ml-9 md:max-w-161"
       >
         <span className="text-sm font-semibold">Draft</span>
 
@@ -303,7 +310,7 @@ function DraftRow({
   return (
     <article
       aria-label="Draft"
-      className="mb-8 flex flex-col gap-2 rounded-[10px] border border-dashed border-edge px-3.5 py-2.5 md:ml-9"
+      className="mb-8 flex flex-col gap-2 rounded-[10px] border border-dashed border-edge px-3.5 py-2.5 md:ml-9 md:max-w-161"
     >
       <div className="flex flex-wrap items-center gap-3">
         <span className="flex min-w-0 flex-1 flex-col">

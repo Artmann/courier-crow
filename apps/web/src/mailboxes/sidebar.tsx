@@ -1,10 +1,11 @@
 import { Button, cn, Skeleton } from '@couriercrow/ui'
-import { ArrowDownUp, ListFilter, Search, SquarePen, X } from 'lucide-react'
+import { ArrowDownUp, ListFilter, Search, Settings, SquarePen, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 
 import type { AppSummary, MailboxSummary, ThreadSummary } from '../api/types'
 import { IconButton, IconLink } from '../icon-button'
+import { setShowsImages, useShowsImages } from '../image-setting'
 import { appPath } from '../paths'
 import { formatParticipants, formatThreadTime } from './format-thread'
 import {
@@ -18,7 +19,7 @@ import { ListMenu, ListMenuItem, ListMenuSeparator } from './list-menu'
 import { LoadMore } from './load-more'
 import type { useInbox } from './use-inbox'
 
-export type OpenMenu = 'filter' | 'sort' | null
+export type OpenMenu = 'filter' | 'settings' | 'sort' | null
 
 type SidebarProps = {
   apps: AppSummary[]
@@ -134,6 +135,8 @@ function ThreadList({
   const [text, setText] = useState(state.search)
   const filterButton = useRef<HTMLButtonElement>(null)
   const rows = useRef<HTMLDivElement>(null)
+  const settingsButton = useRef<HTMLButtonElement>(null)
+  const showsImages = useShowsImages()
   const sortButton = useRef<HTMLButtonElement>(null)
   const writtenSearch = useRef(state.search)
   const closeMenu = useCallback(() => {
@@ -220,7 +223,7 @@ function ThreadList({
     new Set(mailboxes.map(({ address }) => address.slice(address.lastIndexOf('@')))).size > 1
   const showsMailbox = mailboxes.length > 1 && state.mailboxes.length !== 1
 
-  function toggleMenu(menu: 'filter' | 'sort') {
+  function toggleMenu(menu: Exclude<OpenMenu, null>) {
     onMenuChange(openMenu === menu ? null : menu)
   }
 
@@ -255,6 +258,17 @@ function ThreadList({
           shortcut="s"
         />
 
+        <IconButton
+          aria-expanded={openMenu === 'settings'}
+          aria-haspopup="menu"
+          icon={Settings}
+          label="Settings"
+          onClick={() => {
+            toggleMenu('settings')
+          }}
+          ref={settingsButton}
+        />
+
         <IconLink icon={SquarePen} label="Compose" shortcut="c" to={composeLink} />
 
         {openMenu === 'filter' ? (
@@ -264,6 +278,19 @@ function ThreadList({
             onClose={closeMenu}
             trigger={filterButton}
           />
+        ) : null}
+
+        {openMenu === 'settings' ? (
+          <ListMenu label="Settings" onClose={closeMenu} trigger={settingsButton}>
+            <ListMenuItem
+              isChecked={showsImages}
+              label="Show images in mail"
+              onChoose={() => {
+                setShowsImages(!showsImages)
+              }}
+              type="checkbox"
+            />
+          </ListMenu>
         ) : null}
 
         {openMenu === 'sort' ? (

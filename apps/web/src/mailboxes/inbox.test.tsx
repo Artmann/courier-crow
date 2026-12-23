@@ -5,6 +5,7 @@ import { useLocation } from 'react-router'
 
 import type { ThreadSummary } from '../api/types'
 import { AppRoutes } from '../app'
+import { setShowsImages } from '../image-setting'
 import { jsonResponse, mockFetch, renderWithProviders } from '../test-utils'
 import { meWith, pause, serveApi, summary, thread, writes } from '../threads/test-fixtures'
 import { hideToast } from '../toast'
@@ -14,6 +15,7 @@ const originalFetch = globalThis.fetch
 afterEach(async () => {
   cleanup()
   hideToast()
+  setShowsImages(true)
   await pause(30)
   Reflect.set(globalThis, 'fetch', originalFetch)
 })
@@ -301,6 +303,25 @@ describe('The inbox', () => {
 
     expect(await screen.findByText('Invoice')).not.toBeNull()
     expect(screen.queryByText('The server is busy.')).toBeNull()
+  })
+
+  it('remembers in this browser that images are blocked', async () => {
+    const user = userEvent.setup()
+
+    serve()
+    renderInbox()
+
+    await screen.findByText('Invoice')
+    await user.click(screen.getByRole('button', { name: 'Settings' }))
+
+    const item = () => screen.getByRole('menuitemcheckbox', { name: 'Show images in mail' })
+
+    expect(item().getAttribute('aria-checked')).toEqual('true')
+
+    await user.click(item())
+
+    expect(item().getAttribute('aria-checked')).toEqual('false')
+    expect(window.localStorage.getItem('courier-crow:images')).toEqual('blocked')
   })
 
   it('finds a conversation in the command menu', async () => {

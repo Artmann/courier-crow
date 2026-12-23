@@ -49,7 +49,7 @@ function renderView(body: AppMessage) {
 }
 
 describe('AppMessageView', () => {
-  it('shows the details and the HTML in a sandboxed frame with images blocked', async () => {
+  it('shows the details and the HTML in a sandboxed frame with its images', async () => {
     const requests = renderView(message())
 
     expect(await screen.findByRole('heading', { name: 'Welcome' })).not.toBeNull()
@@ -69,11 +69,11 @@ describe('AppMessageView', () => {
     const frame = screen.getByTitle('Message from no-reply@acme.dev')
 
     expect(frame.getAttribute('sandbox')).toEqual(
-      'allow-popups allow-popups-to-escape-sandbox'
+      'allow-popups allow-popups-to-escape-sandbox allow-same-origin'
     )
     expect(frame.getAttribute('srcdoc')).toContain('Welcome, Kim')
-    expect(frame.getAttribute('srcdoc')).not.toContain('tracker.example')
-    expect(screen.getByRole('button', { name: 'Show images' })).not.toBeNull()
+    expect(frame.getAttribute('srcdoc')).toContain('tracker.example')
+    expect(screen.queryByRole('button', { name: 'Show images' })).toBeNull()
   })
 
   it('shows the plain text in its own tab', async () => {

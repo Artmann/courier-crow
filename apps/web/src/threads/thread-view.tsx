@@ -317,7 +317,7 @@ function ThreadContent({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-12 shrink-0 items-center gap-0.5 pr-2 pl-1 md:h-11 md:pl-4">
+      <div className="flex h-12 shrink-0 items-center gap-0.5 pr-2 pl-1 md:h-11 md:pl-6">
         <BackLink />
 
         <p className="mr-auto truncate text-muted-foreground">
@@ -347,8 +347,8 @@ function ThreadContent({
         )}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-10 [scrollbar-width:thin] md:px-10 md:pt-6 md:pb-14">
-        <div className="mx-auto max-w-170">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-10 [scrollbar-width:thin] md:px-6 md:pt-5 md:pb-14">
+        <div className="max-w-240">
           {thread.isPending ? <LoadingThread /> : null}
 
           {thread.isError ? (
@@ -442,7 +442,7 @@ function ThreadContent({
 
         {recovered !== undefined && session === null && canSend ? (
           <div
-            className="mb-7 flex flex-col items-start gap-2 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100"
+            className="mb-7 flex max-w-170 flex-col items-start gap-2 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100"
             role="alert"
           >
             <p>Your last changes could not be saved. {recovered.message}</p>
@@ -498,13 +498,13 @@ function ThreadContent({
         </div>
 
         {notice === null ? null : (
-          <p className="mb-4 text-muted-foreground md:ml-9" role="status">
+          <p className="mb-4 text-muted-foreground md:ml-9 md:max-w-161" role="status">
             {notice}
           </p>
         )}
 
         {session === null && canSend ? (
-          <div className="flex flex-col gap-2 md:ml-9">
+          <div className="flex flex-col gap-2 md:ml-9 md:max-w-161">
             <button
               className="flex min-h-26 w-full cursor-text flex-col justify-between rounded-[10px] bg-raised px-3.5 pt-3 pb-3 text-left text-muted-foreground shadow-panel outline-none hover:shadow-panel-focus focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-default disabled:opacity-60"
               data-reply=""
@@ -529,7 +529,7 @@ function ThreadContent({
         {session !== null ? (
           <section
             aria-label="Reply"
-            className="md:ml-9"
+            className="md:ml-9 md:max-w-161"
             data-reply-form=""
           >
             <ComposeForm

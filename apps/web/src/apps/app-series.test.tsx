@@ -238,9 +238,9 @@ describe('EnrollmentView', () => {
 
     const frame = within(items[0] as HTMLElement).getByTitle('Step 1 of onboarding')
 
-    expect(frame.getAttribute('sandbox')).toEqual('allow-popups allow-popups-to-escape-sandbox')
+    expect(frame.getAttribute('sandbox')).toEqual('allow-popups allow-popups-to-escape-sandbox allow-same-origin')
     expect(frame.getAttribute('srcdoc')).toContain('Welcome, Kim')
-    expect(frame.getAttribute('srcdoc')).not.toContain('tracker.example')
+    expect(frame.getAttribute('srcdoc')).toContain('tracker.example')
 
     await userEvent.click(within(items[0] as HTMLElement).getByRole('tab', { name: 'Text' }))
 
