@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Courier Crow · Workbench</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    color-scheme: light dark;
+    --chrome: light-dark(oklch(97.6% 0.0015 260), oklch(14.5% 0.004 265));
+    --panel: light-dark(oklch(99.8% 0.0005 260), oklch(17.8% 0.005 265));
+    --raised: light-dark(oklch(99.8% 0.0005 260), oklch(21.5% 0.006 265));
+    --hover: light-dark(oklch(20% 0.01 260 / 0.04), oklch(95% 0.01 260 / 0.045));
+    --selected: light-dark(oklch(20% 0.01 260 / 0.075), oklch(95% 0.01 260 / 0.09));
+    --line: light-dark(oklch(20% 0.01 260 / 0.09), oklch(95% 0.01 260 / 0.085));
+    --edge: light-dark(oklch(20% 0.01 260 / 0.14), oklch(95% 0.01 260 / 0.14));
+    --text: light-dark(oklch(21% 0.008 260), oklch(95% 0.003 260));
+    --soft: light-dark(oklch(42% 0.008 260), oklch(76% 0.007 260));
+    --faint: light-dark(oklch(54% 0.007 260), oklch(60% 0.008 260));
+    --accent: light-dark(oklch(55% 0.18 255), oklch(69% 0.15 250));
+    --accent-fill: oklch(54% 0.18 257);
+    --lift: 0 1px 2px light-dark(oklch(20% 0.01 260 / 0.05), oklch(5% 0 0 / 0.3));
+    --shadow: 0 0 0 1px var(--edge), 0 4px 8px light-dark(oklch(20% 0.01 260 / 0.04), oklch(5% 0 0 / 0.2)), 0 16px 40px light-dark(oklch(20% 0.01 260 / 0.13), oklch(5% 0 0 / 0.5));
+  }
+
+  :root[data-theme='dark'] { color-scheme: dark; }
+  :root[data-theme='light'] { color-scheme: light; }
+
+  * { box-sizing: border-box; margin: 0; }
+  button, input, textarea { background: none; border: 0; color: inherit; font: inherit; letter-spacing: inherit; padding: 0; }
+  button { cursor: pointer; }
+  input, textarea { outline: none; }
+  ::placeholder { color: var(--faint); opacity: 1; }
+  :is(button, .row):focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+  [hidden] { display: none !important; }
+  svg { fill: none; flex-shrink: 0; height: 16px; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.5; width: 16px; }
+
+  body {
+    background: var(--chrome);
+    color: var(--text);
+    font: 13px/1.45 Inter, system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: 'cv11', 'ss03';
+    letter-spacing: -0.008em;
+    overflow: hidden;
+  }
+
+  kbd { color: var(--faint); font: 500 11px/16px Inter, sans-serif; letter-spacing: 0.02em; }
+
+  .app { display: grid; grid-template-columns: 1fr; height: 100dvh; }
+
+  /* Sidebar. Everything starts on one edge: 18px in, highlights at 10px. */
+  .sidebar { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  .head { align-items: center; display: flex; gap: 2px; height: 52px; padding: 0 10px 0 18px; }
+  .head h1 { font-size: 13px; font-weight: 600; margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .icon { border-radius: 6px; color: var(--soft); display: grid; flex-shrink: 0; height: 28px; place-items: center; position: relative; width: 28px; }
+  .icon:is(:hover, [aria-expanded='true']) { background: var(--selected); color: var(--text); }
+  .icon.on::before { background: var(--accent); border-radius: 50%; box-shadow: 0 0 0 2px var(--chrome); content: ''; height: 6px; position: absolute; right: 4px; top: 4px; width: 6px; }
+
+  .search { align-items: center; background: var(--hover); border-radius: 7px; color: var(--faint); display: flex; flex-shrink: 0; gap: 8px; height: 32px; margin: 0 10px 6px; padding: 0 10px 0 8px; }
+  .search:focus-within { box-shadow: inset 0 0 0 1px var(--edge); }
+  .search input { color: var(--text); flex: 1; min-width: 0; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 10px 2px; }
+  .chips button { align-items: center; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--line); color: var(--soft); display: flex; font-size: 12px; gap: 4px; height: 24px; padding: 0 5px 0 8px; }
+  .chips button:hover { background: var(--hover); color: var(--text); }
+  .chips svg { height: 12px; width: 12px; }
+
+  .rows { flex: 1; overflow-y: auto; padding: 0 10px 16px; scrollbar-width: thin; }
+  .rows h2 { color: var(--faint); font-size: 12px; font-weight: 500; padding: 14px 8px 6px; }
+  .row { border-radius: 7px; cursor: default; display: grid; gap: 2px 12px; grid-template-columns: minmax(0, 1fr) auto; margin-bottom: 1px; padding: 8px; text-align: left; width: 100%; }
+  .row:hover { background: var(--hover); }
+  .row[aria-current='true'] { background: var(--selected); }
+  .row > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row b { color: var(--soft); font-weight: 450; }
+  .row b small { color: var(--faint); font-size: 12px; font-weight: 400; margin-left: 6px; }
+  .row time, .row span { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
+  .row p { color: var(--faint); }
+  .row.unread b { color: var(--text); font-weight: 600; }
+  .row.unread p { color: var(--text); }
+  .row.unread time::before { background: var(--accent); border-radius: 50%; content: ''; display: inline-block; height: 6px; margin-right: 7px; vertical-align: 1.5px; width: 6px; }
+  .none { color: var(--faint); padding: 14px 8px; }
+
+  /* Thread */
+  .main { background: var(--panel); display: none; flex-direction: column; min-height: 0; min-width: 0; }
+  .open .main { display: flex; }
+  .open .sidebar { display: none; }
+  .bar { align-items: center; display: flex; flex-shrink: 0; gap: 2px; height: 44px; padding: 0 8px 0 16px; }
+  .bar p { color: var(--faint); margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  [data-tip]::after { background: var(--raised); border-radius: 6px; box-shadow: var(--shadow); color: var(--text); content: attr(data-tip); font-size: 12px; line-height: 16px; opacity: 0; padding: 5px 8px; pointer-events: none; position: absolute; right: 0; top: calc(100% + 6px); white-space: nowrap; z-index: 2; }
+  [data-tip]:not([aria-expanded='true']):is(:hover, :focus-visible)::after { opacity: 1; transition: opacity 0.12s 0.35s; }
+
+  .scroll { flex: 1; overflow-y: auto; padding: 20px 16px 40px; scrollbar-width: thin; }
+  .column { margin: 0 auto; max-width: 680px; }
+  .column h1 { font-size: 20px; font-weight: 600; letter-spacing: -0.018em; line-height: 1.3; margin-bottom: 28px; text-wrap: balance; }
+  .message { display: grid; gap: 0 12px; grid-template-columns: 24px minmax(0, 1fr); padding-bottom: 32px; }
+  .face { background: var(--selected); border-radius: 50%; color: var(--soft); display: grid; font-size: 9.5px; font-weight: 600; height: 24px; letter-spacing: 0.01em; place-items: center; width: 24px; }
+  .face.me { background: var(--accent-fill); color: oklch(98% 0.005 250); }
+  .by { align-items: baseline; display: flex; gap: 8px; line-height: 24px; min-width: 0; }
+  .by b { font-weight: 550; white-space: nowrap; }
+  .by span { color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .by time { color: var(--faint); flex-shrink: 0; font-size: 12px; font-variant-numeric: tabular-nums; margin-left: auto; }
+  .text { color: light-dark(oklch(28% 0.008 260), oklch(88% 0.004 260)); font-size: 14px; letter-spacing: -0.006em; line-height: 22px; margin-top: 4px; overflow-wrap: anywhere; }
+  .text p { white-space: pre-wrap; }
+  .text p + p { margin-top: 12px; }
+  .file { align-items: center; border-radius: 7px; box-shadow: inset 0 0 0 1px var(--line); color: var(--soft); display: inline-flex; gap: 8px; height: 32px; margin-top: 14px; padding: 0 10px 0 8px; }
+  .file:hover { background: var(--hover); color: var(--text); }
+  .file small { color: var(--faint); font-size: 12px; }
+
+  .editor { background: var(--raised); border-radius: 10px; box-shadow: 0 0 0 1px var(--line), var(--lift); }
+  .editor:focus-within { box-shadow: 0 0 0 1px var(--edge), var(--lift); }
+  .editor:not(.new) { margin-left: 36px; }
+  .editor label { align-items: center; border-bottom: 1px solid var(--line); color: var(--faint); display: grid; grid-template-columns: 56px 1fr; height: 40px; padding: 0 14px; }
+  .editor label input { color: var(--text); min-width: 0; }
+  .editor textarea { display: block; field-sizing: content; font-size: 14px; letter-spacing: -0.006em; line-height: 22px; max-height: 360px; min-height: 66px; padding: 12px 14px 4px; resize: none; width: 100%; }
+  .editor.new textarea { min-height: 240px; }
+  .editor footer { align-items: center; color: var(--faint); display: flex; font-size: 12px; justify-content: space-between; padding: 8px 8px 8px 14px; }
+  .send { background: var(--accent-fill); border-radius: 6px; color: oklch(98.5% 0.005 250); font-size: 13px; font-weight: 500; height: 28px; padding: 0 12px; }
+  .send:hover { filter: brightness(1.08); }
+  .send:disabled { background: var(--hover); color: var(--faint); cursor: default; filter: none; }
+  .blank { color: var(--faint); margin: auto; }
+
+  /* Filter and sort menus */
+  .menu { background: var(--raised); border: 0; border-radius: 10px; box-shadow: var(--shadow); color: var(--text); inset: auto; padding: 5px; width: 232px; }
+  .menu h3 { color: var(--faint); font-size: 12px; font-weight: 500; padding: 8px 8px 4px; }
+  .menu hr { border: 0; border-top: 1px solid var(--line); margin: 5px -5px; }
+  .menu button { align-items: center; border-radius: 6px; display: flex; gap: 8px; height: 30px; padding: 0 8px; text-align: left; width: 100%; }
+  .menu button:is(:hover, :focus-visible) { background: var(--selected); outline: 0; }
+  .menu button span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .menu button small { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .menu button svg { height: 14px; stroke-width: 1.75; width: 14px; }
+  .menu button[aria-checked='false'] svg { visibility: hidden; }
+
+  /* Command menu */
+  dialog { background: var(--raised); border: 0; border-radius: 12px; box-shadow: var(--shadow); color: var(--text); margin: 14vh auto auto; max-width: calc(100vw - 24px); padding: 0; width: 560px; }
+  dialog::backdrop { background: oklch(10% 0.005 260 / 0.35); }
+  dialog input { border-bottom: 1px solid var(--line); font-size: 15px; height: 48px; padding: 0 16px; width: 100%; }
+  .options { max-height: 340px; overflow-y: auto; padding: 6px; }
+  .options button { align-items: center; border-radius: 7px; display: flex; gap: 10px; height: 34px; padding: 0 10px; text-align: left; width: 100%; }
+  .options button[aria-selected='true'] { background: var(--selected); }
+  .options span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .options small { color: var(--faint); font-size: 12px; }
+
+  .toast { align-items: center; background: var(--raised); border-radius: 8px; bottom: 20px; box-shadow: var(--shadow); display: flex; gap: 14px; left: 50%; padding: 9px 14px; position: fixed; transform: translateX(-50%); white-space: nowrap; }
+  .toast button { color: var(--accent); font-weight: 500; }
+
+  @media (min-width: 860px) {
+    .app { grid-template-columns: 348px minmax(0, 1fr); }
+    .sidebar, .open .sidebar { display: flex; }
+    .main { border-radius: 10px; box-shadow: 0 0 0 1px var(--line), var(--lift); display: flex; margin: 8px 8px 8px 0; }
+    .back { display: none; }
+    .scroll { padding: 28px 40px 56px; }
+  }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="sidebar">
+    <div class="head">
+      <h1 id="source"></h1>
+      <button class="icon" id="filter" aria-label="Filter" aria-haspopup="menu" data-tip="Filter  F"><svg viewBox="0 0 16 16"><path d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3"/></svg></button>
+      <button class="icon" id="sort" aria-label="Sort" aria-haspopup="menu" data-tip="Sort  S"><svg viewBox="0 0 16 16"><path d="M5 3v10M2.5 10.5 5 13l2.5-2.5M11 13V3M8.5 5.5 11 3l2.5 2.5"/></svg></button>
+      <button class="icon" id="compose" aria-label="Compose" data-tip="Compose  C"><svg viewBox="0 0 16 16"><path d="M7.5 3H4a1.5 1.5 0 0 0-1.5 1.5V12A1.5 1.5 0 0 0 4 13.5h7.5A1.5 1.5 0 0 0 13 12V8.5M12 2.2l1.8 1.8L8.5 9.3l-2.3.5.5-2.3Z"/></svg></button>
+    </div>
+    <label class="search"><svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25"/><path d="m10.25 10.25 3 3"/></svg><input id="search" placeholder="Search" aria-label="Search mail"><kbd>/</kbd></label>
+    <div class="chips" id="chips"></div>
+    <div class="rows" id="rows"></div>
+  </aside>
+  <main class="main" id="main"></main>
+</div>
+<div class="menu" id="popup" popover role="menu"></div>
+<dialog id="menu" aria-label="Command menu"><input id="command" placeholder="Type a command or find a conversation…" aria-label="Command"><div class="options" id="options" role="listbox"></div></dialog>
+<div class="toast" id="toast" role="status" hidden><span></span><button>Undo</button></div>
+
+<script>
+  // Mockup only: data lives in memory and nothing is sent.
+  const $ = (id) => document.getElementById(id)
+  const me = 'Chris'
+  const mail = (from, address, at, text, file) => ({ address, at, file, from, text })
+  const threads = [
+    { id: 1, mailbox: 'hello', group: 'Today', stamp: 7, when: '10:58', unread: true, subject: 'Shopping list doubles the garlic', messages: [
+      mail('Priya Raman', 'priya@example.com', 'Today 10:42', "Hi Chris,\n\nWhen I add the gazpacho and the bruschetta to the same shopping list, it says 8 cloves of garlic. Each recipe needs 2, so I'd expect 4. Screenshot attached.\n\nPriya", ['shopping-list.png', '214 KB']),
+      mail('Priya Raman', 'priya@example.com', 'Today 10:58', "It only happens when both recipes are set to 4 servings. At 2 servings the number is right.") ] },
+    { id: 2, mailbox: 'chris', group: 'Today', stamp: 6, when: '09:15', unread: true, subject: 'Rate limits on the MCP server', messages: [
+      mail('Leo Fontaine', 'leo@example.com', 'Today 09:15', "Hi,\n\nWe're connecting Tiny Plates to our meal planner. Is there a rate limit on recipe search, and is there a way to ask for more than five results at a time?\n\nLeo") ] },
+    { id: 3, mailbox: 'billing', group: 'Today', stamp: 5, when: '08:30', unread: true, subject: 'Invoice 2026-114', messages: [
+      mail('Northwind Hosting', 'billing@example.com', 'Today 08:30', 'Your invoice for December is attached. It will be charged to the card on file on January 2.', ['invoice-2026-114.pdf', '48 KB']) ] },
+    { id: 4, mailbox: 'chris', group: 'This week', stamp: 4, when: 'Mon', subject: 'Moving the weekly email to Sunday', messages: [
+      mail('Hannah Ito', 'hannah@example.com', 'Mon 14:02', 'Could the weekly pantry email arrive on Sunday evening? By Monday I have already done the shopping.'),
+      mail(me, 'chris@acme.dev', 'Mon 15:20', "Good point. I've moved yours to Sunday at 18:00."),
+      mail('Hannah Ito', 'hannah@example.com', 'Mon 15:41', 'That works much better, thanks.') ] },
+    { id: 5, mailbox: 'hello', group: 'Earlier', stamp: 3, when: 'Dec 18', subject: 'Exporting saved recipes', messages: [
+      mail('Tom Becker', 'tom@example.com', 'Dec 18 19:12', "Is there a way to export everything I've saved? A PDF would be ideal, but CSV is fine too.") ] },
+    { id: 6, mailbox: 'hello', group: 'Earlier', stamp: 2, when: 'Dec 16', subject: 'Recipe page returns 404', messages: [
+      mail('Oskar Nyberg', 'oskar@example.com', 'Dec 16 11:05', 'The link to the rye bread recipe in my list goes to a page that no longer exists.'),
+      mail(me, 'hello@acme.dev', 'Dec 16 11:48', 'The publisher took it down. I removed it from search and flagged it in your list.') ] },
+    { id: 7, mailbox: 'chris', group: 'Earlier', stamp: 1, when: 'Dec 12', subject: 'Gluten filter misses soy sauce', messages: [
+      mail('Sara Nilsson', 'sara@example.com', 'Dec 12 20:33', 'The gluten-free filter still shows recipes with regular soy sauce. Here are three I found this week.') ] }
+  ]
+  const domain = 'acme.dev'
+  const mailboxes = ['billing', 'chris', 'hello']
+  const sorts = { Newest: (a, b) => b.stamp - a.stamp, Oldest: (a, b) => a.stamp - b.stamp, Sender: (a, b) => a.messages[0].from.localeCompare(b.messages[0].from) }
+  const state = { attachments: false, composing: false, drafts: {}, mailboxes: new Set(), query: '', selected: 1, sort: 'Newest', view: 'Inbox' }
+  let choice = 0, choices = [], timer
+
+  const node = (tag, props = {}, ...children) => {
+    const element = Object.assign(document.createElement(tag), props)
+    element.append(...children.filter((child) => child !== undefined && child !== null))
+    return element
+  }
+  const icons = {
+    archive: '<path d="M2.5 3h11v3h-11zM3.5 6v7h9V6M6.5 9h3"/>',
+    check: '<path d="m3.5 8.5 3 3 6-7"/>',
+    close: '<path d="m4.5 4.5 7 7m0-7-7 7"/>',
+    back: '<path d="M10 3 5 8l5 5"/>',
+    file: '<path d="M9 2H4v12h8V5ZM9 2v3h3"/>',
+    unread: '<path d="M2.5 4h11v8.5h-11zM2.5 4.5 8 9l5.5-4.5"/>'
+  }
+  const icon = (name) => { const holder = document.createElement('span'); holder.innerHTML = `<svg viewBox="0 0 16 16">${icons[name]}</svg>`; return holder.firstChild }
+  const current = () => threads.find((thread) => thread.id === state.selected)
+  const people = (thread) => [...new Set(thread.messages.map((message) => message.from))].join(', ')
+  const initials = (name) => name.split(' ').map((word) => word[0]).slice(0, 2).join('')
+  const inView = (thread, view) => view === 'Archived' ? thread.archived : !thread.archived && (view === 'Inbox' || thread.unread || thread.id === state.selected)
+  const visible = () => threads.filter((thread) => inView(thread, state.view) &&
+    (state.mailboxes.size === 0 || state.mailboxes.has(thread.mailbox)) &&
+    (!state.attachments || thread.messages.some((message) => message.file)) &&
+    `${thread.subject} ${people(thread)} ${thread.messages.map((message) => message.text).join(' ')}`.toLowerCase().includes(state.query.toLowerCase())).sort(sorts[state.sort])
+
+  function renderList() {
+    const chosen = [...state.mailboxes]
+    $('source').textContent = chosen.length === 0 ? 'From all mailboxes' : chosen.length === 1 ? `From ${chosen[0]}@${domain}` : `From ${chosen.length} mailboxes`
+    const chips = [
+      state.view !== 'Inbox' && [state.view, () => setView('Inbox')],
+      ...chosen.map((name) => [name, () => toggleMailbox(name)]),
+      state.attachments && ['Has attachment', toggleAttachments]
+    ].filter(Boolean)
+    $('chips').hidden = chips.length === 0
+    $('chips').replaceChildren(...chips.map(([label, clear]) => {
+      const chip = node('button', { onclick: clear }, label, icon('close'))
+      chip.setAttribute('aria-label', `Remove filter: ${label}`)
+      return chip
+    }))
+    $('filter').classList.toggle('on', chips.length > 0)
+    $('sort').classList.toggle('on', state.sort !== 'Newest')
+
+    const list = visible()
+    let group
+    $('rows').replaceChildren(...(list.length === 0
+      ? [node('p', { className: 'none', textContent: state.query ? `No mail matches “${state.query}”.` : chips.length > 0 ? 'No mail matches these filters.' : 'You’re all caught up.' })]
+      : list.flatMap((thread) => {
+        const row = node('button', { className: `row${thread.unread ? ' unread' : ''}`, onclick: () => select(thread.id, true) },
+          node('b', {}, people(thread), thread.messages.length > 1 ? node('small', { textContent: thread.messages.length }) : null),
+          node('time', { textContent: thread.when }),
+          node('p', { textContent: thread.subject }),
+          chosen.length === 1 ? null : node('span', { textContent: thread.mailbox }))
+        row.setAttribute('aria-current', !state.composing && thread.id === state.selected)
+        const heading = state.sort !== 'Sender' && thread.group !== group ? [node('h2', { textContent: thread.group })] : []
+        group = thread.group
+        return [...heading, row]
+      })))
+    $('rows').querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
+  }
+
+  const action = (label, name, key, onclick) => { const button = node('button', { className: 'icon', onclick }, icon(name)); button.setAttribute('aria-label', label); button.dataset.tip = `${label}  ${key}`; return button }
+  const back = () => { const button = node('button', { className: 'icon back', onclick: () => $('app').classList.remove('open') }, icon('back')); button.setAttribute('aria-label', 'Back to list'); return button }
+
+  function editor(key, placeholder, note, isNew) {
+    const area = node('textarea', { id: 'reply', placeholder, value: state.drafts[key] ?? '' })
+    const button = node('button', { className: 'send', disabled: area.value.trim() === '', onclick: send, textContent: 'Send', title: '⌘ Enter' })
+    area.setAttribute('aria-label', isNew ? 'Message' : 'Reply')
+    area.oninput = () => { state.drafts[key] = area.value; button.disabled = area.value.trim() === '' }
+    const field = (name) => node('label', {}, name, node('input', { id: name.toLowerCase() }))
+    return node('div', { className: `editor${isNew ? ' new' : ''}` }, ...(isNew ? [field('To'), field('Subject')] : []), area, node('footer', {}, note, button))
+  }
+
+  function renderThread() {
+    const thread = current()
+    if (state.composing) {
+      $('main').replaceChildren(node('div', { className: 'bar' }, back(), node('p', { textContent: 'New message' })),
+        node('div', { className: 'scroll' }, node('div', { className: 'column' }, editor('new', 'Write your message…', 'From chris@acme.dev', true))))
+      return
+    }
+    if (thread === undefined) {
+      $('main').replaceChildren(node('p', { className: 'blank', textContent: 'No conversation selected' }))
+      return
+    }
+    const other = thread.messages.find((message) => message.from !== me) ?? thread.messages[0]
+    const column = node('div', { className: 'column' },
+      node('h1', { textContent: thread.subject }),
+      node('div', {}, ...thread.messages.map((message) => node('article', { className: 'message' },
+        node('span', { className: `face${message.from === me ? ' me' : ''}`, textContent: initials(message.from) }),
+        node('div', {},
+          node('div', { className: 'by' }, node('b', { textContent: message.from }), node('span', { textContent: message.address }), node('time', { textContent: message.at })),
+          node('div', { className: 'text' }, ...message.text.split('\n\n').map((paragraph) => node('p', { textContent: paragraph }))),
+          message.file ? node('button', { className: 'file' }, icon('file'), message.file[0], node('small', { textContent: message.file[1] })) : null)))),
+      editor(thread.id, `Reply to ${other.from}…`, `From ${thread.mailbox}@${domain}`, false))
+    $('main').replaceChildren(node('div', { className: 'bar' }, back(), node('p', { textContent: `${thread.mailbox}@${domain}` }),
+      action(thread.unread ? 'Mark read' : 'Mark unread', 'unread', 'U', toggleUnread),
+      action(thread.archived ? 'Move to inbox' : 'Archive', 'archive', 'E', archive)),
+      node('div', { className: 'scroll' }, column))
+  }
+
+  const render = () => { renderList(); renderThread() }
+
+  function select(id, open) {
+    const thread = threads.find((candidate) => candidate.id === id)
+    state.composing = false
+    state.selected = id
+    if (thread) { thread.unread = false }
+    if (open) { $('app').classList.add('open') }
+    render()
+  }
+  // A filter keeps the open conversation when it still shows.
+  function refilter() { const list = visible(); if (!list.some((thread) => thread.id === state.selected)) { state.selected = list[0]?.id } state.composing = false; render(); if ($('popup').matches(':popover-open')) { fillPopup() } }
+  function setView(view) { state.view = view; if (view === 'Unread' && !current()?.unread) { state.selected = undefined } refilter() }
+  function toggleMailbox(name) { state.mailboxes.has(name) ? state.mailboxes.delete(name) : state.mailboxes.add(name); refilter() }
+  function toggleAttachments() { state.attachments = !state.attachments; refilter() }
+
+  let popupKind
+  function fillPopup() {
+    const focused = [...$('popup').querySelectorAll('button')].indexOf(document.activeElement)
+    const item = (label, checked, onclick, count, role = 'menuitemcheckbox') => {
+      const button = node('button', { onclick }, icon('check'), node('span', { textContent: label }), count === undefined ? null : node('small', { textContent: count }))
+      button.setAttribute('role', role)
+      button.setAttribute('aria-checked', checked)
+      return button
+    }
+    const inbox = threads.filter((thread) => !thread.archived)
+    $('popup').replaceChildren(...(popupKind === 'sort'
+      ? [['Newest', 'Newest first'], ['Oldest', 'Oldest first'], ['Sender', 'Sender, A to Z']].map(([key, label]) => item(label, state.sort === key, () => { state.sort = key; $('popup').hidePopover(); render() }, undefined, 'menuitemradio'))
+      : [
+        ...[['Inbox', inbox.length], ['Unread', inbox.filter((thread) => thread.unread).length], ['Archived', threads.length - inbox.length]].map(([view, count]) => item(view, state.view === view, () => setView(view), count, 'menuitemradio')),
+        node('hr'), item('Has attachment', state.attachments, toggleAttachments),
+        node('hr'), node('h3', { textContent: 'Mailboxes' }),
+        ...mailboxes.map((name) => item(`${name}@${domain}`, state.mailboxes.has(name), () => toggleMailbox(name)))
+      ]))
+    $('popup').querySelectorAll('button')[focused]?.focus()
+  }
+  function openPopup(kind) {
+    if ($('popup').matches(':popover-open')) { $('popup').hidePopover(); if (popupKind === kind) { return } }
+    popupKind = kind
+    fillPopup()
+    $('app').classList.remove('open')
+    const box = $(kind).getBoundingClientRect()
+    $('popup').setAttribute('aria-label', kind === 'sort' ? 'Sort' : 'Filter')
+    $('popup').style.top = `${box.bottom + 6}px`
+    $('popup').style.left = `${Math.max(8, Math.min(box.left, innerWidth - 240))}px`
+    $('popup').showPopover()
+    for (const name of ['filter', 'sort']) { $(name).toggleAttribute('aria-expanded', false) }
+    $(kind).setAttribute('aria-expanded', true)
+    $('popup').querySelector('button').focus()
+  }
+  // A press on the button that opened the menu closes it, not reopens it.
+  let pressed
+  for (const kind of ['filter', 'sort']) {
+    $(kind).onpointerdown = () => { pressed = $('popup').matches(':popover-open') && popupKind === kind }
+    $(kind).onclick = () => { if (!pressed) { openPopup(kind) } pressed = false }
+  }
+  $('popup').addEventListener('toggle', (event) => { if (!$('popup').matches(':popover-open')) { $('filter').removeAttribute('aria-expanded'); $('sort').removeAttribute('aria-expanded') } })
+  function move(step) {
+    const list = visible()
+    const index = list.findIndex((thread) => thread.id === state.selected)
+    const next = list[Math.max(0, Math.min(list.length - 1, index + step))]
+    if (next) { select(next.id) }
+  }
+  function toggleUnread() { const thread = current(); if (thread) { thread.unread = !thread.unread; render() } }
+  function archive() {
+    const thread = current()
+    if (!thread) { return }
+    const list = visible(), index = list.indexOf(thread), next = list[index + 1] ?? list[index - 1]
+    thread.archived = !thread.archived
+    select(next?.id)
+    toast(thread.archived ? 'Archived' : 'Moved to inbox', () => { thread.archived = !thread.archived; select(thread.id) })
+  }
+  function compose() { state.composing = true; $('app').classList.add('open'); render(); $('to').focus() }
+  function send() {
+    const text = $('reply').value.trim()
+    if (text === '') { return }
+    const { mailbox: openMailbox } = current()
+    const message = mail(me, `${state.composing ? 'chris' : openMailbox}@${domain}`, 'Just now', text)
+    if (state.composing) {
+      const to = $('to').value.trim()
+      if (to === '') { $('to').focus(); return toast('Add a recipient first') }
+      const thread = { id: Date.now(), mailbox: 'chris', group: 'Today', stamp: Date.now(), when: 'Now', subject: $('subject').value.trim() || 'No subject', messages: [message] }
+      threads.unshift(thread)
+      delete state.drafts.new
+      Object.assign(state, { attachments: false, mailboxes: new Set(), view: 'Inbox' })
+      select(thread.id)
+    } else {
+      const thread = current()
+      thread.messages.push(message)
+      thread.when = 'Now'
+      delete state.drafts[thread.id]
+      Object.assign(thread, { group: 'Today', stamp: Date.now() })
+      render()
+    }
+    toast('Sent')
+  }
+  function toast(text, undo) {
+    clearTimeout(timer)
+    const [label, button] = $('toast').children
+    label.textContent = text
+    button.hidden = undo === undefined
+    button.onclick = () => { $('toast').hidden = true; undo?.() }
+    $('toast').hidden = false
+    timer = setTimeout(() => { $('toast').hidden = true }, 4000)
+  }
+  const switchTheme = () => { const root = document.documentElement; const now = root.dataset.theme ?? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); root.dataset.theme = now === 'light' ? 'dark' : 'light' }
+
+  // Command menu
+  function openMenu() { $('command').value = ''; choice = 0; renderMenu(); $('menu').showModal() }
+  function renderMenu() {
+    const query = $('command').value.toLowerCase()
+    choices = [
+      ['Compose message', 'C', compose], ['Reply', 'R', () => $('reply')?.focus()], ['Archive or move to inbox', 'E', archive],
+      ['Mark read or unread', 'U', toggleUnread], ['Filter', 'F', () => openPopup('filter')], ['Sort', 'S', () => openPopup('sort')], ['Go to Inbox', '', () => setView('Inbox')], ['Go to Unread', '', () => setView('Unread')],
+      ['Go to Archived', '', () => setView('Archived')], ['Switch theme', '', switchTheme],
+      ...threads.map((thread) => [thread.subject, people(thread), () => { state.query = $('search').value = ''; state.attachments = false; state.mailboxes.clear(); state.view = thread.archived ? 'Archived' : 'Inbox'; select(thread.id, true) }])
+    ].filter(([label, hint]) => `${label} ${hint}`.toLowerCase().includes(query))
+    choice = Math.max(0, Math.min(choice, choices.length - 1))
+    $('options').replaceChildren(...choices.map(([label, hint], index) => {
+      const button = node('button', { onclick: () => run(index), onmousemove: () => { if (choice !== index) { choice = index; mark() } } },
+        node('span', { textContent: label }), hint.length === 1 ? node('kbd', { textContent: hint }) : node('small', { textContent: hint }))
+      button.setAttribute('role', 'option')
+      return button
+    }))
+    mark()
+  }
+  const mark = () => [...$('options').children].forEach((option, index) => { option.setAttribute('aria-selected', index === choice); if (index === choice) { option.scrollIntoView({ block: 'nearest' }) } })
+  function run(index) { const chosen = choices[index]; $('menu').close(); chosen?.[2]() }
+
+  $('command').oninput = () => { choice = 0; renderMenu() }
+  $('search').oninput = (event) => { state.query = event.target.value; renderList() }
+  $('compose').onclick = compose
+
+  document.addEventListener('keydown', (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'k') { event.preventDefault(); return $('menu').open ? $('menu').close() : openMenu() }
+    if ($('menu').open) {
+      const step = { ArrowDown: 1, ArrowUp: -1 }[event.key]
+      if (step) { event.preventDefault(); choice = Math.max(0, Math.min(choices.length - 1, choice + step)); mark() }
+      if (event.key === 'Enter') { event.preventDefault(); run(choice) }
+      return
+    }
+    if ($('popup').matches(':popover-open')) {
+      const items = [...$('popup').querySelectorAll('button')], step = { ArrowDown: 1, ArrowUp: -1, j: 1, k: -1 }[event.key]
+      if (step) { event.preventDefault(); items[(items.indexOf(document.activeElement) + step + items.length) % items.length].focus() }
+      return
+    }
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && $('reply')?.closest('.editor').contains(event.target)) { event.preventDefault(); return send() }
+    if (event.key === 'Escape') {
+      if (state.composing) { state.composing = false; $('app').classList.remove('open'); render() }
+      return document.activeElement.blur()
+    }
+    if (event.metaKey || event.ctrlKey || event.altKey || event.target.matches('input, textarea')) { return }
+    const command = { '/': () => $('search').focus(), ArrowDown: () => move(1), ArrowUp: () => move(-1), c: compose, e: archive, f: () => openPopup('filter'), j: () => move(1), k: () => move(-1), r: () => $('reply')?.focus(), s: () => openPopup('sort'), u: toggleUnread }[event.key]
+    if (command) { event.preventDefault(); command() }
+  })
+
+  render()
+</script>
+</body>
+</html>

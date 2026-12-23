@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Courier Crow · Letterpress</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,400&family=Instrument+Sans:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;1,6..72,400&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --paper: oklch(97.5% 0.012 82);
+    --paper-deep: oklch(94% 0.018 80);
+    --paper-press: oklch(91.5% 0.022 78);
+    --ink: oklch(24% 0.02 55);
+    --ink-soft: oklch(45% 0.02 60);
+    --ink-faint: oklch(62% 0.018 65);
+    --rule: oklch(87% 0.016 78);
+    --vermilion: oklch(57% 0.19 33);
+    --display: 'Fraunces', Georgia, serif;
+    --letter: 'Newsreader', Georgia, serif;
+    --ui: 'Instrument Sans', system-ui, sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; }
+
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font: 15px/1.5 var(--ui);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app { display: grid; grid-template-columns: 1fr; min-height: 100dvh; }
+
+  @media (min-width: 900px) {
+    .app { grid-template-columns: minmax(340px, 400px) 1fr; }
+  }
+
+  /* Sidebar */
+
+  .sidebar {
+    border-right: 1px solid var(--rule);
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    position: sticky;
+    top: 0;
+  }
+
+  .masthead {
+    align-items: baseline;
+    display: flex;
+    justify-content: space-between;
+    padding: 28px 24px 18px;
+  }
+
+  .wordmark { font: italic 400 26px/1 var(--display); letter-spacing: -0.01em; }
+  .wordmark b { color: var(--vermilion); font-style: normal; font-weight: 600; }
+
+  .compose {
+    background: none;
+    border: 0;
+    border-bottom: 1px solid var(--ink);
+    color: var(--ink);
+    cursor: pointer;
+    font: 500 14px var(--ui);
+    padding: 2px 0;
+  }
+
+  .compose:hover { border-color: var(--vermilion); color: var(--vermilion); }
+
+  .source {
+    align-items: center;
+    color: var(--ink-soft);
+    display: flex;
+    font-size: 13px;
+    gap: 6px;
+    padding: 0 24px 16px;
+  }
+
+  .source select {
+    appearance: none;
+    background: none;
+    border: 0;
+    color: var(--ink);
+    font: 500 13px var(--ui);
+  }
+
+  .tools { border-bottom: 1px solid var(--rule); border-top: 1px solid var(--rule); display: flex; gap: 20px; padding: 10px 24px; }
+
+  .tools a {
+    color: var(--ink-faint);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-decoration: none;
+    text-transform: uppercase;
+  }
+
+  .tools a[aria-current] { color: var(--ink); }
+  .tools a span { color: var(--vermilion); font-variant-numeric: tabular-nums; margin-left: 4px; }
+
+  .search {
+    background: none;
+    border: 0;
+    color: var(--ink);
+    font: 14px var(--ui);
+    margin-left: auto;
+    outline: none;
+    text-align: right;
+    width: 90px;
+  }
+
+  .search::placeholder { color: var(--ink-faint); }
+
+  .threads { list-style: none; overflow-y: auto; padding: 6px 0 24px; }
+
+  .thread {
+    border-bottom: 1px solid var(--rule);
+    cursor: pointer;
+    display: grid;
+    gap: 2px 12px;
+    grid-template-columns: 1fr auto;
+    margin: 0 12px;
+    padding: 14px 12px;
+    transition: background 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .thread:hover { background: var(--paper-deep); }
+  .thread[aria-selected='true'] { background: var(--paper-press); border-color: transparent; border-radius: 2px; }
+
+  .from { font-size: 13px; font-weight: 500; }
+  .unread .from { font-weight: 600; }
+
+  .when {
+    align-items: center;
+    color: var(--ink-faint);
+    display: flex;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    gap: 6px;
+  }
+
+  .unread .when::before { background: var(--vermilion); border-radius: 50%; content: ''; height: 6px; width: 6px; }
+
+  .subject { font: 400 17px/1.3 var(--display); grid-column: 1 / -1; letter-spacing: -0.005em; }
+  .unread .subject { font-weight: 600; }
+
+  .excerpt {
+    color: var(--ink-soft);
+    display: -webkit-box;
+    font-size: 13px;
+    grid-column: 1 / -1;
+    -webkit-line-clamp: 1;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  /* Reading */
+
+  .reading { display: none; padding: clamp(32px, 6vw, 72px) clamp(24px, 6vw, 96px) 120px; }
+
+  @media (min-width: 900px) { .reading { display: block; } }
+
+  .reading header { max-width: 66ch; }
+
+  .actions { display: flex; gap: 22px; margin-bottom: 40px; }
+
+  .actions button {
+    background: none;
+    border: 0;
+    color: var(--ink-soft);
+    cursor: pointer;
+    font: 500 13px var(--ui);
+    padding: 0;
+  }
+
+  .actions button:hover { color: var(--vermilion); }
+
+  h1 {
+    font: 400 clamp(30px, 3.4vw, 44px)/1.1 var(--display);
+    letter-spacing: -0.02em;
+    margin-bottom: 14px;
+  }
+
+  .meta { color: var(--ink-faint); font-size: 13px; }
+
+  .letter { border-top: 1px solid var(--rule); margin-top: 40px; max-width: 66ch; padding-top: 28px; }
+  .letter + .letter { margin-top: 28px; }
+
+  .letter-head { align-items: baseline; display: flex; justify-content: space-between; margin-bottom: 18px; }
+  .letter-head strong { font-weight: 600; }
+  .letter-head span { color: var(--ink-faint); font-size: 13px; }
+  .letter-head em { color: var(--ink-faint); font-style: normal; font-weight: 400; margin-left: 6px; }
+
+  .body { font: 400 18px/1.65 var(--letter); }
+  .body p + p { margin-top: 0.9em; }
+
+  .attachment {
+    align-items: center;
+    border: 1px solid var(--rule);
+    display: inline-flex;
+    font-size: 13px;
+    gap: 10px;
+    margin-top: 22px;
+    padding: 8px 14px 8px 10px;
+  }
+
+  .attachment i { background: var(--paper-press); display: block; height: 28px; width: 22px; }
+  .attachment small { color: var(--ink-faint); }
+
+  .reply { margin-top: 56px; max-width: 66ch; }
+
+  .reply label {
+    color: var(--ink-faint);
+    display: block;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    margin-bottom: 10px;
+    text-transform: uppercase;
+  }
+
+  .reply textarea {
+    background: none;
+    border: 0;
+    border-bottom: 1px solid var(--ink);
+    color: var(--ink);
+    font: 18px/1.65 var(--letter);
+    min-height: 96px;
+    outline: none;
+    resize: vertical;
+    width: 100%;
+  }
+
+  .reply textarea:focus { border-color: var(--vermilion); }
+
+  .reply footer { align-items: center; display: flex; justify-content: space-between; margin-top: 14px; }
+  .reply footer span { color: var(--ink-faint); font-size: 13px; }
+
+  .send {
+    background: var(--ink);
+    border: 0;
+    color: var(--paper);
+    cursor: pointer;
+    font: 500 14px var(--ui);
+    padding: 10px 22px;
+  }
+
+  .send:hover { background: var(--vermilion); }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .thread { animation: rise 0.6s cubic-bezier(0.22, 1, 0.36, 1) both; }
+    .thread:nth-child(2) { animation-delay: 40ms; }
+    .thread:nth-child(3) { animation-delay: 80ms; }
+    .thread:nth-child(4) { animation-delay: 120ms; }
+    .thread:nth-child(5) { animation-delay: 160ms; }
+    .thread:nth-child(n + 6) { animation-delay: 200ms; }
+  }
+
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="masthead">
+      <span class="wordmark">Courier <b>Crow</b></span>
+      <button class="compose">Write a letter</button>
+    </div>
+    <div class="source">
+      Reading
+      <select aria-label="From mailbox"><option>chris@acme.dev</option></select>
+    </div>
+    <nav class="tools">
+      <a href="#" aria-current="page">Inbox<span>3</span></a>
+      <a href="#">Archived</a>
+      <input class="search" placeholder="Search" aria-label="Search mail">
+    </nav>
+    <ul class="threads" role="listbox" aria-label="Conversations">
+      <li class="thread unread" role="option" aria-selected="true">
+        <span class="from">Priya Raman</span><span class="when">10:58</span>
+        <span class="subject">The shopping list doubles the garlic</span>
+        <span class="excerpt">When I add the gazpacho and the bruschetta, the list says 8 cloves instead of 4…</span>
+      </li>
+      <li class="thread unread" role="option" aria-selected="false">
+        <span class="from">Maja Lindqvist</span><span class="when">09:15</span>
+        <span class="subject">Your gazpacho changed my summer</span>
+        <span class="excerpt">I've made it four times now. Is there a version without bread for my sister?</span>
+      </li>
+      <li class="thread unread" role="option" aria-selected="false">
+        <span class="from">Leo Fontaine</span><span class="when">Yesterday</span>
+        <span class="subject">Question about the MCP server</span>
+        <span class="excerpt">We'd love to plug Tiny Plates into our meal planner. Is there a rate limit?</span>
+      </li>
+      <li class="thread" role="option" aria-selected="false">
+        <span class="from">Hannah Ito, you</span><span class="when">Mon</span>
+        <span class="subject">Weekly pantry email</span>
+        <span class="excerpt">Perfect, Sunday evening works much better for me. Thanks for changing it!</span>
+      </li>
+      <li class="thread" role="option" aria-selected="false">
+        <span class="from">Tom Becker</span><span class="when">Dec 18</span>
+        <span class="subject">Can I export my saved recipes?</span>
+        <span class="excerpt">I'm moving everything into a notebook for my daughter. A PDF would be lovely.</span>
+      </li>
+      <li class="thread" role="option" aria-selected="false">
+        <span class="from">Oskar Nyberg</span><span class="when">Dec 16</span>
+        <span class="subject">Featuring Tiny Plates in our newsletter</span>
+        <span class="excerpt">We write a small Sunday letter about home cooking, about 12,000 readers…</span>
+      </li>
+      <li class="thread" role="option" aria-selected="false">
+        <span class="from">Sara Nilsson</span><span class="when">Dec 12</span>
+        <span class="subject">Thank you</span>
+        <span class="excerpt">Just wanted to say the substitutions feature saved my dinner party.</span>
+      </li>
+    </ul>
+  </aside>
+
+  <main class="reading">
+    <header>
+      <div class="actions">
+        <button>Archive</button>
+        <button>Mark unread</button>
+      </div>
+      <h1>The shopping list doubles the garlic</h1>
+      <p class="meta">Priya Raman and you · 2 letters</p>
+    </header>
+
+    <article class="letter">
+      <div class="letter-head">
+        <strong>Priya Raman <em>priya@raman.studio</em></strong>
+        <span>Today, 10:42</span>
+      </div>
+      <div class="body">
+        <p>Hi Chris,</p>
+        <p>Small thing, but it bit me last night. When I add the gazpacho and the bruschetta to the same shopping list, it says 8 cloves of garlic. Each recipe needs 2, so I think it should be 4. I've attached a screenshot.</p>
+        <p>Otherwise I love it. The pantry view is the first one I've actually kept using.</p>
+        <p>Priya</p>
+      </div>
+      <span class="attachment"><i></i>shopping-list.png <small>214 KB</small></span>
+    </article>
+
+    <article class="letter">
+      <div class="letter-head">
+        <strong>Priya Raman</strong>
+        <span>Today, 10:58</span>
+      </div>
+      <div class="body">
+        <p>Oh, and it only happens when both recipes are set to 4 servings. At 2 servings it's right.</p>
+      </div>
+    </article>
+
+    <form class="reply">
+      <label for="reply">Reply to Priya</label>
+      <textarea id="reply" placeholder="Thanks for the report, Priya…"></textarea>
+      <footer>
+        <span>Sending as chris@acme.dev</span>
+        <button class="send" type="button">Send</button>
+      </footer>
+    </form>
+  </main>
+</div>
+</body>
+</html>

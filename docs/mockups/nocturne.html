@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Courier Crow · Nocturne</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Albert+Sans:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,400&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --night: oklch(18.5% 0.014 265);
+    --panel: oklch(21% 0.016 265);
+    --lift: oklch(25% 0.018 265);
+    --line: oklch(29% 0.016 265);
+    --text: oklch(93% 0.008 85);
+    --text-soft: oklch(72% 0.012 260);
+    --text-faint: oklch(56% 0.014 262);
+    --amber: oklch(81% 0.13 74);
+    --amber-dim: oklch(81% 0.13 74 / 0.14);
+    --ui: 'Albert Sans', system-ui, sans-serif;
+    --read: 'Source Serif 4', Georgia, serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; }
+
+  body {
+    background: var(--night);
+    color: var(--text);
+    font: 14px/1.45 var(--ui);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  kbd {
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    color: var(--text-faint);
+    font: 600 10.5px var(--ui);
+    padding: 1px 5px;
+  }
+
+  .app { display: grid; grid-template-columns: 1fr; height: 100dvh; }
+
+  @media (min-width: 900px) {
+    .app { grid-template-columns: minmax(360px, 420px) 1fr; }
+  }
+
+  /* Sidebar */
+
+  .sidebar { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+
+  .top { align-items: center; display: flex; gap: 10px; padding: 16px 16px 12px; }
+
+  .mark {
+    align-items: center;
+    background: var(--amber);
+    border-radius: 7px;
+    color: var(--night);
+    display: grid;
+    font-weight: 700;
+    height: 26px;
+    place-items: center;
+    width: 26px;
+  }
+
+  .box { display: flex; flex-direction: column; line-height: 1.2; }
+  .box b { font-weight: 600; }
+  .box small { color: var(--text-faint); font-size: 12px; }
+
+  .compose {
+    align-items: center;
+    background: var(--amber);
+    border: 0;
+    border-radius: 8px;
+    color: var(--night);
+    cursor: pointer;
+    display: flex;
+    font: 600 13px var(--ui);
+    gap: 8px;
+    margin-left: auto;
+    padding: 7px 10px 7px 12px;
+  }
+
+  .compose kbd { border-color: oklch(18.5% 0.014 265 / 0.3); color: var(--night); }
+
+  .command {
+    align-items: center;
+    background: var(--night);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    color: var(--text-faint);
+    display: flex;
+    gap: 10px;
+    margin: 0 16px;
+    padding: 8px 12px;
+  }
+
+  .command input { background: none; border: 0; color: var(--text); flex: 1; font: 14px var(--ui); outline: none; }
+  .command input::placeholder { color: var(--text-faint); }
+
+  .filters { display: flex; gap: 4px; padding: 12px 16px 8px; }
+
+  .filters a {
+    border-radius: 6px;
+    color: var(--text-faint);
+    font-size: 13px;
+    font-weight: 500;
+    padding: 4px 10px;
+    text-decoration: none;
+  }
+
+  .filters a[aria-current] { background: var(--lift); color: var(--text); }
+  .filters .count { color: var(--amber); margin-left: 4px; }
+
+  .threads { flex: 1; list-style: none; overflow-y: auto; padding: 0 8px 16px; }
+
+  .day {
+    color: var(--text-faint);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    padding: 14px 10px 6px;
+    text-transform: uppercase;
+  }
+
+  .thread {
+    border-radius: 9px;
+    cursor: pointer;
+    display: grid;
+    gap: 1px 10px;
+    grid-template-columns: 8px 1fr auto;
+    padding: 9px 10px;
+  }
+
+  .thread:hover { background: var(--lift); }
+  .thread[aria-selected='true'] { background: var(--amber-dim); }
+
+  .dot { align-self: center; border-radius: 50%; height: 6px; width: 6px; }
+  .unread .dot { background: var(--amber); }
+
+  .line1 { display: flex; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; }
+  .from { color: var(--text-soft); flex-shrink: 0; }
+  .unread .from { color: var(--text); font-weight: 600; }
+  .subject { color: var(--text-soft); overflow: hidden; text-overflow: ellipsis; }
+  .unread .subject { color: var(--text); }
+  .when { color: var(--text-faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+  .excerpt {
+    color: var(--text-faint);
+    font-size: 13px;
+    grid-column: 2 / -1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tag {
+    background: var(--lift);
+    border-radius: 4px;
+    color: var(--text-soft);
+    font-size: 11px;
+    padding: 0 5px;
+  }
+
+  .hints { border-top: 1px solid var(--line); color: var(--text-faint); display: flex; font-size: 12px; gap: 14px; padding: 10px 16px; }
+  .hints span { align-items: center; display: flex; gap: 5px; }
+
+  /* Reading */
+
+  .reading { display: none; flex-direction: column; min-height: 0; }
+
+  @media (min-width: 900px) { .reading { display: flex; } }
+
+  .bar { align-items: center; border-bottom: 1px solid var(--line); display: flex; gap: 6px; padding: 12px 28px; }
+
+  .bar button {
+    align-items: center;
+    background: none;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    color: var(--text-soft);
+    cursor: pointer;
+    display: flex;
+    font: 500 13px var(--ui);
+    gap: 8px;
+    padding: 5px 10px;
+  }
+
+  .bar button:hover { background: var(--lift); color: var(--text); }
+  .bar .position { color: var(--text-faint); font-size: 12px; margin-left: auto; }
+
+  .scroll { flex: 1; overflow-y: auto; padding: 36px 28px 24px; }
+  .column { margin: 0 auto; max-width: 720px; }
+
+  h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.2; }
+  .people { color: var(--text-faint); margin: 8px 0 28px; }
+
+  .message { border: 1px solid var(--line); border-radius: 12px; margin-bottom: 12px; }
+  .message.folded { background: var(--panel); }
+
+  .msg-head { align-items: center; display: flex; gap: 12px; padding: 14px 18px; }
+
+  .avatar {
+    align-items: center;
+    background: oklch(70% 0.09 300);
+    border-radius: 50%;
+    color: var(--night);
+    display: grid;
+    flex-shrink: 0;
+    font-size: 13px;
+    font-weight: 700;
+    height: 32px;
+    place-items: center;
+    width: 32px;
+  }
+
+  .msg-head div { flex: 1; min-width: 0; }
+  .msg-head b { font-weight: 600; }
+  .msg-head small { color: var(--text-faint); display: block; font-size: 12px; }
+  .msg-head time { color: var(--text-faint); font-size: 12px; }
+  .folded .msg-head small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .msg-body { color: oklch(88% 0.01 85); font: 16.5px/1.65 var(--read); padding: 0 18px 20px 62px; }
+  .msg-body p + p { margin-top: 0.85em; }
+
+  .file {
+    align-items: center;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    display: inline-flex;
+    font: 13px var(--ui);
+    gap: 10px;
+    margin-top: 16px;
+    padding: 8px 12px;
+  }
+
+  .file small { color: var(--text-faint); }
+
+  .composer { border-top: 1px solid var(--line); padding: 16px 28px 20px; }
+
+  .composer-box {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    margin: 0 auto;
+    max-width: 720px;
+    padding: 12px 14px;
+  }
+
+  .composer-box:focus-within { border-color: oklch(81% 0.13 74 / 0.5); }
+
+  .composer textarea {
+    background: none;
+    border: 0;
+    color: var(--text);
+    font: 15px/1.55 var(--ui);
+    min-height: 56px;
+    outline: none;
+    resize: none;
+    width: 100%;
+  }
+
+  .composer textarea::placeholder { color: var(--text-faint); }
+
+  .composer footer { align-items: center; display: flex; gap: 12px; }
+  .composer footer span { color: var(--text-faint); font-size: 12px; }
+
+  .send {
+    align-items: center;
+    background: var(--amber);
+    border: 0;
+    border-radius: 8px;
+    color: var(--night);
+    cursor: pointer;
+    display: flex;
+    font: 600 13px var(--ui);
+    gap: 8px;
+    margin-left: auto;
+    padding: 7px 12px;
+  }
+
+  .send kbd { border-color: oklch(18.5% 0.014 265 / 0.3); color: var(--night); }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="top">
+      <span class="mark">C</span>
+      <span class="box"><b>chris@acme.dev</b><small>Courier Crow</small></span>
+      <button class="compose">Compose <kbd>C</kbd></button>
+    </div>
+    <label class="command">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input placeholder="Search or jump to…" aria-label="Search mail">
+      <kbd>/</kbd>
+    </label>
+    <nav class="filters">
+      <a href="#" aria-current="page">Inbox<span class="count">3</span></a>
+      <a href="#">Unread</a>
+      <a href="#">Archived</a>
+    </nav>
+    <ul class="threads" role="listbox" aria-label="Conversations">
+      <li class="day">Today</li>
+      <li class="thread unread" role="option" aria-selected="true">
+        <span class="dot"></span>
+        <span class="line1"><span class="from">Priya Raman</span><span class="tag">2</span><span class="subject">The shopping list doubles the garlic</span></span>
+        <span class="when">10:58</span>
+        <span class="excerpt">Oh, and it only happens when both recipes are set to 4 servings…</span>
+      </li>
+      <li class="thread unread" role="option" aria-selected="false">
+        <span class="dot"></span>
+        <span class="line1"><span class="from">Maja Lindqvist</span><span class="subject">Your gazpacho changed my summer</span></span>
+        <span class="when">09:15</span>
+        <span class="excerpt">I've made it four times now. Is there a version without bread for my sister?</span>
+      </li>
+      <li class="day">Earlier</li>
+      <li class="thread unread" role="option" aria-selected="false">
+        <span class="dot"></span>
+        <span class="line1"><span class="from">Leo Fontaine</span><span class="subject">Question about the MCP server</span></span>
+        <span class="when">Yesterday</span>
+        <span class="excerpt">We'd love to plug Tiny Plates into our meal planner. Is there a rate limit?</span>
+      </li>
+      <li class="thread" role="option" aria-selected="false">
+        <span class="dot"></span>
+        <span class="line1"><span class="from">Hannah Ito</span><span class="tag">3</span><span class="subject">Weekly pantry email</span></span>
+        <span class="when">Mon</span>
+        <span class="excerpt">You: Perfect, Sunday evening works much better. Thanks for changing it!</span>
+      </li>
+      <li class="thread" role="option" aria-selected="false">
+        <span class="dot"></span>
+        <span class="line1"><span class="from">Tom Becker</span><span class="subject">Can I export my saved recipes?</span></span>
+        <span class="when">Dec 18</span>
+        <span class="excerpt">I'm moving everything into a notebook for my daughter. A PDF would be lovely.</span>
+      </li>
+      <li class="thread" role="option" aria-selected="false">
+        <span class="dot"></span>
+        <span class="line1"><span class="from">Oskar Nyberg</span><span class="subject">Featuring Tiny Plates in our newsletter</span></span>
+        <span class="when">Dec 16</span>
+        <span class="excerpt">We write a small Sunday letter about home cooking, about 12,000 readers…</span>
+      </li>
+      <li class="thread" role="option" aria-selected="false">
+        <span class="dot"></span>
+        <span class="line1"><span class="from">Sara Nilsson</span><span class="subject">Thank you</span></span>
+        <span class="when">Dec 12</span>
+        <span class="excerpt">Just wanted to say the substitutions feature saved my dinner party.</span>
+      </li>
+    </ul>
+    <div class="hints">
+      <span><kbd>J</kbd><kbd>K</kbd> move</span>
+      <span><kbd>E</kbd> archive</span>
+      <span><kbd>R</kbd> reply</span>
+      <span><kbd>U</kbd> unread</span>
+    </div>
+  </aside>
+
+  <main class="reading">
+    <div class="bar">
+      <button>Archive <kbd>E</kbd></button>
+      <button>Mark unread <kbd>U</kbd></button>
+      <span class="position">1 of 7</span>
+    </div>
+    <div class="scroll">
+      <div class="column">
+        <h1>The shopping list doubles the garlic</h1>
+        <p class="people">Priya Raman, you</p>
+
+        <article class="message">
+          <div class="msg-head">
+            <span class="avatar">PR</span>
+            <div><b>Priya Raman</b><small>priya@raman.studio to chris@acme.dev</small></div>
+            <time>10:42</time>
+          </div>
+          <div class="msg-body">
+            <p>Hi Chris,</p>
+            <p>Small thing, but it bit me last night. When I add the gazpacho and the bruschetta to the same shopping list, it says 8 cloves of garlic. Each recipe needs 2, so I think it should be 4. I've attached a screenshot.</p>
+            <p>Otherwise I love it. The pantry view is the first one I've actually kept using.</p>
+            <p>Priya</p>
+            <span class="file">shopping-list.png <small>214 KB</small></span>
+          </div>
+        </article>
+
+        <article class="message">
+          <div class="msg-head">
+            <span class="avatar">PR</span>
+            <div><b>Priya Raman</b><small>priya@raman.studio</small></div>
+            <time>10:58</time>
+          </div>
+          <div class="msg-body">
+            <p>Oh, and it only happens when both recipes are set to 4 servings. At 2 servings it's right.</p>
+          </div>
+        </article>
+      </div>
+    </div>
+    <div class="composer">
+      <div class="composer-box">
+        <textarea placeholder="Reply to Priya…" aria-label="Reply"></textarea>
+        <footer>
+          <span>Draft saved · from chris@acme.dev</span>
+          <button class="send" type="button">Send <kbd>⌘↵</kbd></button>
+        </footer>
+      </div>
+    </div>
+  </main>
+</div>
+</body>
+</html>
