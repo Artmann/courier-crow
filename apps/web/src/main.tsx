@@ -7,6 +7,9 @@ import invariant from 'tiny-invariant'
 import { AppRoutes } from './app'
 import { ErrorBoundary } from './error-boundary'
 import './styles.css'
+import { applyStoredTheme } from './theme'
+
+applyStoredTheme()
 
 const container = document.getElementById('root')
 

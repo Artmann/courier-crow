@@ -1,3 +1,4 @@
+import { cn } from '@couriercrow/ui'
 import { X } from 'lucide-react'
 import type { KeyboardEvent, Ref } from 'react'
 import { useId } from 'react'
@@ -55,26 +56,26 @@ export function RecipientField({
   }
 
   return (
-    <div className="flex flex-col gap-1">
-      <div className="flex items-start gap-2">
+    <div className="flex flex-col">
+      <div className="flex items-start gap-2 pr-1.5 pl-3.5">
         <label
-          className="w-16 shrink-0 pt-3 text-sm text-muted-foreground md:pt-2"
+          className="w-12 shrink-0 pt-3 text-muted-foreground md:pt-2.5"
           htmlFor={inputId}
         >
           {label}
         </label>
 
-        <div className="flex min-h-11 min-w-0 flex-1 flex-wrap items-center gap-1.5 rounded-md border border-border bg-surface px-2 py-1.5 focus-within:ring-2 focus-within:ring-accent md:min-h-9">
+        <div className="flex min-h-11 min-w-0 flex-1 flex-wrap items-center gap-1 py-1.5 md:min-h-10">
           {recipients.map((recipient) => (
             <span
-              className="inline-flex max-w-full items-center gap-1 rounded-full bg-accent-soft py-0.5 pr-0.5 pl-2.5 text-sm text-accent-text"
+              className="inline-flex max-w-full items-center gap-0.5 rounded-md bg-selected pl-2"
               key={recipient}
             >
               <span className="truncate">{recipient}</span>
 
               <button
                 aria-label={`Remove ${recipient} from ${label}`}
-                className="inline-flex size-6 items-center justify-center rounded-full outline-none hover:bg-accent/15 focus-visible:ring-2 focus-visible:ring-accent"
+                className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent md:size-6"
                 onClick={() => {
                   onCommit({
                     error: null,
@@ -96,7 +97,11 @@ export function RecipientField({
             aria-invalid={error !== null}
             autoCapitalize="none"
             autoComplete="off"
-            className="min-w-32 flex-1 bg-transparent py-1 text-base outline-none md:text-sm"
+            // Empty, it stays beside the last chip; with text it needs room.
+            className={cn(
+              'flex-1 bg-transparent py-1 text-base outline-none md:text-sm',
+              text === '' ? 'min-w-4' : 'min-w-32'
+            )}
             id={inputId}
             inputMode="email"
             onBlur={() => {
@@ -124,7 +129,7 @@ export function RecipientField({
 
       <p
         aria-live="polite"
-        className="pl-18 text-sm text-red-700 dark:text-red-300"
+        className="pr-3.5 pb-2 pl-17.5 text-red-700 empty:hidden dark:text-red-300"
         id={errorId}
       >
         {error}

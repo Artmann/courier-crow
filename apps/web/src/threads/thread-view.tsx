@@ -1,12 +1,11 @@
 import { replySubject } from '@couriercrow/core/mail-rules'
 import { Button, Skeleton } from '@couriercrow/ui'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { ChevronLeft } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
+import { Archive, ArchiveRestore, ChevronLeft, Mail, MailOpen } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { Link, useLocation, useNavigate, useParams } from 'react-router'
+import { useLocation, useNavigate, useParams } from 'react-router'
 import invariant from 'tiny-invariant'
 
-import { setThreadFlags } from '../api/actions'
 import { useMe, useThread } from '../api/queries'
 import type {
   Attachment,
@@ -14,7 +13,9 @@ import type {
   OutgoingMessage,
   Thread
 } from '../api/types'
-import { mailboxPath } from '../paths'
+import { IconButton, IconLink } from '../icon-button'
+import { useChangeThreadFlags, useThreadSummary } from '../mailboxes/thread-collection'
+import { useInbox, useThreadActions } from '../mailboxes/use-inbox'
 import { ArchivedUnsavedText } from './archived-unsaved-text'
 import { ComposeForm } from './compose-form'
 import { replyTarget } from './compose-helpers'
@@ -69,21 +70,34 @@ export function ThreadView() {
   return <ThreadContent address={address} key={threadId} threadId={threadId} />
 }
 
-export function BackLink({ address }: { address: string }) {
+// Back to the list, on a phone. From md up the list is beside it.
+export function BackLink() {
+  const { listLink } = useInbox()
+
   return (
-    <Link
-      className="inline-flex min-h-12 items-center gap-1 px-3 text-sm font-medium text-accent-text outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset md:hidden"
-      to={mailboxPath(address)}
-    >
-      <ChevronLeft aria-hidden="true" className="size-4" />
-      Back to {address}
-    </Link>
+    <IconLink className="md:hidden" icon={ChevronLeft} label="Back to list" to={listLink} />
   )
 }
 
-// Only the newest message is open when a thread opens.
+// Opens the reply, or goes back to the one that is open.
+export function focusReply() {
+  const opener = document.querySelector<HTMLButtonElement>('[data-reply]')
+
+  if (opener !== null) {
+    opener.click()
+
+    return
+  }
+
+  document.querySelector<HTMLTextAreaElement>('[data-reply-form] textarea')?.focus()
+}
+
+// The newest messages are open when a thread opens; the ones before them show
+// one line each.
+const openMessages = 10
+
 function defaultExpanded(thread: Thread, message: Message): boolean {
-  return thread.messages.at(-1)?.id === message.id
+  return thread.messages.slice(-openMessages).some(({ id }) => id === message.id)
 }
 
 function draftStart(message: Message): SessionStart {
@@ -120,11 +134,15 @@ function ThreadContent({
   address: string
   threadId: string
 }) {
+  const changeFlags = useChangeThreadFlags()
+  const { listLink } = useInbox()
   const location = useLocation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const me = useMe()
+  const summary = useThreadSummary(threadId)
   const thread = useThread(threadId)
+  const { toggleArchived, toggleRead } = useThreadActions()
 
   const fromLocation = readLocationState(location.state)
 
@@ -145,6 +163,9 @@ function ThreadContent({
   // a thread that is read when it opens is never marked again, so Mark unread
   // is not undone by the refetch that follows it.
   const readDecision = useRef<'leave' | 'mark' | 'unknown'>('unknown')
+  // Its last message was discarded. What is cached of it goes with the page;
+  // sooner, the page would ask for it again.
+  const isGone = useRef(false)
   const isMarkingRead = useRef(false)
   const markReadAttempts = useRef(0)
   const nextSessionKey = useRef(0)
@@ -157,14 +178,29 @@ function ThreadContent({
     ])
   }
 
+  useEffect(
+    () => () => {
+      if (isGone.current) {
+        queryClient.removeQueries({ queryKey: ['thread', threadId] })
+      }
+    },
+    [queryClient, threadId]
+  )
+
   // A failed attempt is logged and tried once more on the next refetch.
   useEffect(() => {
     if (thread.data === undefined) {
       return
     }
 
+    // A copy from an earlier visit can say read while there is new mail, so
+    // only what was read from the API since decides to leave it.
     if (readDecision.current === 'unknown') {
-      readDecision.current = thread.data.isRead ? 'leave' : 'mark'
+      if (!thread.data.isRead || summary?.isRead === false) {
+        readDecision.current = 'mark'
+      } else if (thread.isFetchedAfterMount) {
+        readDecision.current = 'leave'
+      }
     }
 
     if (readDecision.current !== 'mark' || isMarkingRead.current) {
@@ -174,12 +210,10 @@ function ThreadContent({
     isMarkingRead.current = true
     markReadAttempts.current += 1
 
-    setThreadFlags(threadId, { isRead: true })
+    changeFlags(threadId, { isRead: true })
       .then(
         () => {
           readDecision.current = 'leave'
-
-          return refresh()
         },
         (error: unknown) => {
           console.error('The thread could not be marked read.', error)
@@ -192,8 +226,20 @@ function ThreadContent({
       .finally(() => {
         isMarkingRead.current = false
       })
-    // refresh only reads stable values.
-  }, [thread.data, thread.dataUpdatedAt, threadId])
+    // Only a new answer of the API is a reason to look again.
+  }, [thread.dataUpdatedAt, thread.isFetchedAfterMount, threadId])
+
+  // New mail shows in the list first. The open thread is read again then.
+  const newestInList = summary === undefined ? undefined : `${summary.lastMessageAt} ${summary.messageCount}`
+  const seenInList = useRef(newestInList)
+
+  useEffect(() => {
+    if (seenInList.current !== undefined && seenInList.current !== newestInList) {
+      void queryClient.invalidateQueries({ queryKey: ['thread', threadId] })
+    }
+
+    seenInList.current = newestInList
+  }, [newestInList, queryClient, threadId])
 
   useEffect(() => {
     if (notice === null) {
@@ -208,18 +254,6 @@ function ThreadContent({
       clearTimeout(timer)
     }
   }, [notice])
-
-  const flags = useMutation({
-    mutationFn: (change: { isArchived?: boolean; isRead?: boolean }) =>
-      setThreadFlags(threadId, change),
-    onSuccess: async (_result, change) => {
-      await refresh()
-
-      if (change.isArchived === true || change.isRead === false) {
-        void navigate(mailboxPath(address))
-      }
-    }
-  })
 
   function startSession(start: SessionStart) {
     setNotice(null)
@@ -241,6 +275,26 @@ function ThreadContent({
       setNotice(sentNotice)
     }
 
+    // The message shows at once, not only after the thread is read again.
+    queryClient.setQueryData<Thread>(['thread', threadId], (current) =>
+      current === undefined
+        ? undefined
+        : {
+            ...current,
+            messages: [
+              ...current.messages.filter((message) => message.id !== result.id),
+              {
+                ...result,
+                authentication: null,
+                automatic: null,
+                html: null,
+                isParsed: true,
+                isTruncated: false,
+                replyTo: []
+              }
+            ]
+          }
+    )
     void refresh()
   }
 
@@ -262,31 +316,59 @@ function ThreadContent({
   }
 
   return (
-    <div className="flex min-h-full flex-col bg-background">
-      <div className="border-b border-border bg-surface md:hidden">
-        <BackLink address={address} />
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex h-12 shrink-0 items-center gap-0.5 pr-2 pl-1 md:h-11 md:pl-4">
+        <BackLink />
+
+        <p className="mr-auto truncate text-muted-foreground">
+          {thread.data === undefined ? address : thread.data.mailbox}
+        </p>
+
+        {thread.data === undefined ? null : (
+          <>
+            <IconButton
+              icon={thread.data.isRead ? Mail : MailOpen}
+              label={thread.data.isRead ? 'Mark unread' : 'Mark read'}
+              onClick={() => {
+                toggleRead(threadId)
+              }}
+              shortcut="u"
+            />
+
+            <IconButton
+              icon={thread.data.isArchived ? ArchiveRestore : Archive}
+              label={thread.data.isArchived ? 'Move to inbox' : 'Archive'}
+              onClick={() => {
+                toggleArchived(threadId)
+              }}
+              shortcut="e"
+            />
+          </>
+        )}
       </div>
 
-      {thread.isPending ? <LoadingThread /> : null}
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-10 [scrollbar-width:thin] md:px-10 md:pt-6 md:pb-14">
+        <div className="mx-auto max-w-170">
+          {thread.isPending ? <LoadingThread /> : null}
 
-      {thread.isError ? (
-        <div className="flex flex-col items-start gap-3 p-4" role="alert">
-          <p className="text-sm">{thread.error.message}</p>
+          {thread.isError ? (
+            <div className="flex flex-col items-start gap-3" role="alert">
+              <p className="text-sm">{thread.error.message}</p>
 
-          <Button
-            onClick={() => {
-              void thread.refetch()
-            }}
-            variant="outline"
-          >
-            Try again
-          </Button>
+              <Button
+                onClick={() => {
+                  void thread.refetch()
+                }}
+                variant="outline"
+              >
+                Try again
+              </Button>
+            </div>
+          ) : null}
+
+          {thread.isSuccess ? renderThread(thread.data) : null}
         </div>
-      ) : null}
-
-      {thread.isSuccess
-        ? renderThread(thread.data)
-        : null}
+      </div>
     </div>
   )
 
@@ -322,10 +404,10 @@ function ThreadContent({
         return
       }
 
-      queryClient.removeQueries({ queryKey: ['thread', threadId] })
+      isGone.current = true
       void queryClient.invalidateQueries({ queryKey: ['threads'] })
       void queryClient.invalidateQueries({ queryKey: ['me'] })
-      void navigate(mailboxPath(address))
+      void navigate(listLink)
     }
 
     // A reply is always a new draft. Drafts of the thread, a colleague's
@@ -344,40 +426,10 @@ function ThreadContent({
     }
 
     return (
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4">
-        <div className="flex flex-col gap-3">
-          <h1 className="text-xl font-semibold break-words">
-            {data.subject === '' ? '(no subject)' : data.subject}
-          </h1>
-
-          <div className="flex flex-wrap gap-2">
-            <Button
-              disabled={flags.isPending}
-              onClick={() => {
-                flags.mutate({ isArchived: !data.isArchived })
-              }}
-              variant="outline"
-            >
-              {data.isArchived ? 'Move to inbox' : 'Archive'}
-            </Button>
-
-            <Button
-              disabled={flags.isPending}
-              onClick={() => {
-                flags.mutate({ isRead: false })
-              }}
-              variant="outline"
-            >
-              Mark unread
-            </Button>
-          </div>
-
-          {flags.isError ? (
-            <p className="text-sm text-red-700 dark:text-red-300" role="alert">
-              {flags.error.message}
-            </p>
-          ) : null}
-        </div>
+      <div className="flex flex-col">
+        <h1 className="mb-7 text-xl leading-[1.3] font-semibold tracking-[-0.018em] text-balance break-words">
+          {data.subject === '' ? '(no subject)' : data.subject}
+        </h1>
 
         {recovered !== undefined && session === null && !canSend ? (
           <ArchivedUnsavedText
@@ -390,7 +442,7 @@ function ThreadContent({
 
         {recovered !== undefined && session === null && canSend ? (
           <div
-            className="flex flex-col items-start gap-2 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100"
+            className="mb-7 flex flex-col items-start gap-2 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100"
             role="alert"
           >
             <p>Your last changes could not be saved. {recovered.message}</p>
@@ -417,16 +469,7 @@ function ThreadContent({
           </div>
         ) : null}
 
-        {notice === null ? null : (
-          <p
-            className="rounded-md bg-accent-soft px-3 py-2 text-sm text-accent-text"
-            role="status"
-          >
-            {notice}
-          </p>
-        )}
-
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col">
           {visible.map((message) => (
             <MessageCard
               canEditDraft={canSend}
@@ -434,7 +477,6 @@ function ThreadContent({
               isDraftLocked={isLocked}
               isExpanded={expanded[message.id] ?? defaultExpanded(data, message)}
               key={message.id}
-              mailbox={data.mailbox}
               message={message}
               now={now}
               onDraftDiscarded={() => {
@@ -455,14 +497,27 @@ function ThreadContent({
           ))}
         </div>
 
+        {notice === null ? null : (
+          <p className="mb-4 text-muted-foreground md:ml-9" role="status">
+            {notice}
+          </p>
+        )}
+
         {session === null && canSend ? (
-          <div className="flex flex-col items-start gap-2">
-            <Button disabled={isLocked} onClick={startReply}>
-              Reply
-            </Button>
+          <div className="flex flex-col gap-2 md:ml-9">
+            <button
+              className="flex min-h-26 w-full cursor-text flex-col justify-between rounded-[10px] bg-raised px-3.5 pt-3 pb-3 text-left text-muted-foreground shadow-panel outline-none hover:shadow-panel-focus focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-default disabled:opacity-60"
+              data-reply=""
+              disabled={isLocked}
+              onClick={startReply}
+              type="button"
+            >
+              <span className="text-sm">Reply to {replyName(data, target)}…</span>
+              <span className="text-xs">From {data.mailbox}</span>
+            </button>
 
             {isLocked ? (
-              <p className="text-sm text-muted-foreground">
+              <p className="text-muted-foreground">
                 Reopen or discard your unsaved draft first.
               </p>
             ) : null}
@@ -474,7 +529,8 @@ function ThreadContent({
         {session !== null ? (
           <section
             aria-label="Reply"
-            className="rounded-lg border border-border bg-surface p-4"
+            className="md:ml-9"
+            data-reply-form=""
           >
             <ComposeForm
               attachments={session.start.attachments}
@@ -527,7 +583,7 @@ function LoadingThread() {
     <div
       aria-busy="true"
       aria-label="Loading conversation"
-      className="flex flex-col gap-3 p-4"
+      className="flex flex-col gap-4"
       role="status"
     >
       <Skeleton className="h-7 w-2/3" />
@@ -535,6 +591,15 @@ function LoadingThread() {
       <Skeleton className="h-24 w-full" />
     </div>
   )
+}
+
+// Who the reply goes to: the sender by name, or the address replies go to when
+// that is another one.
+function replyName(thread: Thread, target: ReturnType<typeof replyTarget>): string {
+  const address = target?.to[0]
+  const sender = thread.messages.findLast((message) => message.from.address === address)?.from
+
+  return sender?.name ?? address ?? 'this conversation'
 }
 
 function readLocationState(state: unknown): ThreadLocationState {

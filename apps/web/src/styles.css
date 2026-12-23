@@ -1,38 +1,60 @@
+@import '@fontsource-variable/inter/opsz.css';
 @import 'tailwindcss';
 
 @source '../../../packages/ui/src';
 
-/* app.branding sets --accent on <html>, and per theme the soft tint
+/* The theme follows the system. Switch theme in the command menu sets
+   data-theme on <html>, which decides what light-dark() gives.
+
+   app.branding sets --accent on <html>, and per theme the soft tint
    (--accent-soft-light, --accent-soft-dark) and accent-coloured text that
    reads at 4.5:1 on it (--accent-text-light, --accent-text-dark). Without
    it, the values below stay. */
 :root {
-  --accent: oklch(0.52 0.15 255);
-  --accent-foreground: oklch(0.99 0.005 255);
-  --accent-soft: var(--accent-soft-light, oklch(0.94 0.03 255));
-  --accent-text: var(--accent-text-light, var(--accent));
-  --background: oklch(0.975 0.004 255);
-  --border: oklch(0.9 0.006 255);
-  --foreground: oklch(0.24 0.02 255);
-  --muted: oklch(0.945 0.006 255);
-  --muted-foreground: oklch(0.5 0.02 255);
-  --surface: oklch(0.995 0.002 255);
+  --accent: oklch(0.54 0.18 257);
+  --accent-foreground: oklch(0.985 0.005 250);
+  --accent-soft: light-dark(
+    var(--accent-soft-light, oklch(0.94 0.03 255)),
+    var(--accent-soft-dark, oklch(0.28 0.05 255))
+  );
+  --accent-text: light-dark(
+    var(--accent-text-light, oklch(0.5 0.18 256)),
+    var(--accent-text-dark, oklch(0.71 0.14 250))
+  );
+  --background: light-dark(oklch(0.976 0.0015 260), oklch(0.145 0.004 265));
+  --border: light-dark(oklch(0.2 0.01 260 / 0.09), oklch(0.95 0.01 260 / 0.085));
+  --edge: light-dark(oklch(0.2 0.01 260 / 0.14), oklch(0.95 0.01 260 / 0.14));
+  --foreground: light-dark(oklch(0.21 0.008 260), oklch(0.95 0.003 260));
+  --lift: light-dark(oklch(0.2 0.01 260 / 0.05), oklch(0.05 0 0 / 0.3));
+  --muted: light-dark(oklch(0.2 0.01 260 / 0.04), oklch(0.95 0.01 260 / 0.045));
+  --muted-foreground: light-dark(oklch(0.53 0.007 260), oklch(0.63 0.008 260));
+  --raised: light-dark(oklch(0.998 0.0005 260), oklch(0.215 0.006 265));
+  --selected: light-dark(oklch(0.2 0.01 260 / 0.075), oklch(0.95 0.01 260 / 0.09));
+  --shade: light-dark(oklch(0.2 0.01 260 / 0.13), oklch(0.05 0 0 / 0.5));
+  --soft: light-dark(oklch(0.42 0.008 260), oklch(0.76 0.007 260));
+  --surface: light-dark(oklch(0.998 0.0005 260), oklch(0.178 0.005 265));
 
   color-scheme: light dark;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --accent: oklch(0.72 0.12 255);
-    --accent-foreground: oklch(0.2 0.03 255);
-    --accent-soft: var(--accent-soft-dark, oklch(0.3 0.05 255));
-    --accent-text: var(--accent-text-dark, var(--accent));
-    --background: oklch(0.19 0.012 255);
-    --border: oklch(0.32 0.014 255);
-    --foreground: oklch(0.93 0.008 255);
-    --muted: oklch(0.26 0.014 255);
-    --muted-foreground: oklch(0.7 0.02 255);
-    --surface: oklch(0.22 0.014 255);
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+/* The dark: modifier follows the same switch. */
+@custom-variant dark {
+  &:where([data-theme='dark'], [data-theme='dark'] *) {
+    @slot;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    &:not(:where([data-theme='light'], [data-theme='light'] *)) {
+      @slot;
+    }
   }
 }
 
@@ -43,19 +65,30 @@
   --color-accent-text: var(--accent-text);
   --color-background: var(--background);
   --color-border: var(--border);
+  --color-edge: var(--edge);
   --color-foreground: var(--foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
+  --color-raised: var(--raised);
+  --color-selected: var(--selected);
+  --color-soft: var(--soft);
   --color-surface: var(--surface);
-  --font-sans:
-    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue',
-    Arial, sans-serif;
+  --font-sans: 'Inter Variable', system-ui, sans-serif;
+  --shadow-panel: 0 0 0 1px var(--border), 0 1px 2px var(--lift);
+  --shadow-panel-focus: 0 0 0 1px var(--edge), 0 1px 2px var(--lift);
+  --shadow-popover: 0 0 0 1px var(--edge), 0 4px 8px var(--lift), 0 16px 40px var(--shade);
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.45;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-sans);
+  font-feature-settings: 'cv11', 'ss03';
+  font-size: 0.8125rem;
+  letter-spacing: -0.008em;
+  line-height: 1.45;
   -webkit-font-smoothing: antialiased;
 }
 

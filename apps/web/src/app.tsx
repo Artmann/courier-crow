@@ -1,6 +1,6 @@
 import { Button, cn, Skeleton } from '@couriercrow/ui'
-import { ChevronDown, PenSquare } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { ChevronLeft } from 'lucide-react'
+import { type ReactNode, useEffect, useState } from 'react'
 import {
   Link,
   Navigate,
@@ -8,34 +8,37 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigate,
   useOutlet,
   useParams
 } from 'react-router'
 import invariant from 'tiny-invariant'
 
 import { useMe } from './api/queries'
-import type { MailboxSummary, Me } from './api/types'
+import type { Me } from './api/types'
 import { AppMessageView } from './apps/app-message-view'
-import { appNameOf, useAccentColor } from './branding/use-branding'
-import { ContactPage } from './contacts/contact-page'
-import { ContactsPage } from './contacts/contacts-page'
 import { AppPage } from './apps/app-page'
 import type { AppTab } from './apps/app-page'
 import { EnrollmentView } from './apps/enrollment-view'
-import { MailboxSwitcher } from './mailboxes/mailbox-switcher'
-import type { MailboxPage } from './mailboxes/mailbox-switcher'
-import { ThreadList } from './mailboxes/thread-list'
+import { appNameOf, useAccentColor } from './branding/use-branding'
+import { type Command, CommandMenu } from './command-menu'
+import { formatParticipants } from './mailboxes/format-thread'
+import { defaultInboxState, type InboxView, writeInboxState } from './mailboxes/inbox-state'
+import { type OpenMenu, searchInputId, Sidebar, viewLabels } from './mailboxes/sidebar'
+import { useInbox, useThreadActions } from './mailboxes/use-inbox'
 import { useUnreadTitle } from './mailboxes/use-unread-title'
-import { appPath, composePath, mailboxPath } from './paths'
-import { SnippetsPage } from './snippets/snippets-page'
+import { appPath, composePath, inboxPath, mailboxPath, threadPath } from './paths'
+import { switchTheme } from './theme'
 import { ComposePage } from './threads/compose-page'
-import { ThreadView } from './threads/thread-view'
+import { focusReply, ThreadView } from './threads/thread-view'
+import { Toaster } from './toast'
+import { useShortcuts } from './use-shortcuts'
 
 export function AppRoutes() {
   return (
     <Routes>
       <Route element={<Shell />}>
-        <Route element={<FirstMailbox />} index />
+        <Route element={<Home />} index />
 
         <Route element={<AppLogRoute />} path="apps/:name">
           <Route element={<AppTabRoute tab="series" />} path="series" />
@@ -43,25 +46,6 @@ export function AppRoutes() {
           <Route element={<AppTabRoute tab="unsubscribed" />} path="unsubscribed" />
           <Route element={<AppMessageView />} path=":id" />
         </Route>
-
-        <Route
-          element={<MailboxPageRoute page={(mailbox) => <ContactsPage mailbox={mailbox} />} />}
-          path=":address/contacts"
-        />
-
-        <Route
-          element={
-            <MailboxPageRoute
-              page={(mailbox) => <ContactPage key={mailbox.address} mailbox={mailbox} />}
-            />
-          }
-          path=":address/contacts/:contactAddress"
-        />
-
-        <Route
-          element={<MailboxPageRoute page={(mailbox) => <SnippetsPage mailbox={mailbox} />} />}
-          path=":address/snippets"
-        />
 
         <Route element={<MailboxRoute />} path=":address">
           <Route element={<ComposePage />} path="compose" />
@@ -77,11 +61,23 @@ export function AppRoutes() {
 function AppLogRoute() {
   const { name } = useParams()
   const detail = useOutlet()
+  const me = useMe()
+  const isOnlyPage = me.data?.mailboxes.length === 0 && (me.data.apps ?? []).length < 2
 
   invariant(name, 'The route always has an app name.')
 
   return (
     <main className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      {isOnlyPage ? null : (
+        <Link
+          className="inline-flex min-h-11 w-fit shrink-0 items-center gap-1 px-3 text-soft outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset md:hidden"
+          to={inboxPath}
+        >
+          <ChevronLeft aria-hidden="true" className="size-4" />
+          Back to list
+        </Link>
+      )}
+
       {detail ?? <AppPage key={name} name={name} tab="sent" />}
     </main>
   )
@@ -96,38 +92,31 @@ function AppTabRoute({ tab }: { tab: AppTab }) {
   return <AppPage key={name} name={name} tab={tab} />
 }
 
-// A person with mailboxes starts in the first one, a person who only views
-// apps in the log of the first app.
-function FirstMailbox() {
+// The list is open and no conversation is. A person who only views one app
+// starts in its log.
+function Home() {
   const me = useMe()
 
   invariant(me.data, 'The shell only renders routes once /api/me has loaded.')
 
-  const first =
-    me.data.mailboxes.find((mailbox) => mailbox.state === 'active') ??
-    me.data.mailboxes[0]
+  const [app, ...otherApps] = me.data.apps ?? []
+  const hasMailboxes = me.data.mailboxes.length > 0
 
-  if (first === undefined) {
-    const app = [...(me.data.apps ?? [])].sort((left, right) =>
-      left.name.localeCompare(right.name)
-    )[0]
-
-    invariant(app, 'The shell shows a message when there is nothing to open.')
-
+  if (!hasMailboxes && app !== undefined && otherApps.length === 0) {
     return <Navigate replace to={appPath(app.name)} />
   }
 
-  return <Navigate replace to={mailboxPath(first.address)} />
+  return (
+    <main className="flex flex-1 items-center justify-center text-muted-foreground">
+      <p>{hasMailboxes ? 'No conversation selected' : 'No app selected'}</p>
+    </main>
+  )
 }
 
 // The address of the route checked against the person's mailboxes: the page
 // of a mailbox they have, a redirect to its stored spelling, or a message
 // that they have no access.
-function MailboxGate({
-  children
-}: {
-  children: (mailbox: MailboxSummary) => ReactNode
-}) {
+function MailboxGate({ children }: { children: ReactNode }) {
   const { address } = useParams()
   const location = useLocation()
   const me = useMe()
@@ -143,8 +132,7 @@ function MailboxGate({
   )
 
   if (mailbox !== undefined && mailbox.address !== address) {
-    // What follows the address: /compose, /<thread id>, /snippets,
-    // /contacts... or nothing.
+    // What follows the address: /compose, /<thread id> or nothing.
     const end = location.pathname.indexOf('/', 1)
     const rest = end === -1 ? '' : location.pathname.slice(end)
 
@@ -175,66 +163,28 @@ function MailboxGate({
     )
   }
 
-  return children(mailbox)
+  return children
 }
 
-// A page of a mailbox over the whole width, such as its snippets.
-function MailboxPageRoute({
-  page
-}: {
-  page: (mailbox: MailboxSummary) => ReactNode
-}) {
-  return (
-    <MailboxGate>
-      {(mailbox) => (
-        <main className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-          {page(mailbox)}
-        </main>
-      )}
-    </MailboxGate>
-  )
-}
-
+// Compose or a conversation. The address alone is the list of that mailbox.
 function MailboxRoute() {
+  const { address } = useParams()
   const detail = useOutlet()
 
+  invariant(address, 'The route always has an address.')
+
   return (
     <MailboxGate>
-      {({ address }) => (
-        <div className="flex min-h-0 flex-1">
-          <section
-            aria-label="Threads"
-            className={cn(
-              'min-h-0 w-full flex-col border-border bg-surface md:flex md:w-96 md:shrink-0 md:border-r',
-              detail === null ? 'flex' : 'hidden'
-            )}
-          >
-            <ThreadList address={address} key={address} />
-
-            <div className="border-t border-border p-3">
-              <Link
-                className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-md bg-accent px-4 text-sm font-medium text-accent-foreground outline-none hover:bg-accent/90 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface md:min-h-9"
-                to={composePath(address)}
-              >
-                <PenSquare aria-hidden="true" className="size-4" />
-                Compose
-              </Link>
-            </div>
-          </section>
-
-          <main
-            className={cn(
-              'min-h-0 flex-1 overflow-y-auto md:block',
-              detail === null ? 'hidden' : 'block'
-            )}
-          >
-            {detail ?? (
-              <p className="p-6 text-sm text-muted-foreground">
-                Choose a conversation to read it.
-              </p>
-            )}
-          </main>
-        </div>
+      {detail === null ? (
+        <Navigate
+          replace
+          to={{
+            pathname: inboxPath,
+            search: writeInboxState({ ...defaultInboxState, mailboxes: [address] }).toString()
+          }}
+        />
+      ) : (
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col">{detail}</main>
       )}
     </MailboxGate>
   )
@@ -242,11 +192,6 @@ function MailboxRoute() {
 
 function Shell() {
   const me = useMe({ poll: true })
-  const { address, name } = useParams()
-  const location = useLocation()
-  const [isSwitcherOpen, setIsSwitcherOpen] = useState(false)
-  const current = address ?? name
-  const currentPage = address === undefined ? undefined : mailboxPageOf(location.pathname)
   const appName = appNameOf(me.data)
 
   useUnreadTitle(totalUnread(me.data), appName)
@@ -258,9 +203,7 @@ function Shell() {
     if (me.isError) {
       return (
         <StatePage appName={appName}>
-          <p className="text-sm" role="alert">
-            {me.error.message}
-          </p>
+          <p role="alert">{me.error.message}</p>
 
           <Button
             onClick={() => {
@@ -280,7 +223,7 @@ function Shell() {
   if (me.data.mailboxes.length === 0 && (me.data.apps ?? []).length === 0) {
     return (
       <StatePage appName={appName}>
-        <p className="text-sm" role="alert">
+        <p role="alert">
           You do not have access to any mailbox yet. Ask the owner to add you
           in mail.config.ts.
         </p>
@@ -288,69 +231,186 @@ function Shell() {
     )
   }
 
+  return <Workbench appName={appName} me={me.data} />
+}
+
+// The sidebar beside what is open. On a phone the list comes first and what
+// is open takes its place.
+function Workbench({ appName, me }: { appName: string; me: Me }) {
+  const { name } = useParams()
+  const { pathname } = useLocation()
+  const navigate = useNavigate()
+  const inbox = useInbox()
+  const { toggleArchived, toggleRead } = useThreadActions()
+  const [isCommandMenuOpen, setIsCommandMenuOpen] = useState(false)
+  const [openMenu, setOpenMenu] = useState<OpenMenu>(null)
+  const { changeState, listLink, move, neighbour, openId, prefetch, state } = inbox
+  const hasMailboxes = me.mailboxes.length > 0
+  const isListOpen = pathname === inboxPath
+  const neighbourId = neighbour?.id
+
+  // The conversation that comes next is read ahead.
+  useEffect(() => {
+    if (openId !== undefined && neighbourId !== undefined) {
+      prefetch(neighbourId)
+    }
+  }, [neighbourId, openId, prefetch])
+
+  // A new message goes out from the mailbox the list is narrowed to, or else
+  // from the first one that can send.
+  const active = me.mailboxes.filter((mailbox) => mailbox.state === 'active')
+  const composeFrom =
+    active.find((mailbox) => state.mailboxes.includes(mailbox.address)) ??
+    active[0] ??
+    me.mailboxes[0]
+  const composeLink = composeFrom === undefined ? inboxPath : composePath(composeFrom.address)
+
+  function openList(menu: OpenMenu) {
+    if (!window.matchMedia('(min-width: 48rem)').matches) {
+      void navigate(listLink)
+    }
+
+    setOpenMenu(menu)
+  }
+
+  const shortcuts: Record<string, { label: string; run: () => void }> = {
+    '/': {
+      label: 'Search',
+      run: () => {
+        openList(null)
+        document.getElementById(searchInputId)?.focus()
+      }
+    },
+    c: { label: 'Compose message', run: () => void navigate(composeLink) },
+    ...(openId === undefined
+      ? {}
+      : {
+          e: {
+            label: 'Archive or move to inbox',
+            run: () => {
+              toggleArchived(openId)
+            }
+          },
+          r: { label: 'Reply', run: focusReply },
+          u: {
+            label: 'Mark read or unread',
+            run: () => {
+              toggleRead(openId)
+            }
+          }
+        }),
+    f: {
+      label: 'Filter',
+      run: () => {
+        openList('filter')
+      }
+    },
+    s: {
+      label: 'Sort',
+      run: () => {
+        openList('sort')
+      }
+    }
+  }
+
+  const goTo = (view: InboxView): Command => ({
+    id: `view:${view}`,
+    label: `Go to ${viewLabels[view]}`,
+    run: () => {
+      changeState({ view })
+    }
+  })
+
+  const commands: Command[] = [
+    ...(hasMailboxes
+      ? [
+          ...Object.entries(shortcuts).map(([key, { label, run }]) => ({
+            hint: key.toUpperCase(),
+            id: `key:${key}`,
+            label,
+            run
+          })),
+          goTo('inbox'),
+          goTo('unread'),
+          goTo('archived')
+        ]
+      : []),
+    { id: 'theme', label: 'Switch theme', run: switchTheme },
+    ...(me.apps ?? []).map((app) => ({
+      id: `app:${app.name}`,
+      label: `Mail sent by ${app.name}`,
+      run: () => void navigate(appPath(app.name))
+    })),
+    ...inbox.list.threads.map((thread) => ({
+      hint: formatParticipants(thread.participants),
+      id: `thread:${thread.id}`,
+      label: thread.subject === '' ? '(no subject)' : thread.subject,
+      run: () => void navigate(threadPath(thread.mailbox, thread.id))
+    }))
+  ]
+
+  const next = () => {
+    move(1)
+  }
+  const previous = () => {
+    move(-1)
+  }
+
+  useShortcuts({
+    ...(hasMailboxes
+      ? {
+          ...Object.fromEntries(Object.entries(shortcuts).map(([key, { run }]) => [key, run])),
+          arrowdown: next,
+          arrowup: previous,
+          j: next,
+          k: previous
+        }
+      : {}),
+    'mod+k': () => {
+      setIsCommandMenuOpen(true)
+    }
+  })
+
   return (
-    <div className="flex h-dvh flex-col md:flex-row">
+    <div className="flex h-dvh md:grid md:grid-cols-[348px_minmax(0,1fr)]">
       <h1 className="sr-only">{appName}</h1>
 
-      <header className="border-b border-border bg-surface md:hidden">
-        <button
-          aria-controls="mailbox-switcher"
-          aria-label={
-            current === undefined
-              ? 'Mailboxes'
-              : `Mailboxes, current: ${current}`
-          }
-          aria-expanded={isSwitcherOpen}
-          className="flex min-h-12 w-full items-center justify-between gap-2 px-4 text-left text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset"
-          onClick={() => {
-            setIsSwitcherOpen((open) => !open)
-          }}
-          type="button"
-        >
-          <span className="truncate">{current ?? appName}</span>
-
-          <ChevronDown
-            aria-hidden="true"
-            className={cn('size-4 shrink-0', isSwitcherOpen && 'rotate-180')}
-          />
-        </button>
-      </header>
-
       <aside
-        aria-label="Mailbox sidebar"
-        className={cn(
-          'max-h-[60dvh] overflow-y-auto border-b border-border bg-surface md:block md:max-h-none md:w-60 md:shrink-0 md:border-r md:border-b-0',
-          isSwitcherOpen ? 'block' : 'hidden'
-        )}
-        id="mailbox-switcher"
+        aria-label="Sidebar"
+        className={cn('min-h-0 min-w-0 flex-1 md:flex', isListOpen ? 'flex' : 'hidden')}
       >
-        <p className="hidden truncate px-4 pt-4 pb-2 text-sm font-semibold md:block">
-          {appName}
-        </p>
-
-        <MailboxSwitcher
-          apps={me.data.apps ?? []}
-          currentAddress={address}
+        <Sidebar
+          apps={me.apps ?? []}
+          composeLink={composeLink}
           currentApp={name}
-          currentPage={currentPage}
-          mailboxes={me.data.mailboxes}
-          onNavigate={() => {
-            setIsSwitcherOpen(false)
-          }}
+          inbox={inbox}
+          mailboxes={me.mailboxes}
+          onMenuChange={setOpenMenu}
+          openMenu={openMenu}
         />
       </aside>
 
-      <Outlet />
+      <div
+        className={cn(
+          'min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface md:m-2 md:ml-0 md:flex md:rounded-[10px] md:shadow-panel',
+          isListOpen ? 'hidden' : 'flex'
+        )}
+      >
+        <Outlet />
+      </div>
+
+      {isCommandMenuOpen ? (
+        <CommandMenu
+          commands={commands}
+          onClose={() => {
+            setIsCommandMenuOpen(false)
+          }}
+        />
+      ) : null}
+
+      <Toaster />
     </div>
   )
-}
-
-// /<address>/snippets is the snippets page of that mailbox; its threads and
-// compose are no page of their own.
-function mailboxPageOf(pathname: string): MailboxPage | undefined {
-  const page = pathname.split('/')[2]
-
-  return page === 'contacts' || page === 'snippets' ? page : undefined
 }
 
 // appName: app.branding's name once /api/me has answered, Courier Crow

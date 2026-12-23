@@ -36,25 +36,6 @@ export async function apiFetch<T>(
   }
 }
 
-// A file the API gives, such as an export, read whole, with the file name
-// its Content-Disposition gives (null when it gives none). Fails the way
-// apiFetch does, with the API's message.
-export async function apiFetchFile(
-  path: string
-): Promise<{ blob: Blob; filename: string | null }> {
-  const { response, timeout } = await send(path, {})
-
-  try {
-    const filename = /filename="([^"]+)"/.exec(
-      response.headers.get('content-disposition') ?? ''
-    )
-
-    return { blob: await response.blob(), filename: filename?.[1] ?? null }
-  } catch {
-    throw new ApiError(timeout.aborted ? timeoutMessage : genericMessage, 0)
-  }
-}
-
 // Sends a request and gives the response when it is a success. An expired
 // session reloads the page; anything else fails with an ApiError.
 async function send(

@@ -6,7 +6,7 @@ import { Link, useSearchParams } from 'react-router'
 import { useAppMessages } from '../api/queries'
 import type { AppLogEntry, AppLogFilter } from '../api/types'
 import { formatThreadTime } from '../mailboxes/format-thread'
-import { LoadMore } from '../mailboxes/thread-list'
+import { LoadMore } from '../mailboxes/load-more'
 import { appMessagePath } from '../paths'
 import { appStateLabel, appStateTone } from './app-state'
 

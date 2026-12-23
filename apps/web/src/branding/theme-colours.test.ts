@@ -14,18 +14,16 @@ import { describe, expect, it } from 'bun:test'
 import { useAccentColor } from './use-branding'
 
 const css = await Bun.file(resolve(import.meta.dir, '..', 'styles.css')).text()
-const blocks = {
-  dark: css.slice(css.indexOf('@media (prefers-color-scheme: dark)'), css.indexOf('@theme')),
-  light: css.slice(0, css.indexOf('@media (prefers-color-scheme: dark)'))
-}
 
-// An oklch() value of styles.css, also as the fallback of a var().
-function read(block: string, name: string): number[] | undefined {
-  const match = new RegExp(
-    `--${name}: (?:var\\(--[\\w-]+, )?oklch\\(([\\d.]+) ([\\d.]+) ([\\d.]+)\\)`
-  ).exec(block)
+// The oklch() value a colour of styles.css has in a theme: one value for both,
+// or the light and the dark one of light-dark(), also as fallback of a var().
+function read(name: string, theme: keyof typeof themeSurfaces): number[] | undefined {
+  const value = new RegExp(`--${name}: ([^;]+);`).exec(css)?.[1] ?? ''
+  const colours = [...value.matchAll(/oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)/g)].map((match) =>
+    match.slice(1).map(Number)
+  )
 
-  return match === null ? undefined : match.slice(1).map(Number)
+  return theme === 'light' ? colours[0] : colours.at(-1)
 }
 
 function rgbOf(oklch: number[] | undefined): RgbColor {
@@ -49,18 +47,10 @@ describe('theme colours', () => {
   it('accent text reads at 4.5:1 on the soft tint and the backgrounds with the default accent', () => {
     const themes = ['dark', 'light'] as const
 
-    // Without app.branding, accent text is the accent itself.
-    expect(
-      themes.map((theme) =>
-        new RegExp(`--accent-text: var\\(--accent-text-${theme}, var\\(--accent\\)\\)`).test(
-          blocks[theme]
-        )
-      )
-    ).toEqual([true, true])
     expect(
       themes.map(
         (theme) =>
-          lowest(rgbOf(read(blocks[theme], 'accent')), rgbOf(read(blocks[theme], 'accent-soft')), theme) >=
+          lowest(rgbOf(read('accent-text', theme)), rgbOf(read('accent-soft', theme)), theme) >=
           minimumTextContrast
       )
     ).toEqual([true, true])
@@ -86,11 +76,9 @@ describe('theme colours', () => {
   })
 
   it('the backgrounds the accent is checked against are those of styles.css', () => {
-    const { dark, light } = blocks
-
     expect({
-      dark: [read(dark, 'background'), read(dark, 'surface')],
-      light: [read(light, 'background'), read(light, 'surface')]
+      dark: [read('background', 'dark'), read('surface', 'dark')],
+      light: [read('background', 'light'), read('surface', 'light')]
     }).toEqual({
       dark: themeSurfaces.dark.map((colour) => [...colour]),
       light: themeSurfaces.light.map((colour) => [...colour])

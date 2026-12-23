@@ -4,7 +4,7 @@ import type { ComponentProps } from 'react'
 import { cn } from './utils'
 
 export const buttonVariants = cva(
-  'inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-md px-4 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:pointer-events-none disabled:opacity-50 md:min-h-9',
+  'inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-md px-4 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:pointer-events-none disabled:opacity-50 md:min-h-7 md:px-3',
   {
     defaultVariants: {
       variant: 'default'
@@ -12,8 +12,8 @@ export const buttonVariants = cva(
     variants: {
       variant: {
         default: 'bg-accent text-accent-foreground hover:bg-accent/90',
-        ghost: 'text-foreground hover:bg-muted',
-        outline: 'border border-border bg-surface text-foreground hover:bg-muted'
+        ghost: 'text-soft hover:bg-muted hover:text-foreground',
+        outline: 'text-foreground shadow-[inset_0_0_0_1px_var(--edge)] hover:bg-muted'
       }
     }
   }

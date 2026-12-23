@@ -1,29 +1,23 @@
 import {
-  fillPlaceholders,
   findPlaceholders,
-  firstNameOf,
   outreachLimits,
   unfilledPlaceholderMessage
 } from '@couriercrow/core/mail-rules'
-import { Button, Dialog, Input } from '@couriercrow/ui'
-import { useQueryClient } from '@tanstack/react-query'
-import { FileText } from 'lucide-react'
-import type { ChangeEvent, KeyboardEvent } from 'react'
+import { Button, cn, Dialog } from '@couriercrow/ui'
+import type { KeyboardEvent } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 
 import { discardDraft, sendDraft, type UploadFile } from '../api/actions'
 import { ApiError } from '../api/client'
-import { contactQuery, meQuery, useOutreachToday } from '../api/queries'
-import type { Attachment, OutgoingMessage, Snippet } from '../api/types'
-import { SnippetPicker } from '../snippets/snippet-picker'
-import { AttachmentPicker } from './attachment-picker'
+import { useOutreachToday } from '../api/queries'
+import type { Attachment, OutgoingMessage } from '../api/types'
+import { AttachedFiles, AttachFilesButton } from './attachment-picker'
 import { commitRecipients } from './compose-helpers'
 import { DiscardDraftDialog } from './discard-draft-dialog'
 import type { SaverStatus } from './draft-saver'
 import { PlaceholderTextarea } from './placeholder-textarea'
 import { RecipientField } from './recipient-field'
-import { SnippetNamePrompt } from './snippet-name-prompt'
 import { forgetUnsaved } from './unsaved-drafts'
 import { useAttachments } from './use-attachments'
 import { useDraftSession } from './use-draft-session'
@@ -77,25 +71,7 @@ type Pending = {
 
 type RecipientName = 'cc' | 'to'
 
-// Where a picked snippet goes: at the cursor, or in place of the "/" that
-// opened the list.
-type PickerState = {
-  cursor: number
-  slashAt: number | null
-}
-
-// A snippet that went in with {{firstName}} or {{name}} left, and where.
-type NamePrompt = {
-  inserted: string
-  start: number
-}
-
-const namePlaceholderPattern = /^\{\{\s*(firstName|name)\s*\}\}$/
-
 const defaultDelayInMilliseconds = 2000
-
-const selectClassName =
-  'min-h-11 w-full rounded-md border border-border bg-surface px-3 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-70 md:min-h-9 md:text-sm'
 
 export function ComposeForm({
   attachments = [],
@@ -134,17 +110,15 @@ export function ComposeForm({
     Partial<Record<RecipientName, string | null>>
   >({})
   const [sendError, setSendError] = useState<string | null>(null)
-  const [namePrompt, setNamePrompt] = useState<NamePrompt | null>(null)
-  const [picker, setPicker] = useState<PickerState | null>(null)
+  const [isDragging, setIsDragging] = useState(false)
+  // A reply keeps its subject and rarely needs Cc, so it opens without them.
+  const [showsAllFields, setShowsAllFields] = useState(initialValues.cc.length > 0)
   const [unfilledPlaceholder, setUnfilledPlaceholder] = useState<string | null>(null)
-  const queryClient = useQueryClient()
 
   // Set while a send is under way. A state update is too late to stop a second
   // click or key repeat in the same moment.
   const isSendingReference = useRef(false)
   const pendingReference = useRef(pending)
-  const textarea = useRef<HTMLTextAreaElement | null>(null)
-  const previousText = useRef(initialValues.text)
 
   pendingReference.current = pending
 
@@ -181,7 +155,8 @@ export function ComposeForm({
   const currentText = useWatch({ control: form.control, name: 'text' })
   const outreachToday = useOutreachToday(currentFrom)
   const newAddressesToday = outreachToday.data?.newAddressesToday ?? 0
-  const textField = form.register('text')
+  const showsCc = showsAllFields
+  const showsSubject = !isFromFixed || showsAllFields
   const hasPlaceholders = findPlaceholders(currentText).length > 0
   const isFromArchived = !mailboxes.includes(currentFrom)
   const isFromLocked = isFromFixed || hasDraft || files.entries.length > 0
@@ -269,165 +244,6 @@ export function ComposeForm({
     } finally {
       isSendingReference.current = false
     }
-  }
-
-  function closePicker() {
-    const cursor = picker?.cursor ?? null
-
-    setPicker(null)
-
-    // Back to where the person was writing.
-    requestAnimationFrame(() => {
-      const element = textarea.current
-
-      if (element !== null) {
-        element.focus()
-
-        if (cursor !== null) {
-          element.setSelectionRange(cursor, cursor)
-        }
-      }
-    })
-  }
-
-  function openPicker(slashAt: number | null) {
-    const element = textarea.current
-    const text = form.getValues('text')
-    const cursor = element?.selectionEnd ?? text.length
-
-    setPicker({ cursor, slashAt })
-  }
-
-  // A "/" typed at the start of a line opens the snippets.
-  function handleTextChange(event: ChangeEvent<HTMLTextAreaElement>) {
-    const element = event.target
-    const text = element.value
-    const before = previousText.current
-    const caret = element.selectionEnd
-
-    previousText.current = text
-
-    const isSlashTyped =
-      element.selectionStart === caret &&
-      caret > 0 &&
-      text[caret - 1] === '/' &&
-      text.length === before.length + 1 &&
-      text.slice(0, caret - 1) + text.slice(caret) === before
-    const isLineStart = caret === 1 || text[caret - 2] === '\n'
-
-    if (isSlashTyped && isLineStart) {
-      setPicker({ cursor: caret, slashAt: caret - 1 })
-    }
-  }
-
-  // Puts the snippet where the cursor was, with the placeholders filled from
-  // the first recipient and the person writing. What is unknown stays as
-  // written.
-  async function insertSnippet(snippet: Snippet) {
-    if (picker === null) {
-      return
-    }
-
-    const target = picker
-
-    // Closed before anything is awaited, so a second Enter finds no list.
-    setPicker(null)
-    setNamePrompt(null)
-
-    const recipient = commitRecipients(form.getValues('to'), pendingReference.current.to)
-      .recipients[0]
-    const [name, myName] = await Promise.all([
-      recipient === undefined
-        ? Promise.resolve(null)
-        : queryClient
-            .fetchQuery(contactQuery(form.getValues('from'), recipient))
-            .then((details) => details.contact.name)
-            .catch(() => null),
-      queryClient
-        .fetchQuery({ ...meQuery(), staleTime: Number.POSITIVE_INFINITY })
-        .then((me) => me.name)
-        .catch(() => null)
-    ])
-    const filled = fillPlaceholders(snippet.text, {
-      firstName: firstNameOf(name),
-      myName,
-      name
-    })
-    const text = form.getValues('text')
-    const replacesSlash = target.slashAt !== null && text[target.slashAt] === '/'
-    const start = replacesSlash && target.slashAt !== null ? target.slashAt : target.cursor
-    const end = replacesSlash ? start + 1 : target.cursor
-    const next = text.slice(0, start) + filled + text.slice(end)
-    // Without a known name, the person is asked for it; the question takes
-    // the focus.
-    const needsName = findPlaceholders(filled).some((placeholder) =>
-      namePlaceholderPattern.test(placeholder.text)
-    )
-
-    previousText.current = next
-    form.setValue('text', next, { shouldDirty: true })
-
-    if (needsName) {
-      setNamePrompt({ inserted: filled, start })
-    } else {
-      focusMessage(start + filled.length)
-    }
-  }
-
-  // The answer to "What is their name?" fills {{firstName}} and {{name}} in
-  // the snippet that was inserted, where it still is. Nothing is stored.
-  function fillName(answer: string) {
-    const prompt = namePrompt
-
-    setNamePrompt(null)
-
-    if (prompt === null) {
-      return
-    }
-
-    const text = form.getValues('text')
-    const isInPlace =
-      text.slice(prompt.start, prompt.start + prompt.inserted.length) === prompt.inserted
-    const at = isInPlace ? prompt.start : text.indexOf(prompt.inserted)
-
-    if (at === -1 || answer.trim() === '') {
-      focusMessage(null)
-
-      return
-    }
-
-    const filled = fillPlaceholders(prompt.inserted, {
-      firstName: firstNameOf(answer),
-      myName: null,
-      name: answer.trim()
-    })
-    const next = text.slice(0, at) + filled + text.slice(at + prompt.inserted.length)
-
-    previousText.current = next
-    form.setValue('text', next, { shouldDirty: true })
-    focusMessage(at + filled.length)
-  }
-
-  function skipName() {
-    const prompt = namePrompt
-
-    setNamePrompt(null)
-    focusMessage(prompt === null ? null : prompt.start + prompt.inserted.length)
-  }
-
-  // Back to the message, with the cursor at `cursor` when it is given.
-  function focusMessage(cursor: number | null) {
-    requestAnimationFrame(() => {
-      const element = textarea.current
-
-      if (element !== null) {
-        element.focus()
-
-        if (cursor !== null) {
-          element.setSelectionRange(cursor, cursor)
-        }
-      }
-    })
   }
 
   async function close() {
@@ -555,19 +371,125 @@ export function ComposeForm({
   return (
     <form
       aria-label="New message"
-      className="flex flex-col gap-3"
+      className={cn(
+        'flex flex-col rounded-[10px] bg-raised shadow-panel focus-within:shadow-panel-focus',
+        isDragging && 'ring-2 ring-accent'
+      )}
       noValidate
+      onDragLeave={() => {
+        setIsDragging(false)
+      }}
+      onDragOver={(event) => {
+        event.preventDefault()
+        setIsDragging(true)
+      }}
+      onDrop={(event) => {
+        event.preventDefault()
+        setIsDragging(false)
+        files.add([...event.dataTransfer.files])
+      }}
       onKeyDown={handleKeyDown}
       onSubmit={(event) => {
         event.preventDefault()
         void submit()
       }}
     >
-      <div className="flex items-start gap-2">
-        <label
-          className="w-16 shrink-0 pt-3 text-sm text-muted-foreground md:pt-2"
-          htmlFor="compose-from"
-        >
+      <div className="flex items-start border-b border-border">
+        <div className="min-w-0 flex-1">{recipientField('to', 'To')}</div>
+
+        {showsAllFields ? null : (
+          <Button
+            className="mx-1.5 px-2 text-muted-foreground md:my-1.5 md:min-h-7 md:px-2"
+            onClick={() => {
+              setShowsAllFields(true)
+            }}
+            variant="ghost"
+          >
+            {isFromFixed ? 'Cc, subject' : 'Cc'}
+          </Button>
+        )}
+      </div>
+
+      {showsCc ? (
+        <div className="border-b border-border">{recipientField('cc', 'Cc')}</div>
+      ) : null}
+
+      {showsSubject ? (
+        <div className="flex min-h-11 items-center gap-2 border-b border-border px-3.5 md:min-h-10">
+          <label
+            className="w-12 shrink-0 text-muted-foreground"
+            htmlFor="compose-subject"
+          >
+            Subject
+          </label>
+
+          <input
+            className="min-w-0 flex-1 bg-transparent text-base outline-none md:text-sm"
+            id="compose-subject"
+            type="text"
+            {...form.register('subject')}
+          />
+        </div>
+      ) : null}
+
+      <PlaceholderTextarea
+        aria-describedby={hasPlaceholders ? 'compose-placeholder-hint' : undefined}
+        aria-label="Message"
+        className={cn(
+          'field-sizing-content max-h-[60dvh] resize-none rounded-none border-0 px-3.5 pt-3 pb-2 text-base leading-[22px] tracking-[-0.006em] focus-visible:ring-0 md:text-[14px]',
+          isFromFixed ? 'min-h-24' : 'min-h-60'
+        )}
+        placeholder={isFromFixed ? 'Write your reply…' : 'Write your message…'}
+        text={currentText}
+        {...form.register('text')}
+      />
+
+      <div className="flex flex-col gap-2 px-3.5 empty:hidden">
+        {hasPlaceholders ? (
+          <p className="text-amber-800 dark:text-amber-300" id="compose-placeholder-hint">
+            Fill in the highlighted parts before sending.
+          </p>
+        ) : null}
+
+        <AttachedFiles
+          entries={files.entries}
+          limitError={files.limitError}
+          onRemove={files.remove}
+        />
+
+        {newAddressesToday >= outreachLimits.newAddressesNotice ? (
+          <p
+            className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100"
+            role="note"
+          >
+            This mailbox has written to {newAddressesToday} new people today.
+            Cloudflare's mail sending is not meant for bulk cold mail; many of these
+            in a day can get sending suspended.
+          </p>
+        ) : null}
+
+        {isFromArchived ? (
+          <p className="text-red-700 dark:text-red-300">
+            {currentFrom} is archived. Add it back to mail.config.ts and deploy
+            before sending from it.
+          </p>
+        ) : null}
+
+        {sendError === null ? null : (
+          <p className="text-red-700 dark:text-red-300" role="alert">
+            {sendError}
+          </p>
+        )}
+
+        {discardError === null ? null : (
+          <p className="text-red-700 dark:text-red-300" role="alert">
+            {discardError}
+          </p>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-1 gap-y-1 py-2 pr-2 pl-3.5 text-xs text-muted-foreground">
+        <label className="shrink-0 text-base md:text-xs" htmlFor="compose-from">
           From
         </label>
 
@@ -576,7 +498,7 @@ export function ComposeForm({
           name="from"
           render={({ field }) => (
             <select
-              className={selectClassName}
+              className="min-h-11 max-w-full min-w-0 truncate rounded-md bg-transparent text-base outline-none focus-visible:ring-2 focus-visible:ring-accent enabled:text-foreground disabled:appearance-none disabled:opacity-100 md:min-h-7 md:text-xs"
               disabled={isFromLocked}
               id="compose-from"
               name={field.name}
@@ -597,148 +519,44 @@ export function ComposeForm({
             </select>
           )}
         />
-      </div>
 
-      {isFromArchived ? (
-        <p className="text-sm text-red-700 dark:text-red-300">
-          {currentFrom} is archived. Add it back to mail.config.ts and deploy
-          before sending from it.
-        </p>
-      ) : null}
-
-      {newAddressesToday >= outreachLimits.newAddressesNotice ? (
-        <p
-          className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100"
-          role="note"
-        >
-          This mailbox has written to {newAddressesToday} new people today.
-          Cloudflare's mail sending is not meant for bulk cold mail; many of these
-          in a day can get sending suspended.
-        </p>
-      ) : null}
-
-      {recipientField('to', 'To')}
-      {recipientField('cc', 'Cc')}
-
-      <div className="flex items-start gap-2">
-        <label
-          className="w-16 shrink-0 pt-3 text-sm text-muted-foreground md:pt-2"
-          htmlFor="compose-subject"
-        >
-          Subject
-        </label>
-
-        <Input id="compose-subject" {...form.register('subject')} />
-      </div>
-
-      <div className="flex flex-col gap-2">
-        <PlaceholderTextarea
-          aria-describedby={hasPlaceholders ? 'compose-placeholder-hint' : undefined}
-          aria-label="Message"
-          className="min-h-48"
-          name={textField.name}
-          onBlur={textField.onBlur}
-          onChange={(event) => {
-            void textField.onChange(event)
-            handleTextChange(event)
-          }}
-          ref={(element) => {
-            textField.ref(element)
-            textarea.current = element
-          }}
-          text={currentText}
-        />
-
-        {hasPlaceholders ? (
-          <p
-            className="text-sm text-amber-800 dark:text-amber-300"
-            id="compose-placeholder-hint"
-          >
-            Fill in the highlighted parts before sending.
-          </p>
-        ) : null}
-
-        {namePrompt === null ? null : (
-          <SnippetNamePrompt onFill={fillName} onSkip={skipName} />
-        )}
-
-        <div>
-          <Button
-            aria-expanded={picker !== null}
-            onClick={() => {
-              if (picker === null) {
-                openPicker(null)
-              } else {
-                closePicker()
-              }
-            }}
-            variant="outline"
-          >
-            <FileText aria-hidden="true" className="size-4" />
-            Snippets
-          </Button>
-        </div>
-
-        {picker === null ? null : (
-          <SnippetPicker
-            address={currentFrom}
-            onClose={closePicker}
-            onPick={(snippet) => {
-              void insertSnippet(snippet)
-            }}
-          />
-        )}
-      </div>
-
-      <AttachmentPicker
-        entries={files.entries}
-        limitError={files.limitError}
-        onAdd={files.add}
-        onRemove={files.remove}
-      />
-
-      {sendError === null ? null : (
-        <p className="text-sm text-red-700 dark:text-red-300" role="alert">
-          {sendError}
-        </p>
-      )}
-
-      {discardError === null ? null : (
-        <p className="text-sm text-red-700 dark:text-red-300" role="alert">
-          {discardError}
-        </p>
-      )}
-
-      <div className="flex flex-wrap items-center gap-2">
-        <Button disabled={isSendDisabled || isDiscarding} type="submit">
-          Send
-        </Button>
-
-        <Button
-          disabled={isDiscarding}
-          onClick={() => void close()}
-          variant="outline"
-        >
-          Close
-        </Button>
-
-        <Button
-          disabled={isSending || isDiscarding}
-          onClick={requestDiscard}
-          variant="outline"
-        >
-          Discard
-        </Button>
-
-        <p
-          aria-live="polite"
-          className="min-w-0 flex-1 text-sm text-muted-foreground"
-          role="status"
-        >
+        <p aria-live="polite" className="min-w-0 flex-1 pl-2" role="status">
           {isSending
             ? 'Sending…'
             : saveStatusText(saveStatus, saveMessage)}
         </p>
+
+        <div className="ml-auto flex items-center gap-1">
+          <AttachFilesButton onAdd={files.add} />
+
+          <Button
+            className="px-2 md:px-2"
+            disabled={isSending || isDiscarding}
+            onClick={requestDiscard}
+            variant="ghost"
+          >
+            Discard
+          </Button>
+
+          <Button
+            className="px-2 md:px-2"
+            disabled={isDiscarding}
+            onClick={() => void close()}
+            title="Close and keep the draft"
+            variant="ghost"
+          >
+            Close
+          </Button>
+
+          <Button
+            className="ml-1"
+            disabled={isSendDisabled || isDiscarding}
+            title="⌘ Enter"
+            type="submit"
+          >
+            Send
+          </Button>
+        </div>
       </div>
 
       <DiscardDraftDialog

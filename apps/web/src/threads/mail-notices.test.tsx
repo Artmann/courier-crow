@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { cleanup, screen, waitFor, within } from '@testing-library/react'
-import { useLocation } from 'react-router'
 
 import { AppRoutes } from '../app'
 import { jsonResponse, renderWithProviders } from '../test-utils'
 import { ComposeForm } from './compose-form'
-import { contact, message, pause, serveApi, thread } from './test-fixtures'
+import { message, pause, serveApi, thread } from './test-fixtures'
 
 const originalFetch = globalThis.fetch
 
@@ -16,41 +15,7 @@ afterEach(async () => {
   window.sessionStorage.clear()
 })
 
-function Location() {
-  return <p data-testid="location">{useLocation().pathname}</p>
-}
-
-describe('Contacts in the thread view', () => {
-  it('shows the status of an outside sender next to their name and links their contact page', async () => {
-    serveApi({
-      respond: (call) =>
-        call.path === '/api/mailboxes/hello@acme.dev/contacts/sam@lee.co'
-          ? jsonResponse({
-              contact: contact({ address: 'sam@lee.co', name: 'Sam Lee', status: 'interested' }),
-              threads: []
-            })
-          : undefined,
-      thread: () => thread({ messages: [message()] })
-    })
-
-    renderWithProviders(
-      <>
-        <AppRoutes />
-        <Location />
-      </>,
-      '/hello@acme.dev/t1'
-    )
-
-    const card = await screen.findByRole('article', { name: 'Message from Sam Lee' })
-
-    await waitFor(() => {
-      expect(within(card).getByText('Interested')).toBeTruthy()
-    })
-    expect(
-      within(card).getByRole('link', { name: 'Contact page of Sam Lee' }).getAttribute('href')
-    ).toEqual('/hello%40acme.dev/contacts/sam%40lee.co')
-  })
-
+describe('Automatic mail in the thread view', () => {
   it('labels an automatic reply and list mail, and only those', async () => {
     serveApi({
       thread: () =>
@@ -77,18 +42,6 @@ describe('Contacts in the thread view', () => {
       { automaticReply: false, listMail: true },
       { automaticReply: false, listMail: false }
     ])
-  })
-
-  it('shows no contact link for an address the mailbox has no contact for', async () => {
-    serveApi({ thread: () => thread({ messages: [message()] }) })
-
-    renderWithProviders(<AppRoutes />, '/hello@acme.dev/t1')
-
-    const card = await screen.findByRole('article', { name: 'Message from Sam Lee' })
-
-    await pause(50)
-
-    expect(within(card).queryByRole('link', { name: /Contact page/ })).toBeNull()
   })
 })
 

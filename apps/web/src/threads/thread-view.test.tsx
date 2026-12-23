@@ -74,7 +74,7 @@ function renderThreadWithContainer(options: Parameters<typeof serveApi>[0]) {
 }
 
 async function reply(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole('button', { name: 'Reply' }))
+  await user.click(await screen.findByRole('button', { name: /^Reply to/ }))
 
   return screen.getByRole('form', { name: 'New message' })
 }
@@ -88,8 +88,8 @@ describe('ThreadView', () => {
     expect(await screen.findByRole('heading', { name: 'Pricing' })).not.toBeNull()
     expect(screen.getByText('Hi, thanks for the quote.')).not.toBeNull()
     expect(
-      screen.getByRole('link', { name: 'Back to hello@acme.dev' }).getAttribute('href')
-    ).toEqual('/hello%40acme.dev')
+      screen.getByRole('link', { name: 'Back to list' }).getAttribute('href')
+    ).toEqual('/')
   })
 
   it('marks an unread thread read once, not on every refetch', async () => {
@@ -138,7 +138,7 @@ describe('ThreadView', () => {
     await user.click(await screen.findByRole('button', { name: 'Archive' }))
 
     await waitFor(() => {
-      expect(screen.getByTestId('location').textContent).toEqual('/hello%40acme.dev')
+      expect(screen.getByTestId('location').textContent).toEqual('/')
     })
     expect(calls.filter((call) => call.method === 'POST')).toEqual([
       { body: { isArchived: true }, method: 'POST', path: '/api/threads/t1/flags' }
@@ -162,7 +162,7 @@ describe('ThreadView', () => {
     expect(screen.getByTestId('location').textContent).toEqual('/hello@acme.dev/t1')
   })
 
-  it('marks the thread unread and returns to the list', async () => {
+  it('marks the thread unread and stays on it', async () => {
     const user = userEvent.setup()
     const calls = serveApi({ thread: () => thread() })
 
@@ -170,12 +170,11 @@ describe('ThreadView', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Mark unread' }))
 
-    await waitFor(() => {
-      expect(screen.getByTestId('location').textContent).toEqual('/hello%40acme.dev')
-    })
+    expect(await screen.findByRole('button', { name: 'Mark read' })).not.toBeNull()
     expect(calls.find((call) => call.method === 'POST')?.body).toEqual({
       isRead: false
     })
+    expect(screen.getByTestId('location').textContent).toEqual('/hello@acme.dev/t1')
   })
 
   it('shows the error when archiving fails', async () => {
@@ -196,18 +195,15 @@ describe('ThreadView', () => {
     expect(await screen.findByText('You do not have access to hello@acme.dev.')).not.toBeNull()
   })
 
-  it('expands only the newest message of a long thread', async () => {
+  it('opens the ten newest messages, and closes and opens one with its header', async () => {
     const user = userEvent.setup()
 
     serveApi({
       thread: () =>
         thread({
-          messages: [
-            message({ id: 'm1', text: 'first' }),
-            message({ id: 'm2', text: 'second' }),
-            message({ id: 'm3', text: 'third' }),
-            message({ id: 'm4', text: 'fourth' })
-          ]
+          messages: Array.from({ length: 12 }, (_, index) =>
+            message({ id: `m${index}`, text: `Text ${index}` })
+          )
         })
     })
 
@@ -215,32 +211,16 @@ describe('ThreadView', () => {
 
     await screen.findByRole('heading', { name: 'Pricing' })
 
-    expect(screen.getAllByRole('button', { name: 'Details' })).toHaveLength(1)
+    const openCount = () => screen.getAllByRole('button', { name: 'Details' }).length
+    const header = within(screen.getAllByRole('article')[0] as HTMLElement).getByRole('button')
+    const counts = [openCount()]
 
-    const articles = screen.getAllByRole('article')
+    await user.click(header)
+    counts.push(openCount())
+    await user.click(header)
+    counts.push(openCount())
 
-    await user.click(within(articles[0] as HTMLElement).getAllByRole('button')[0] as HTMLElement)
-
-    expect(screen.getAllByRole('button', { name: 'Details' })).toHaveLength(2)
-
-    await user.click(within(articles[0] as HTMLElement).getAllByRole('button')[0] as HTMLElement)
-
-    expect(screen.getAllByRole('button', { name: 'Details' })).toHaveLength(1)
-  })
-
-  it('expands only the newest message of a short thread too', async () => {
-    serveApi({
-      thread: () =>
-        thread({
-          messages: [message({ id: 'm1' }), message({ id: 'm2' })]
-        })
-    })
-
-    renderThread()
-
-    await screen.findByRole('heading', { name: 'Pricing' })
-
-    expect(screen.getAllByRole('button', { name: 'Details' })).toHaveLength(1)
+    expect(counts).toEqual([10, 11, 10])
   })
 
   it('shows an invalid date as nothing instead of failing', async () => {
@@ -275,10 +255,8 @@ describe('ThreadView', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Mark unread' }))
 
-    await waitFor(() => {
-      expect(screen.getByTestId('location').textContent).toEqual('/hello%40acme.dev')
-    })
-    await pause(100)
+    await screen.findByRole('button', { name: 'Mark read' })
+    await refocus()
 
     expect(calls.filter((call) => call.method === 'POST')).toEqual([
       { body: { isRead: false }, method: 'POST', path: '/api/threads/t1/flags' }
@@ -990,11 +968,14 @@ describe('Replying', () => {
 
     const form = await reply(user)
 
+    expect(document.activeElement).toBe(within(form).getByLabelText('Message'))
     expect(within(form).getByText('sam@lee.co')).not.toBeNull()
+
+    await user.click(within(form).getByRole('button', { name: 'Cc, subject' }))
+
     expect((within(form).getByLabelText('Subject') as HTMLInputElement).value).toEqual(
       'Re: Pricing'
     )
-    expect(document.activeElement).toBe(within(form).getByLabelText('Message'))
 
     await user.type(within(form).getByLabelText('Message'), 'Thanks!')
     await user.click(within(form).getByRole('button', { name: 'Send' }))
@@ -1034,6 +1015,8 @@ describe('Replying', () => {
     renderThread()
 
     const form = await reply(user)
+
+    await user.click(within(form).getByRole('button', { name: 'Cc, subject' }))
 
     expect((within(form).getByLabelText('Subject') as HTMLInputElement).value).toEqual(
       'Re: Pricing'
@@ -1309,9 +1292,9 @@ describe('The form of a compose session', () => {
     await user.type(within(form).getByLabelText('Message'), 'lo')
 
     // Leaves the thread before the pending save.
-    await user.click(screen.getByRole('link', { name: 'Back to hello@acme.dev' }))
+    await user.click(screen.getByRole('link', { name: 'Back to list' }))
     await waitFor(() => {
-      expect(screen.getByTestId('location').textContent).toEqual('/hello%40acme.dev')
+      expect(screen.getByTestId('location').textContent).toEqual('/')
     })
     await pause(50)
     await user.click(screen.getByRole('link', { name: 'Go to thread' }))
@@ -1363,7 +1346,7 @@ describe('The form of a compose session', () => {
       rememberUnsaved('t1', stored())
     })
 
-    const replyButton = (await screen.findByRole('button', { name: 'Reply' })) as HTMLButtonElement
+    const replyButton = (await screen.findByRole('button', { name: /^Reply to/ })) as HTMLButtonElement
     const edit = screen.getByRole('button', { name: 'Edit draft' }) as HTMLButtonElement
 
     expect(replyButton.disabled).toEqual(true)
@@ -1395,7 +1378,7 @@ describe('The form of a compose session', () => {
 
     expect(screen.queryByRole('button', { name: 'Reopen draft' })).toBeNull()
     expect(window.sessionStorage.getItem('mailbox:unsaved')).not.toContain('Words that were not saved')
-    expect((screen.getByRole('button', { name: 'Reply' }) as HTMLButtonElement).disabled).toEqual(false)
+    expect((screen.getByRole('button', { name: /^Reply to/ }) as HTMLButtonElement).disabled).toEqual(false)
   })
 
   it('reopens text whose draft was sent meanwhile as a new draft', async () => {
@@ -1540,7 +1523,7 @@ describe('The form of a compose session', () => {
     ).not.toBeNull()
     expect(screen.getByText('Half a thought')).not.toBeNull()
     expect(screen.queryByRole('button', { name: 'Edit draft' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Reply' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Reply to/ })).toBeNull()
   })
 
   it('opens links of an HTML message in a new tab without an opener', async () => {
@@ -1669,7 +1652,7 @@ describe('Discarding drafts', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('location').textContent).toEqual(
-        '/hello%40acme.dev'
+        '/'
       )
     })
     expect(
@@ -1706,7 +1689,7 @@ describe('Discarding drafts', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('location').textContent).toEqual(
-        '/hello%40acme.dev'
+        '/'
       )
     })
   })

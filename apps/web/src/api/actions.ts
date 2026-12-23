@@ -1,13 +1,7 @@
-import { apiFetch, apiFetchFile, ApiError, reloadForSession } from './client'
-import { saveFile } from './save-file'
+import { apiFetch, ApiError, reloadForSession } from './client'
 import type {
-  Contact,
-  ContactChange,
   DraftBody,
   OutgoingMessage,
-  Snippet,
-  SnippetBody,
-  SnippetChange,
   ThreadFlags
 } from './types'
 
@@ -22,29 +16,6 @@ export function allowAgain(name: string, address: string): Promise<void> {
   )
 }
 
-// Downloads the contacts a list shows (its filter and search) as a CSV file
-// and saves it. A refused export fails with the API's message.
-export async function exportContacts(
-  address: string,
-  parameters: URLSearchParams
-): Promise<void> {
-  const { blob, filename } = await apiFetchFile(
-    `/api/mailboxes/${encodeURIComponent(address)}/contacts.csv?${parameters.toString()}`
-  )
-
-  saveFile(blob, filename ?? 'contacts.csv')
-}
-
-export function createSnippet(
-  address: string,
-  body: SnippetBody
-): Promise<Snippet> {
-  return apiFetch<Snippet>(
-    `/api/mailboxes/${encodeURIComponent(address)}/snippets`,
-    jsonRequest('POST', body)
-  )
-}
-
 export function createDraft(
   address: string,
   body: DraftBody
@@ -52,15 +23,6 @@ export function createDraft(
   return apiFetch<OutgoingMessage>(
     `/api/mailboxes/${encodeURIComponent(address)}/drafts`,
     jsonRequest('POST', body)
-  )
-}
-
-// Deletes a snippet for everyone with access to its mailbox. One that is gone
-// already counts as deleted.
-export function deleteSnippet(address: string, id: string): Promise<void> {
-  return apiFetch<void>(
-    `/api/mailboxes/${encodeURIComponent(address)}/snippets/${encodeURIComponent(id)}`,
-    { method: 'DELETE' }
   )
 }
 
@@ -112,29 +74,6 @@ export function updateDraft(
 ): Promise<OutgoingMessage> {
   return apiFetch<OutgoingMessage>(
     `/api/drafts/${encodeURIComponent(id)}`,
-    jsonRequest('PUT', body)
-  )
-}
-
-// Saves the status, the note or both. What is left out stays.
-export function updateContact(
-  address: string,
-  contactAddress: string,
-  change: ContactChange
-): Promise<Contact> {
-  return apiFetch<Contact>(
-    `/api/mailboxes/${encodeURIComponent(address)}/contacts/${encodeURIComponent(contactAddress)}`,
-    jsonRequest('PUT', change)
-  )
-}
-
-export function updateSnippet(
-  address: string,
-  id: string,
-  body: SnippetChange
-): Promise<Snippet> {
-  return apiFetch<Snippet>(
-    `/api/mailboxes/${encodeURIComponent(address)}/snippets/${encodeURIComponent(id)}`,
     jsonRequest('PUT', body)
   )
 }

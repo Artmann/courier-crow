@@ -43,7 +43,7 @@ function Location() {
 }
 
 describe('AppRoutes', () => {
-  it('redirects / to the first active mailbox', async () => {
+  it('shows the list of every mailbox at /', async () => {
     serve(
       me([
         { address: 'a@old.io', state: 'archived', unreadCount: 0 },
@@ -53,10 +53,9 @@ describe('AppRoutes', () => {
 
     renderApp('/')
 
-    expect(await screen.findByText('No mail in hello@acme.dev yet.')).not.toBeNull()
-    expect(screen.getByTestId('location').textContent).toEqual(
-      '/hello%40acme.dev'
-    )
+    expect(await screen.findByText('You are all caught up.')).not.toBeNull()
+    expect(screen.getByTestId('location').textContent).toEqual('/')
+    expect(screen.getByRole('heading', { name: 'From all mailboxes' })).not.toBeNull()
     expect(document.title).toEqual('(3) Courier Crow')
   })
 
@@ -68,7 +67,7 @@ describe('AppRoutes', () => {
 
     const { unmount } = renderApp('/')
 
-    expect(await screen.findByText('No mail in hello@acme.dev yet.')).not.toBeNull()
+    expect(await screen.findByText('You are all caught up.')).not.toBeNull()
     expect(document.title).toEqual('(2) Acme Mail')
     expect(screen.getByRole('heading', { level: 1, name: 'Acme Mail' })).not.toBeNull()
     const palette = accentPalette('#fde047')
@@ -101,17 +100,17 @@ describe('AppRoutes', () => {
 
     renderApp('/')
 
-    expect(await screen.findByText('No mail in hello@acme.dev yet.')).not.toBeNull()
+    expect(await screen.findByText('You are all caught up.')).not.toBeNull()
     expect(document.title).toEqual('Courier Crow')
     expect(document.documentElement.style.getPropertyValue('--accent')).toEqual('')
   })
 
-  it('redirects / to the first mailbox when none is active', async () => {
+  it('shows the list when every mailbox is archived', async () => {
     serve(me([{ address: 'a@old.io', state: 'archived', unreadCount: 0 }]))
 
     renderApp('/')
 
-    expect(await screen.findByText('No mail in a@old.io yet.')).not.toBeNull()
+    expect(await screen.findByText('You are all caught up.')).not.toBeNull()
   })
 
   it('tells a person without mailboxes to ask the owner', async () => {
@@ -227,6 +226,15 @@ describe('AppRoutes', () => {
     expect(screen.queryByText(/You do not have access/)).toBeNull()
   })
 
+  it('opens the list of one mailbox at its address', async () => {
+    serve(me([{ address: 'hello@acme.dev', state: 'active', unreadCount: 0 }]))
+
+    renderApp('/hello@acme.dev')
+
+    expect(await screen.findByRole('heading', { name: 'From hello@acme.dev' })).not.toBeNull()
+    expect(screen.getByTestId('location').textContent).toEqual('/')
+  })
+
   it('shows the compose form with a back control on the compose route', async () => {
     serve(me([{ address: 'hello@acme.dev', state: 'active', unreadCount: 0 }]))
 
@@ -234,8 +242,8 @@ describe('AppRoutes', () => {
 
     expect(await screen.findByRole('form', { name: 'New message' })).not.toBeNull()
     expect(
-      screen.getByRole('link', { name: 'Back to hello@acme.dev' }).getAttribute('href')
-    ).toEqual('/hello%40acme.dev')
+      screen.getByRole('link', { name: 'Back to list' }).getAttribute('href')
+    ).toEqual('/')
   })
 
   it('keeps the app on screen when a later refresh of /api/me fails', async () => {
@@ -257,9 +265,9 @@ describe('AppRoutes', () => {
       return jsonResponse({ message: 'Something went wrong. Try again.' }, 500)
     })
 
-    renderApp('/hello@acme.dev')
+    renderApp('/')
 
-    expect(await screen.findByText('No mail in hello@acme.dev yet.')).not.toBeNull()
+    expect(await screen.findByText('You are all caught up.')).not.toBeNull()
 
     await act(async () => {
       document.dispatchEvent(new Event('visibilitychange'))
@@ -267,8 +275,8 @@ describe('AppRoutes', () => {
     })
 
     expect(calls).toBeGreaterThan(1)
-    expect(screen.getByRole('navigation', { name: 'Mailboxes' })).not.toBeNull()
-    expect(screen.getByText('No mail in hello@acme.dev yet.')).not.toBeNull()
+    expect(screen.getByRole('region', { name: 'Threads' })).not.toBeNull()
+    expect(screen.getByText('You are all caught up.')).not.toBeNull()
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
   })
 

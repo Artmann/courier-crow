@@ -1,12 +1,11 @@
 import { act } from '@testing-library/react'
 
 import type {
-  Contact,
   Me,
   Message,
   OutgoingMessage,
-  Snippet,
-  Thread
+  Thread,
+  ThreadSummary
 } from '../api/types'
 import { jsonResponse, mockFetch } from '../test-utils'
 
@@ -22,28 +21,8 @@ type ServeOptions = {
   respond?: (
     call: Call
   ) => Promise<Response | undefined> | Response | undefined
-  // The snippets of every mailbox, searched in name and text as the API
-  // does. None when left out.
-  snippets?: Snippet[]
   thread?: () => Thread
-}
-
-export function contact(overrides: Partial<Contact> = {}): Contact {
-  return {
-    address: 'ada@outside.com',
-    firstContactAt: '2026-11-10T09:00:00Z',
-    lastMessageAt: '2026-11-12T09:00:00Z',
-    lastReceivedAt: '2026-11-12T09:00:00Z',
-    lastSentAt: '2026-11-10T09:00:00Z',
-    name: 'Ada Lovelace',
-    note: '',
-    noteUpdatedAt: null,
-    receivedCount: 1,
-    sentCount: 1,
-    status: 'replied',
-    wroteFirst: 'mailbox',
-    ...overrides
-  }
+  threads?: () => ThreadSummary[]
 }
 
 export function meWith(
@@ -151,29 +130,12 @@ export function serveApi(options: ServeOptions = {}): Call[] {
     }
 
     if (call.path.endsWith('/threads')) {
-      return jsonResponse({ nextCursor: null, threads: [] })
+      return jsonResponse({ nextCursor: null, threads: options.threads?.() ?? [] })
     }
 
-    // Nobody is a contact, and nobody was written to today.
-    if (call.method === 'GET' && /^\/api\/mailboxes\/[^/]+\/contacts\/[^/]+$/.test(call.path)) {
-      return jsonResponse({ message: 'No mail with this address.' }, 404)
-    }
-
+    // Nobody was written to today.
     if (call.method === 'GET' && call.path.endsWith('/outreach-today')) {
       return jsonResponse({ newAddressesToday: 0 })
-    }
-
-    if (call.method === 'GET' && call.path.endsWith('/snippets')) {
-      const search = (url.searchParams.get('search') ?? '').toLowerCase()
-
-      return jsonResponse({
-        nextCursor: null,
-        snippets: (options.snippets ?? []).filter(
-          (snippet) =>
-            snippet.name.toLowerCase().includes(search) ||
-            snippet.text.toLowerCase().includes(search)
-        )
-      })
     }
 
     return jsonResponse({ message: `No answer for ${call.method} ${call.path}.` }, 500)
@@ -196,6 +158,21 @@ export function thread(overrides: Partial<Thread> = {}): Thread {
     isRead: true,
     mailbox: 'hello@acme.dev',
     messages: [message()],
+    subject: 'Pricing',
+    ...overrides
+  }
+}
+
+export function summary(overrides: Partial<ThreadSummary> = {}): ThreadSummary {
+  return {
+    hasAttachments: false,
+    id: 't1',
+    isArchived: false,
+    isRead: true,
+    lastMessageAt: '2020-03-01T10:42:00Z',
+    mailbox: 'hello@acme.dev',
+    messageCount: 1,
+    participants: ['Sam Lee'],
     subject: 'Pricing',
     ...overrides
   }

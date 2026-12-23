@@ -20,12 +20,12 @@ export interface RgbColor {
 // chroma, hue. A web test checks that they match the file.
 export const themeSurfaces = {
   dark: [
-    [0.19, 0.012, 255],
-    [0.22, 0.014, 255]
+    [0.145, 0.004, 265],
+    [0.178, 0.005, 265]
   ],
   light: [
-    [0.975, 0.004, 255],
-    [0.995, 0.002, 255]
+    [0.976, 0.0015, 260],
+    [0.998, 0.0005, 260]
   ]
 } as const satisfies Record<'dark' | 'light', readonly (readonly [number, number, number])[]>
 

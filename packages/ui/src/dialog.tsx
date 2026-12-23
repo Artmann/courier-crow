@@ -126,7 +126,7 @@ function OpenDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-foreground/40 p-4 sm:items-center"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 sm:items-center"
       onKeyDown={handleKeyDown}
       ref={overlay}
       role="presentation"
@@ -135,7 +135,7 @@ function OpenDialog({
         aria-describedby={descriptionId}
         aria-labelledby={titleId}
         aria-modal="true"
-        className="flex w-full max-w-md flex-col gap-4 rounded-lg border border-border bg-surface p-5 text-foreground shadow-lg"
+        className="flex w-full max-w-md flex-col gap-4 rounded-xl bg-raised p-5 text-foreground shadow-popover"
         ref={panel}
         role="dialog"
       >

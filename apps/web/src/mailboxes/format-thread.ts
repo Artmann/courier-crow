@@ -6,6 +6,18 @@ type TimeOptions = {
 
 const millisecondsPerDay = 86_400_000
 
+// Calendar days in the reader's time zone between a time and now.
+export function daysAgo(
+  date: Date,
+  now: Date,
+  options: { locale?: string | undefined; timeZone?: string | undefined } = {}
+): number {
+  return (
+    dayNumber(now, options.timeZone, options.locale) -
+    dayNumber(date, options.timeZone, options.locale)
+  )
+}
+
 export function formatParticipants(participants: string[]): string {
   if (participants.length === 0) {
     return 'No sender'
@@ -26,9 +38,9 @@ export function formatThreadTime(value: string, options: TimeOptions): string {
     return ''
   }
 
-  const daysAgo = dayNumber(now, timeZone, locale) - dayNumber(date, timeZone, locale)
+  const days = daysAgo(date, now, { locale, timeZone })
 
-  if (daysAgo <= 0) {
+  if (days <= 0) {
     return date.toLocaleTimeString(locale, {
       hour: '2-digit',
       minute: '2-digit',
@@ -36,7 +48,7 @@ export function formatThreadTime(value: string, options: TimeOptions): string {
     })
   }
 
-  if (daysAgo < 7) {
+  if (days < 7) {
     return date.toLocaleDateString(locale, { timeZone, weekday: 'short' })
   }
 

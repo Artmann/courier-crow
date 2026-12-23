@@ -4,7 +4,7 @@ import { Link } from 'react-router'
 
 import { useAppEnrollments } from '../api/queries'
 import type { EnrollmentEntry } from '../api/types'
-import { LoadMore } from '../mailboxes/thread-list'
+import { LoadMore } from '../mailboxes/load-more'
 import { enrollmentPath } from '../paths'
 import { enrollmentStateLabel, enrollmentStateTone, fullTime } from './series-state'
 

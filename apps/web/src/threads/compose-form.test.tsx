@@ -477,9 +477,9 @@ describe('Compose page', () => {
 
     await user.type(await screen.findByLabelText('Subject'), 'H')
     await user.type(screen.getByLabelText('Subject'), 'ello')
-    await user.click(screen.getByRole('link', { name: 'Back to hello@acme.dev' }))
+    await user.click(screen.getByRole('link', { name: 'Back to list' }))
     await waitFor(() => {
-      expect(screen.getByTestId('location').textContent).toEqual('/hello%40acme.dev')
+      expect(screen.getByTestId('location').textContent).toEqual('/')
     })
     await pause(50)
     await user.click(screen.getByRole('link', { name: 'Write again' }))
@@ -552,7 +552,7 @@ describe('Compose page', () => {
     await user.click(screen.getByRole('button', { name: 'Discard' }))
 
     await waitFor(() => {
-      expect(screen.getByTestId('location').textContent).toEqual('/hello%40acme.dev')
+      expect(screen.getByTestId('location').textContent).toEqual('/')
     })
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(writes(calls)).toEqual([
@@ -598,7 +598,7 @@ describe('Compose page', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByTestId('location').textContent).toEqual('/hello%40acme.dev')
+      expect(screen.getByTestId('location').textContent).toEqual('/')
     })
     expect(writes(calls).filter((call) => call.startsWith('DELETE'))).toEqual([
       'DELETE /api/drafts/d1'
@@ -654,7 +654,7 @@ describe('Compose page', () => {
     await user.click(await screen.findByRole('button', { name: 'Close' }))
 
     await waitFor(() => {
-      expect(screen.getByTestId('location').textContent).toEqual('/hello%40acme.dev')
+      expect(screen.getByTestId('location').textContent).toEqual('/')
     })
   })
 })
@@ -1162,13 +1162,7 @@ describe('ComposeForm attachments', () => {
       }
     })
 
-    const zone = screen.getByText(
-      'Or drop files here. Up to 18 MiB of files in total.'
-    ).parentElement
-
-    if (zone === null) {
-      throw new Error('The drop zone is missing.')
-    }
+    const zone = screen.getByRole('form', { name: 'New message' })
 
     const file = new File(['hello'], 'dropped.txt', { type: 'text/plain' })
 

@@ -4,7 +4,7 @@ import { useCallback, useState } from 'react'
 
 import { allowAgain } from '../api/actions'
 import { useAppSuppressions } from '../api/queries'
-import { LoadMore } from '../mailboxes/thread-list'
+import { LoadMore } from '../mailboxes/load-more'
 import { fullTime } from './series-state'
 
 // The addresses that unsubscribed from an app's series, newest first. Allow

@@ -1,66 +1,46 @@
 import { formatSize } from '@couriercrow/core/mail-rules'
-import { cn } from '@couriercrow/ui'
 import { Paperclip, X } from 'lucide-react'
-import { useState } from 'react'
 
 import { largestFilesInMebibytes } from './compose-helpers'
 import type { UploadEntry } from './use-attachments'
 
-type AttachmentPickerProps = {
+type AttachedFilesProps = {
   entries: UploadEntry[]
   limitError: string | null
-  onAdd: (files: File[]) => void
   onRemove: (key: string) => void
 }
 
-// The files of a message being written: a picker, a drop zone and the list of
-// files with their upload progress. Each file can be removed.
-export function AttachmentPicker({
-  entries,
-  limitError,
-  onAdd,
-  onRemove
-}: AttachmentPickerProps) {
-  const [dragging, setDragging] = useState(false)
+// The form is the drop zone for files; see compose-form.tsx.
+export function AttachFilesButton({ onAdd }: { onAdd: (files: File[]) => void }) {
+  return (
+    <label
+      className="inline-flex size-11 cursor-pointer items-center justify-center rounded-md text-soft hover:bg-muted hover:text-foreground has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent md:size-7"
+      title={`Attach files, or drop them here. Up to ${largestFilesInMebibytes} MiB in total.`}
+    >
+      <Paperclip aria-hidden="true" className="size-4" strokeWidth={1.5} />
+      <span className="sr-only">Attach files</span>
+      <input
+        className="sr-only"
+        multiple
+        onChange={(event) => {
+          onAdd([...(event.target.files ?? [])])
+          event.target.value = ''
+        }}
+        type="file"
+      />
+    </label>
+  )
+}
+
+// The files of a message being written, with their upload progress. Each one
+// can be removed.
+export function AttachedFiles({ entries, limitError, onRemove }: AttachedFilesProps) {
+  if (limitError === null && entries.length === 0) {
+    return null
+  }
 
   return (
-    <div
-      className={cn(
-        'flex flex-col gap-2 rounded-md border border-dashed border-border p-3',
-        dragging && 'border-accent bg-accent-soft'
-      )}
-      onDragLeave={() => {
-        setDragging(false)
-      }}
-      onDragOver={(event) => {
-        event.preventDefault()
-        setDragging(true)
-      }}
-      onDrop={(event) => {
-        event.preventDefault()
-        setDragging(false)
-        onAdd([...event.dataTransfer.files])
-      }}
-    >
-      <label className="inline-flex min-h-11 w-fit cursor-pointer items-center gap-2 rounded-md border border-border bg-surface px-3 text-sm font-medium has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent hover:bg-muted md:min-h-9">
-        <Paperclip aria-hidden="true" className="size-4" />
-        Attach files
-        <input
-          className="sr-only"
-          multiple
-          onChange={(event) => {
-            onAdd([...(event.target.files ?? [])])
-            event.target.value = ''
-          }}
-          type="file"
-        />
-      </label>
-
-      <p className="text-xs text-muted-foreground">
-        Or drop files here. Up to {largestFilesInMebibytes} MiB of files in
-        total.
-      </p>
-
+    <div className="flex flex-col gap-2">
       {limitError === null ? null : (
         <p className="text-sm text-red-700 dark:text-red-300" role="alert">
           {limitError}
@@ -68,7 +48,7 @@ export function AttachmentPicker({
       )}
 
       {entries.length > 0 ? (
-        <ul aria-label="Attached files" className="flex flex-col gap-2">
+        <ul aria-label="Attached files" className="flex flex-col gap-1">
           {entries.map((entry) => (
             <li
               className="flex items-center gap-2 rounded-md bg-muted px-3 py-1.5 text-sm"

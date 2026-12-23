@@ -155,7 +155,7 @@ export default defineMail({
 
 ### Make it yours
 
-`app.branding` gives the web app your name and accent colour, in the title, the header and the unread count, and on buttons and links in the light and the dark theme:
+`app.branding` gives the web app your name and accent colour, in the title and the unread count of the browser tab, and on buttons and links in the light and the dark theme:
 
 ```ts
 app: {
@@ -164,7 +164,7 @@ app: {
 },
 ```
 
-The name is at most 40 characters. The colour is a hex colour that must stand out against the backgrounds of both themes (a contrast of at least 3:1); otherwise the config says so, for example `app.branding.accentColor "#fff" is hard to read on a light background. Pick a darker colour.` Text in the accent colour (a selected mailbox or tab, links) is made a little lighter in the dark theme or darker in the light one where it needs to be, so it reads at 4.5:1 on its tinted background. Without `branding` the app is called Courier Crow and keeps its own blue. A change to the branding alone deploys the app again.
+The name is at most 40 characters. The colour is a hex colour that must stand out against the backgrounds of both themes (a contrast of at least 3:1); otherwise the config says so, for example `app.branding.accentColor "#fff" is hard to read on a light background. Pick a darker colour.` Text in the accent colour (a selected tab, links, the unread mark) is made a little lighter in the dark theme or darker in the light one where it needs to be, so it reads at 4.5:1 on its tinted background. Without `branding` the app is called Courier Crow and keeps its own blue. A change to the branding alone deploys the app again.
 
 ## From source
 
@@ -259,11 +259,32 @@ If you sign in with an email that is not in the config, the app says `<email> is
 
 ### Mailboxes
 
-The left column (a menu at the top on a phone) lists your mailboxes by domain, with the number of unread conversations. An archived mailbox is marked Archived. The browser tab shows the unread count too.
+The sidebar lists the conversations of all your mailboxes together, newest first, and names the mailbox each one came to. Choose one or more mailboxes under Filter to see only theirs. An archived mailbox is marked archived there. The browser tab shows how many conversations are unread.
+
+On a phone the list fills the screen, and an open conversation takes its place.
 
 ### Reading
 
-The middle column lists the conversations of the mailbox, newest first, with Inbox, Unread and Archived tabs and a search box. Open a conversation to read it. Each message shows its sender and time; Details shows From, To, Cc, the date and the SPF, DKIM and DMARC results. Attachments are listed under the message with their size and can be downloaded. HTML mail is shown in a sandbox; images from the internet stay blocked until you choose Show images. A conversation has Archive (or Move to inbox) and Mark unread.
+Filter switches between Inbox, Unread and Archived, and can keep only conversations with an attachment. Sort orders them by newest, oldest or sender. Search looks in the mail itself, not only at senders and subjects. The filters, the sort order and the search are part of the page's address, so you can bookmark them.
+
+Open a conversation to read it. Each message shows its sender and time; Details shows From, To, Cc, the date and the SPF, DKIM and DMARC results. Attachments are listed under the message with their size and can be downloaded. HTML mail is shown in a sandbox; images from the internet stay blocked until you choose Show images. A conversation has Archive (or Move to inbox) and Mark unread. Both show at once and are taken back if the server refuses them. After Archive the next conversation opens, and Undo is offered.
+
+The app looks for new mail once a minute, and when you come back to its tab.
+
+### Keyboard shortcuts
+
+| Key | What it does |
+|---|---|
+| `⌘K` or `Ctrl K` | Open the command menu: every command, and every loaded conversation by subject or sender |
+| `J` or `↓`, `K` or `↑` | Next and previous conversation |
+| `/` | Search |
+| `C` | Compose |
+| `R` | Reply |
+| `E` | Archive, or move to the inbox |
+| `U` | Mark read or unread |
+| `F`, `S` | Filter, sort |
+
+The app follows the light or dark theme of your system. Switch theme in the command menu changes it for that browser.
 
 ### Replying and writing
 
@@ -271,7 +292,7 @@ Reply opens a form under the conversation, addressed to the sender (or to the me
 
 ### Drafts
 
-What you type is saved as a draft as you go. Drafts are shared: everyone in the mailbox sees them in the conversation, can open them with Edit draft, send them or discard them. The person who presses Send is the sender. Close keeps the draft; Discard deletes it, after asking when it has text or an attachment. If a save fails, the app keeps your text in the browser tab and offers Reopen draft and Discard. A tab keeps up to 10 such drafts and, apart from them, up to 10 contact notes.
+What you type is saved as a draft as you go. Drafts are shared: everyone in the mailbox sees them in the conversation, can open them with Edit draft, send them or discard them. The person who presses Send is the sender. Close keeps the draft; Discard deletes it, after asking when it has text or an attachment. If a save fails, the app keeps your text in the browser tab and offers Reopen draft and Discard. A tab keeps up to 10 such drafts.
 
 ### What Sent means
 
@@ -549,45 +570,15 @@ The stored content of an enrolment is deleted 30 days after it finished, was can
 
 Courier Crow helps with mail you write by hand to people who have not written to you first. Nothing here sends mail on its own: every mail goes out when a person presses Send.
 
-In the sidebar, the open mailbox has two pages under its name: **Contacts** and **Snippets**. Both are shared by everyone with access to the mailbox. In an archived mailbox they can be read but not changed.
-
-### Snippets
-
-A snippet is a saved piece of text, such as an opener or an answer you give often. Add, change and delete them on the **Snippets** page. A name is at most 60 characters and unique in the mailbox: `Intro` and `intro` are the same name, also for letters outside ASCII (`Éclair` and `éclair`), and so are `Follow up` and `Follow   up` (runs of spaces become one). Names are compared in Unicode's NFKC form, so an accented letter typed as one character or as a letter plus an accent is the same, and so are the `ﬁ` ligature and `fi`. The text is at most 10,000 characters.
-
-In a mail, type `/` at the start of a line, or press the **Snippets** button under the text. A list opens; type to narrow it, move with the arrow keys, press Enter to insert the snippet and Escape to close the list. A `/` that opened the list is replaced by the snippet.
+The web app has no pages for contacts and snippets at the moment. The API still has both, and what was stored in them is kept.
 
 ### Placeholders
 
-A snippet can hold `{{firstName}}`, `{{name}}` and `{{myName}}`. They are filled in when the snippet is inserted: `{{name}}` with the name the first recipient's mail gave, `{{firstName}}` with the first word of it, `{{myName}}` with your name from `mail.config.ts`. Nothing is filled in later, at send time, so the text you see is the text that goes out.
-
-When the snippet has `{{firstName}}` or `{{name}}` and Courier Crow knows no name for the first recipient (cold outreach), compose asks `What is their name?` under the text. The answer fills those placeholders in the snippet you inserted and is not stored anywhere; **Skip** leaves them as they are. A placeholder Courier Crow cannot fill, and any other `{{…}}`, stays as written and is highlighted, with `Fill in the highlighted parts before sending.` under the text. While any `{{…}}` is left, Send asks `This message still contains {{firstName}}. Send it anyway?`
-
-### Contacts
-
-The **Contacts** page lists every outside address the mailbox has sent mail to or received mail from, worked out from the stored mail: there is nothing to enter. The mailboxes of this deployment are not contacts, also with a `+tag` (`hello+x@acme.dev` is the mailbox `hello@acme.dev`), and an address stops being a contact once it is added as a mailbox. Outside addresses keep their tags: `kim+news@example.com` and `kim@example.com` are two contacts. Each contact shows the latest name their mail gave, a status, who wrote last and when, and how many mails went each way. Drafts and failed sends do not count.
-
-A contact's page has the status, a note (at most 2,000 characters, saved two seconds after you stop typing, when you leave the field and when you leave the page; text that could not be saved comes back the next time you open the contact), who wrote first, the times of the first and the last mails, their threads, and **Write**, which opens a new mail to them. In a thread, an outside sender's status shows next to their name, with a link to their contact page.
-
-### Statuses
-
-A status is one of `No status`, `Contacted`, `Replied`, `Interested`, `Not interested` and `Customer`. You set it. One change is made for you: when mail arrives from someone whose status is `Contacted`, it becomes `Replied`. An automatic reply, such as an out-of-office message (`Auto-Submitted` with any value but `no`, or `Precedence: auto_reply`), does not count; it shows `Automatic reply` in the thread. List or bulk mail (`Precedence: bulk`, `junk` or `list` alone) shows `List mail` and does count, because a person can answer through a list. Courier Crow never changes any other status.
-
-### Waiting for a reply
-
-The filters at the top of the Contacts page are **All contacts**, **Waiting for reply**, **Wrote back** and one per status. **Waiting for reply** lists the contacts whose last mail was yours and is older than the number of days you choose (5 unless you change it): your follow-up list. **Wrote back** lists the people you wrote to first who have written back, whatever their status; the **Replied** filter lists the status. An automatic reply from someone, such as an out-of-office message, is not them writing back: it does not put them under **Wrote back**, and it does not take them off **Waiting for reply**. You can also search names and addresses. The filter and the search are part of the page's address, so you can bookmark them.
-
-### Export
-
-**Export CSV** downloads the contacts the page shows, with the same filter and search, as a CSV file in UTF-8 that spreadsheets open with accents intact. A cell that starts with `=`, `+`, `-` or `@` gets a `'` in front, so a spreadsheet does not run it as a formula. An export holds at most 10,000 contacts; a larger list asks you to narrow it first. The export is taken as of the moment it starts: mail that comes in while it downloads is not in it, so no contact is left out or listed twice.
+A part you still have to write can be marked as `{{firstName}}`, or any other `{{…}}`. It is highlighted, with `Fill in the highlighted parts before sending.` under the text. While any `{{…}}` is left, Send asks `This message still contains {{firstName}}. Send it anyway?`
 
 ### What is stored about people
 
-For every outside address, Courier Crow keeps what the mail itself holds (the address and the name their mail gave) and what you add: the status and the note. Nothing else is collected about them. It stays until the mailbox is purged (`crow purge`), which removes the mail, the contacts, their statuses and notes, and the snippets of that mailbox.
-
-To remove what you noted about one person, open their contact page, set the status to `No status` and clear the note. The mail with them stays, so they stay in the list; only purging the mailbox removes the mail.
-
-When two people change the same note or snippet at once, the second save is refused with `Someone else changed this while you were editing. Reload to see their version, then make your change again.` Your text stays in the field so you can copy it before you reload. For a note, the message stays too, and nothing more is saved, also as you type on, until you reload the page.
+For every outside address, Courier Crow keeps what the mail itself holds: the address and the name their mail gave. Nothing else is collected about them. It stays until the mailbox is purged (`crow purge`), which removes the mail of that mailbox and any contact statuses, notes and snippets stored earlier.
 
 ### The volume notice
 
@@ -602,7 +593,7 @@ When a mailbox has written to 20 or more new addresses today (UTC), compose show
 | `Cloudflare could not find the account (HTTP 404). Check CLOUDFLARE_ACCOUNT_ID.` | Copy the account id again from the dashboard. |
 | `The Cloudflare API token is missing a permission for acme.dev. ...` | Add the zone permissions to the token, and make sure its Zone Resources include that domain. |
 | `The Cloudflare API token cannot manage <what> in this account. Add the permission <permission> ...` | Edit the token and add the permission named in the message. |
-| `The Cloudflare API token cannot read the Access organization. ...` | Add the Access organization permission. If it is there, set up Zero Trust once in the dashboard. |
+| `The Cloudflare API token cannot read the Access organization. ...` | Add the Zero Trust permission. If it is there, set up Zero Trust once in the dashboard. |
 | `acme.dev is not a zone in this Cloudflare account. ...` | Add the domain to Cloudflare and switch its nameservers to Cloudflare, or fix the name in the config. |
 | `acme.dev already has MX records pointing to ... Run deploy with --take-over to continue.` | Mail for the domain goes somewhere else today. Run deploy with `--take-over` if Courier Crow should take it over. |
 | `The Courier Crow app was deployed but is not answering at mail.acme.dev yet. ...` | DNS for a new hostname can take a few minutes. Wait and run deploy again. |

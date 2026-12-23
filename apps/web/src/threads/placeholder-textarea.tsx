@@ -74,7 +74,7 @@ export function PlaceholderTextarea({
   }, [])
 
   return (
-    <div className="relative rounded-md bg-surface">
+    <div className="relative">
       <div
         aria-hidden="true"
         className={cn(

@@ -1,17 +1,12 @@
 import { stuckAfterMilliseconds } from '@couriercrow/core/mail-rules'
 import { Button, cn, Dialog } from '@couriercrow/ui'
-import { useQuery } from '@tanstack/react-query'
-import { ChevronDown, ChevronRight, UserRound } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
 import { useState } from 'react'
-import { Link } from 'react-router'
 
 import { discardDraft, giveUpMessage, retryMessage } from '../api/actions'
 import { ApiError } from '../api/client'
-import { contactQuery } from '../api/queries'
 import type { Authentication, Message, OutgoingMessage } from '../api/types'
-import { statusLabel, statusTone } from '../contacts/contact-status'
 import { formatThreadTime } from '../mailboxes/format-thread'
-import { contactPath } from '../paths'
 import { AttachmentList } from './attachment-list'
 import { DiscardDraftDialog } from './discard-draft-dialog'
 import { HtmlFrame } from './html-frame'
@@ -24,8 +19,6 @@ type MessageCardProps = {
   // Unsaved text of the thread comes first: the draft cannot be opened yet.
   isDraftLocked: boolean
   isExpanded: boolean
-  // The mailbox of the thread, whose contact the sender may be.
-  mailbox: string
   message: Message
   now: Date
   onDraftDiscarded: () => void
@@ -43,7 +36,6 @@ export function MessageCard({
   failureNotice,
   isDraftLocked,
   isExpanded,
-  mailbox,
   message,
   now,
   onDraftDiscarded,
@@ -51,15 +43,7 @@ export function MessageCard({
   onRetried,
   onToggle
 }: MessageCardProps) {
-  // The sender of received mail is a contact of the mailbox unless it is one
-  // of our own mailboxes; the API answers 404 then, and nothing is shown.
-  const senderContact = useQuery({
-    ...contactQuery(mailbox, message.from.address),
-    enabled: message.state === 'received',
-    retry: false,
-    staleTime: 60_000
-  })
-  const contact = senderContact.data?.contact
+  const [isDetailsOpen, setIsDetailsOpen] = useState(false)
 
   if (message.state === 'draft') {
     return (
@@ -79,109 +63,103 @@ export function MessageCard({
   return (
     <article
       aria-label={`Message from ${sender.name}`}
-      className="rounded-lg border border-border bg-surface outline-none"
+      className="group/message grid grid-cols-[24px_minmax(0,1fr)] gap-x-3 pb-8 outline-none"
       tabIndex={-1}
     >
-      <button
-        aria-expanded={isExpanded}
-        className="flex min-h-14 w-full items-center gap-3 rounded-lg px-4 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset"
-        onClick={onToggle}
-        type="button"
-      >
-        {isExpanded ? (
-          <ChevronDown
-            aria-hidden="true"
-            className="size-4 shrink-0 text-muted-foreground"
-          />
-        ) : (
-          <ChevronRight
-            aria-hidden="true"
-            className="size-4 shrink-0 text-muted-foreground"
-          />
+      <span
+        aria-hidden="true"
+        className={cn(
+          'flex size-6 items-center justify-center rounded-full text-[9.5px] font-semibold tracking-[0.01em]',
+          message.state === 'received'
+            ? 'bg-selected text-soft'
+            : 'bg-accent text-accent-foreground'
         )}
+      >
+        {initials(sender.name)}
+      </span>
 
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-sm font-semibold">{sender.name}</span>
+      <div className="min-w-0">
+        <div className="flex min-h-6 items-center gap-2">
+          <button
+            aria-expanded={isExpanded}
+            className="relative flex min-w-0 flex-1 items-baseline gap-2 rounded-sm text-left leading-6 outline-none after:absolute after:-inset-y-2.5 after:inset-x-0 focus-visible:ring-2 focus-visible:ring-accent md:after:inset-y-0"
+            onClick={onToggle}
+            type="button"
+          >
+            <span className="max-w-[70%] shrink-0 truncate font-[550]">{sender.name}</span>
 
-            {contact === undefined || contact.status === 'none' ? null : (
-              <span
-                className={cn(
-                  'shrink-0 rounded-sm px-1.5 py-0.5 text-xs font-normal',
-                  statusTone(contact.status)
-                )}
-              >
-                {statusLabel(contact.status)}
-              </span>
-            )}
-          </span>
+            <span className="min-w-0 truncate text-muted-foreground">
+              {isExpanded
+                ? sender.address === sender.name
+                  ? ''
+                  : sender.address
+                : snippet(message)}
+            </span>
+          </button>
+
+          {message.state === 'sent' ? (
+            <span
+              className="shrink-0 text-xs text-muted-foreground"
+              title="Accepted by Cloudflare for delivery"
+            >
+              Sent
+            </span>
+          ) : null}
+
+          {message.automatic === 'reply' ? (
+            <span
+              className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
+              title="Sent by a program, such as an out-of-office reply. It does not count as a reply."
+            >
+              Automatic reply
+            </span>
+          ) : null}
+
+          {message.automatic === 'list' ? (
+            <span
+              className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
+              title="Sent through a mailing list or as bulk mail."
+            >
+              List mail
+            </span>
+          ) : null}
 
           {isExpanded ? (
-            <span className="truncate text-xs text-muted-foreground">
-              {sender.address}
-            </span>
-          ) : (
-            <span className="truncate text-sm text-muted-foreground">
-              {snippet(message)}
-            </span>
-          )}
-        </span>
-
-        {message.state === 'sent' ? (
-          <span
-            className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
-            title="Accepted by Cloudflare for delivery"
-          >
-            Sent
-          </span>
-        ) : null}
-
-        {message.automatic === 'reply' ? (
-          <span
-            className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
-            title="Sent by a program, such as an out-of-office reply. It does not count as a reply."
-          >
-            Automatic reply
-          </span>
-        ) : null}
-
-        {message.automatic === 'list' ? (
-          <span
-            className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
-            title="Sent through a mailing list or as bulk mail."
-          >
-            List mail
-          </span>
-        ) : null}
-
-        <MessageTime now={now} value={time} />
-      </button>
-
-      {isExpanded ? (
-        <div className="flex flex-col gap-4 border-t border-border px-4 py-4">
-          {contact === undefined ? null : (
-            <Link
-              aria-label={`Contact page of ${sender.name}`}
-              className="inline-flex min-h-11 w-fit items-center gap-1 text-sm font-medium text-accent-text underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-accent md:min-h-0"
-              to={contactPath(mailbox, contact.address)}
+            <button
+              aria-expanded={isDetailsOpen}
+              aria-label="Details"
+              className="relative inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none group-hover/message:opacity-100 after:absolute after:-inset-2.5 hover:bg-selected hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-accent aria-expanded:opacity-100 md:opacity-0 md:after:inset-0"
+              onClick={() => {
+                setIsDetailsOpen((open) => !open)
+              }}
+              title="Details"
+              type="button"
             >
-              <UserRound aria-hidden="true" className="size-4" />
-              Contact page
-            </Link>
-          )}
+              <ChevronDown
+                aria-hidden="true"
+                className={cn('size-3.5', isDetailsOpen && 'rotate-180')}
+              />
+            </button>
+          ) : null}
 
-          <Details message={message} />
-
-          <MessageBody
-            failureNotice={failureNotice}
-            message={message}
-            now={now}
-            onRetried={onRetried}
-          />
-
-          <AttachmentList attachments={message.attachments} />
+          <MessageTime now={now} value={time} />
         </div>
-      ) : null}
+
+        {isExpanded ? (
+          <div className="mt-1 flex flex-col gap-3.5">
+            {isDetailsOpen ? <Details message={message} /> : null}
+
+            <MessageBody
+              failureNotice={failureNotice}
+              message={message}
+              now={now}
+              onRetried={onRetried}
+            />
+
+            <AttachmentList attachments={message.attachments} />
+          </div>
+        ) : null}
+      </div>
     </article>
   )
 }
@@ -210,57 +188,36 @@ function DetailRow({ label, value }: { label: string; value: string }) {
 }
 
 function Details({ message }: { message: Message }) {
-  const [isOpen, setIsOpen] = useState(false)
   const authentication: Authentication | null = message.authentication
 
   return (
-    <div className="flex flex-col gap-2">
-      <button
-        aria-expanded={isOpen}
-        className="inline-flex min-h-11 w-fit items-center gap-1 rounded-md pr-2 text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent md:min-h-8"
-        onClick={() => {
-          setIsOpen((open) => !open)
-        }}
-        type="button"
-      >
-        {isOpen ? (
-          <ChevronDown aria-hidden="true" className="size-4" />
-        ) : (
-          <ChevronRight aria-hidden="true" className="size-4" />
-        )}
-        Details
-      </button>
+    <dl className="flex flex-col gap-1 rounded-md bg-muted px-3 py-2 text-xs leading-5">
+      <DetailRow label="From" value={senderText(message)} />
 
-      {isOpen ? (
-        <dl className="flex flex-col gap-1 rounded-md bg-muted px-3 py-2 text-sm">
-          <DetailRow label="From" value={senderText(message)} />
-
-          {hasOwnReplyTo(message) ? (
-            <DetailRow label="Reply-To" value={message.replyTo.join(', ')} />
-          ) : null}
-
-          <DetailRow label="To" value={message.to.join(', ')} />
-
-          {message.cc.length > 0 ? (
-            <DetailRow label="Cc" value={message.cc.join(', ')} />
-          ) : null}
-
-          <DetailRow
-            label="Date"
-            value={fullTime(message.sentAt ?? message.createdAt)}
-          />
-          <DetailRow label="SPF" value={authenticationResult(authentication?.spf)} />
-          <DetailRow
-            label="DKIM"
-            value={authenticationResult(authentication?.dkim)}
-          />
-          <DetailRow
-            label="DMARC"
-            value={authenticationResult(authentication?.dmarc)}
-          />
-        </dl>
+      {hasOwnReplyTo(message) ? (
+        <DetailRow label="Reply-To" value={message.replyTo.join(', ')} />
       ) : null}
-    </div>
+
+      <DetailRow label="To" value={message.to.join(', ')} />
+
+      {message.cc.length > 0 ? (
+        <DetailRow label="Cc" value={message.cc.join(', ')} />
+      ) : null}
+
+      <DetailRow
+        label="Date"
+        value={fullTime(message.sentAt ?? message.createdAt)}
+      />
+      <DetailRow label="SPF" value={authenticationResult(authentication?.spf)} />
+      <DetailRow
+        label="DKIM"
+        value={authenticationResult(authentication?.dkim)}
+      />
+      <DetailRow
+        label="DMARC"
+        value={authenticationResult(authentication?.dmarc)}
+      />
+    </dl>
   )
 }
 
@@ -322,7 +279,7 @@ function DraftRow({
     return (
       <article
         aria-label="Draft"
-        className="flex flex-col gap-2 rounded-lg border border-dashed border-border bg-surface px-4 py-3"
+        className="mb-8 flex flex-col gap-2 rounded-[10px] border border-dashed border-edge px-3.5 py-3 md:ml-9"
       >
         <span className="text-sm font-semibold">Draft</span>
 
@@ -346,7 +303,7 @@ function DraftRow({
   return (
     <article
       aria-label="Draft"
-      className="flex flex-col gap-2 rounded-lg border border-dashed border-border bg-surface px-4 py-2"
+      className="mb-8 flex flex-col gap-2 rounded-[10px] border border-dashed border-edge px-3.5 py-2.5 md:ml-9"
     >
       <div className="flex flex-wrap items-center gap-3">
         <span className="flex min-w-0 flex-1 flex-col">
@@ -598,6 +555,15 @@ function fullTime(value: string): string {
   })
 }
 
+// The first letters of the first two words: "Priya Raman" gives PR.
+function initials(name: string): string {
+  return name
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((word) => (/[\p{L}\p{N}]/u.exec(word)?.[0] ?? '').toUpperCase())
+    .join('')
+}
+
 function MessageBody({
   failureNotice,
   message,
@@ -622,7 +588,7 @@ function MessageBody({
   const textBody = (
     <p
       className={cn(
-        'text-sm leading-relaxed break-words whitespace-pre-wrap',
+        'text-[14px] leading-[22px] tracking-[-0.006em] wrap-anywhere whitespace-pre-wrap text-foreground/90',
         message.text === '' && 'text-muted-foreground'
       )}
     >

@@ -124,14 +124,16 @@ export type SuppressionPage = {
 }
 
 // Mirrors `ThreadList` in apps/api/src/reading/reading-api.ts
-// (GET /api/mailboxes/:address/threads). The filter values mirror the
-// `filter` query literal on the same endpoint.
-export type ThreadFilter = 'archived' | 'open' | 'unread'
-
+// (GET /api/threads).
 export type ThreadSummary = {
+  hasAttachments: boolean
   id: string
+  isArchived: boolean
   isRead: boolean
   lastMessageAt: string
+  mailbox: string
+  // Drafts do not count.
+  messageCount: number
   participants: string[]
   subject: string
 }
@@ -207,89 +209,10 @@ export type ThreadFlags = {
   isRead?: boolean
 }
 
-// Mirrors `Snippet` in apps/api/src/snippets/snippets-api.ts
-// (GET /api/mailboxes/:address/snippets and the writes beside it).
-// Placeholders such as {{firstName}} are plain text in it.
-export type Snippet = {
-  createdAt: string
-  createdBy: string
-  id: string
-  name: string
-  text: string
-  updatedAt: string
-  updatedBy: string
-}
-
-export type SnippetBody = {
-  name: string
-  text: string
-}
-
-// A change of a snippet goes with the updatedAt it was opened with.
-export type SnippetChange = SnippetBody & { updatedAt: string }
-
-export type SnippetPage = {
-  nextCursor: string | null
-  snippets: Snippet[]
-}
-
-// Mirrors `Contact` in apps/api/src/contacts/contacts-api.ts
-// (GET /api/mailboxes/:address/contacts and the endpoints beside it).
-export type ContactStatus =
-  | 'contacted'
-  | 'customer'
-  | 'interested'
-  | 'none'
-  | 'not interested'
-  | 'replied'
-
-export type Contact = {
-  address: string
-  firstContactAt: string
-  lastMessageAt: string
-  lastReceivedAt: string | null
-  lastSentAt: string | null
-  name: string | null
-  note: string
-  // When the note was last written; null while it never was. A save of the
-  // note sends back the one it saw.
-  noteUpdatedAt: string | null
-  receivedCount: number
-  sentCount: number
-  status: ContactStatus
-  wroteFirst: 'contact' | 'mailbox'
-}
-
-// all, waiting, replied or status:<status>, as the API takes it.
-export type ContactFilter = 'all' | 'replied' | 'waiting' | `status:${ContactStatus}`
-
-export type ContactPage = {
-  contacts: Contact[]
-  nextCursor: string | null
-}
-
-// A note goes with the noteUpdatedAt of the contact as it was last read.
-export type ContactChange =
-  | { note: string; noteUpdatedAt: string | null }
-  | { status: ContactStatus }
-
 // GET /api/mailboxes/:address/outreach-today: addresses written to for the
 // first time today (UTC).
 export type OutreachToday = {
   newAddressesToday: number
-}
-
-export type ContactThread = {
-  id: string
-  isRead: boolean
-  lastMessageAt: string
-  subject: string
-}
-
-export type ContactDetails = {
-  contact: Contact
-  // The first 50, the latest first.
-  threads: ContactThread[]
 }
 
 // Mirrors `OutgoingMessage` and `DraftBody` in
