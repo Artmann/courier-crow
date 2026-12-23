@@ -116,9 +116,13 @@ function draft(): Message {
 
 function summary(number: number): ThreadSummary {
   return {
+    hasAttachments: false,
     id: `thread-${number}` as ThreadId,
+    isArchived: false,
     isRead: false,
     lastMessageAt: minutesPast(number),
+    mailbox: hello,
+    messageCount: 1,
     participants: ['Stripe'],
     subject: `Subject ${number}`
   }
@@ -152,7 +156,7 @@ function storedMessage(number: number): StoredMessage {
 const openQuery = {
   cursor: null,
   filter: 'open' as const,
-  mailbox: hello,
+  mailboxes: [hello],
   search: null
 }
 
@@ -597,14 +601,25 @@ test('a draft does not move or reopen its thread; a new draft gets a thread of i
       return [...open.threads, ...archived.threads].map((thread) => ({
         id: thread.id,
         isRead: thread.isRead,
-        lastMessageAt: thread.lastMessageAt
+        lastMessageAt: thread.lastMessageAt,
+        participants: thread.participants
       }))
     })
   )
 
   expect(result.slice(1)).toEqual([
-    { id: 'thread-1' as ThreadId, isRead: true, lastMessageAt: minutesPast(1) },
-    { id: 'thread-2' as ThreadId, isRead: false, lastMessageAt: minutesPast(2) }
+    {
+      id: 'thread-1' as ThreadId,
+      isRead: true,
+      lastMessageAt: minutesPast(1),
+      participants: ['Stripe']
+    },
+    {
+      id: 'thread-2' as ThreadId,
+      isRead: false,
+      lastMessageAt: minutesPast(2),
+      participants: ['Stripe']
+    }
   ])
   expect(result[0]?.id).toEqual('thread-draft' as ThreadId)
 })
@@ -775,7 +790,7 @@ test('listThreads filters by archived and unread', async () => {
   )
 
   expect<unknown>(lists).toEqual({
-    archived: { nextCursor: null, threads: [summary(1)] },
+    archived: { nextCursor: null, threads: [{ ...summary(1), isArchived: true }] },
     open: {
       nextCursor: null,
       threads: [summary(3), { ...summary(2), isRead: true }]
@@ -980,7 +995,7 @@ test('a save that fails before the message row leaves nothing visible and can be
     },
     attachments: [{ id: 'attachment-1', mailbox_address: 'hello@acme.dev' }],
     failed: 'SqlError',
-    listed: { nextCursor: null, threads: [summary(1)] },
+    listed: { nextCursor: null, threads: [{ ...summary(1), hasAttachments: true }] },
     messages: [{ id: 'message-1' }],
     retried: 'stored'
   })
@@ -1169,7 +1184,7 @@ test('messages of another mailbox in a thread are not shown', async () => {
       const found = yield* repository.findThread('thread-1' as ThreadId)
       const listed = yield* repository.listThreads({
         ...openQuery,
-        mailbox: billing
+        mailboxes: [billing]
       })
 
       return {
@@ -1183,7 +1198,7 @@ test('messages of another mailbox in a thread are not shown', async () => {
 
   expect<unknown>(result).toEqual({
     ids: Option.some(['message-1']),
-    listed: { nextCursor: null, threads: [summary(1)] }
+    listed: { nextCursor: null, threads: [{ ...summary(1), mailbox: billing }] }
   })
 })
 

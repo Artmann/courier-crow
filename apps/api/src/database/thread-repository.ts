@@ -115,14 +115,16 @@ export class ThreadInOtherMailbox extends Schema.TaggedError<ThreadInOtherMailbo
 
 export interface ThreadQuery {
   cursor: string | null
-  filter: 'archived' | 'open' | 'unread'
-  mailbox: EmailAddress
+  filter: 'all' | 'archived' | 'open' | 'unread'
+  mailboxes: readonly EmailAddress[]
+  // How many threads a page holds. 50 when left out.
+  pageSize?: number
   search: string | null
 }
 
 const maxBodyBytes = sendLimits.textBytes
 const maxRfcIds = 50
-const pageSize = 50
+const defaultPageSize = 50
 
 const Authentication = Schema.NullOr(
   Schema.Struct({
@@ -748,8 +750,16 @@ export class ThreadRepository extends Context.Service<
 
           listThreads: timed('listThreads', (query: ThreadQuery) =>
             Effect.gen(function* () {
+              const pageSize = query.pageSize ?? defaultPageSize
+              const [onlyMailbox] = query.mailboxes
+              // One mailbox compares equal, so the index also gives the order.
+              // More go in as one JSON value: D1 allows 100 values a query.
+              const inMailboxes = (column: string) =>
+                query.mailboxes.length === 1 && onlyMailbox !== undefined
+                  ? sql`${sql(column)} = ${onlyMailbox}`
+                  : sql`${sql(column)} IN (SELECT value FROM json_each(${JSON.stringify(query.mailboxes)}))`
               const conditions = [
-                sql`threads.mailbox_address = ${query.mailbox}`,
+                inMailboxes('threads.mailbox_address'),
                 sql`EXISTS (
                   SELECT 1 FROM messages
                   WHERE messages.thread_id = threads.id
@@ -759,7 +769,7 @@ export class ThreadRepository extends Context.Service<
 
               if (query.filter === 'archived') {
                 conditions.push(sql`threads.is_archived = 1`)
-              } else {
+              } else if (query.filter !== 'all') {
                 conditions.push(sql`threads.is_archived = 0`)
               }
 
@@ -773,7 +783,7 @@ export class ThreadRepository extends Context.Service<
               if (searchQuery !== null) {
                 conditions.push(sql`threads.id IN (
                   SELECT messages.thread_id FROM messages
-                  WHERE messages.mailbox_address = ${query.mailbox}
+                  WHERE ${inMailboxes('messages.mailbox_address')}
                     AND messages.sequence IN (
                       SELECT rowid FROM messages_search
                       WHERE messages_search MATCH ${searchQuery}
@@ -795,11 +805,14 @@ export class ThreadRepository extends Context.Service<
 
               const rows = yield* sql<{
                 id: string
+                is_archived: number
                 is_read: number
                 last_message_at: string
+                mailbox_address: string
                 subject: string
               }>`
-                SELECT id, subject, last_message_at, is_read FROM threads
+                SELECT id, mailbox_address, subject, last_message_at, is_archived, is_read
+                FROM threads
                 WHERE ${sql.and(conditions)}
                 ORDER BY last_message_at DESC, id ASC
                 LIMIT ${pageSize + 1}
@@ -808,21 +821,30 @@ export class ThreadRepository extends Context.Service<
               const page = rows.slice(0, pageSize)
               const last = page.at(-1)
 
-              const senders =
+              const messages =
                 page.length === 0
                   ? []
                   : yield* sql<{
                       from_address: string
                       from_name: string | null
+                      has_attachments: number
+                      state: StoredMessage['state']
                       thread_id: string
                     }>`
                       SELECT messages.thread_id AS thread_id,
                         messages.from_address AS from_address,
-                        messages.from_name AS from_name
+                        messages.from_name AS from_name,
+                        messages.state AS state,
+                        EXISTS (
+                          SELECT 1 FROM attachments
+                          WHERE attachments.message_id = messages.id
+                        ) AS has_attachments
                       FROM messages
                       JOIN threads ON threads.id = messages.thread_id
                         AND threads.mailbox_address = messages.mailbox_address
-                      WHERE messages.thread_id IN ${sql.in(page.map((row) => row.id))}
+                      WHERE messages.thread_id IN (
+                        SELECT value FROM json_each(${JSON.stringify(page.map((row) => row.id))})
+                      )
                       ORDER BY messages.created_at, messages.id
                     `
 
@@ -831,19 +853,26 @@ export class ThreadRepository extends Context.Service<
                   rows.length > pageSize && last !== undefined
                     ? encodeCursor(last.last_message_at, last.id)
                     : null,
-                threads: page.map((row) => ({
-                  id: row.id as ThreadId,
-                  isRead: row.is_read === 1,
-                  lastMessageAt: row.last_message_at,
-                  participants: [
-                    ...new Set(
-                      senders
-                        .filter((sender) => sender.thread_id === row.id)
-                        .map((sender) => sender.from_name ?? sender.from_address)
-                    )
-                  ],
-                  subject: row.subject
-                }))
+                threads: page.map((row) => {
+                  const own = messages.filter((message) => message.thread_id === row.id)
+                  const written = own.filter((message) => message.state !== 'draft')
+                  // Someone with only a draft has not written in the thread yet.
+                  const senders = written.length === 0 ? own : written
+
+                  return {
+                    hasAttachments: own.some((message) => message.has_attachments === 1),
+                    id: row.id as ThreadId,
+                    isArchived: row.is_archived === 1,
+                    isRead: row.is_read === 1,
+                    lastMessageAt: row.last_message_at,
+                    mailbox: storedAddress(row.mailbox_address),
+                    messageCount: written.length,
+                    participants: [
+                      ...new Set(senders.map((message) => message.from_name ?? message.from_address))
+                    ],
+                    subject: row.subject
+                  }
+                })
               }
             })
           ),

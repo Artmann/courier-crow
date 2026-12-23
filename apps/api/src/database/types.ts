@@ -83,9 +83,14 @@ export interface StoredMessageDetails {
 }
 
 export interface ThreadSummary {
+  hasAttachments: boolean
   id: ThreadId
+  isArchived: boolean
   isRead: boolean
   lastMessageAt: string
+  mailbox: EmailAddress
+  // Drafts do not count.
+  messageCount: number
   // Distinct sender names (or addresses when there is no name), oldest first.
   participants: readonly string[]
   subject: string

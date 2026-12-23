@@ -298,9 +298,13 @@ test('Chris sends a new message from hello@acme.dev', async () => {
     nextCursor: null,
     threads: [
       {
+        hasAttachments: false,
         id: written.threadId,
+        isArchived: false,
         isRead: true,
         lastMessageAt: expect.any(String),
+        mailbox: 'hello@acme.dev',
+        messageCount: 1,
         participants: ['Chris'],
         subject: 'Hello there'
       }

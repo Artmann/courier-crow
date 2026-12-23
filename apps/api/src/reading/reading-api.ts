@@ -76,9 +76,14 @@ export const ThreadList = Schema.Struct({
   nextCursor: Schema.NullOr(Schema.String),
   threads: Schema.Array(
     Schema.Struct({
+      hasAttachments: Schema.Boolean,
       id: Schema.String,
+      isArchived: Schema.Boolean,
       isRead: Schema.Boolean,
       lastMessageAt: Schema.String,
+      mailbox: Schema.String,
+      // Drafts do not count.
+      messageCount: Schema.Number,
       participants: Schema.Array(Schema.String),
       subject: Schema.String
     })
@@ -96,6 +101,18 @@ export const Thread = Schema.Struct({
 
 export class ReadingApi extends HttpApiGroup.make('reading').add(
   HttpApiEndpoint.get('me', '/api/me', { error: errors, success: Me }),
+
+  // The threads of every mailbox the person has access to, archived ones
+  // included, 200 a page, newest first. The web app keeps them and filters
+  // and sorts them itself.
+  HttpApiEndpoint.get('listAllThreads', '/api/threads', {
+    error: errors,
+    query: {
+      cursor: Schema.optional(Schema.String),
+      search: Schema.optional(Schema.String)
+    },
+    success: ThreadList
+  }),
 
   HttpApiEndpoint.get('listThreads', '/api/mailboxes/:address/threads', {
     error: errors,

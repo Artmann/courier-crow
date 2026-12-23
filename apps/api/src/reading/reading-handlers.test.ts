@@ -234,15 +234,51 @@ test('the threads of a mailbox are listed for a person with access', async () =>
       nextCursor: null,
       threads: [
         {
+          hasAttachments: expect.any(Boolean),
           id: hello.threadId,
+          isArchived: false,
           isRead: false,
           lastMessageAt: '2026-11-23T09:00:00.000Z',
+          mailbox: 'hello@acme.dev',
+          messageCount: 1,
           participants: ['Stripe'],
           subject: 'Your receipt'
         }
       ]
     },
     status: 200
+  })
+})
+
+test('the threads of every mailbox a person has access to are listed together, archived ones included', async () => {
+  const { billing, hello, json } = await setup()
+
+  await json(chris, `/api/threads/${billing.threadId}/flags`, {
+    body: JSON.stringify({ isArchived: true }),
+    headers: { 'content-type': 'application/json' },
+    method: 'POST'
+  })
+
+  const listed = async (caller: Caller, path: string) => {
+    const { body } = await json(caller, path)
+
+    return (body as { threads: { id: string; isArchived: boolean; mailbox: string }[] }).threads
+      .map(({ id, isArchived, mailbox }) => ({ id, isArchived, mailbox }))
+      .sort((first, second) => first.mailbox.localeCompare(second.mailbox))
+  }
+  const billingThread = { id: billing.threadId, isArchived: true, mailbox: 'billing@acme.dev' }
+  const helloThread = { id: hello.threadId, isArchived: false, mailbox: 'hello@acme.dev' }
+
+  expect({
+    chris: await listed(chris, '/api/threads'),
+    sam: await listed(sam, '/api/threads'),
+    searched: await listed(chris, '/api/threads?search=receipt'),
+    unknown: await listed(chris, '/api/threads?search=zebra')
+  }).toEqual({
+    chris: [billingThread, helloThread],
+    sam: [helloThread],
+    searched: [helloThread],
+    unknown: []
   })
 })
 
@@ -674,6 +710,7 @@ test('signing keys that cannot be loaded answer 500 with the generic message', a
 const paths = [
   '/api/me',
   '/api/mailboxes/hello@acme.dev/threads',
+  '/api/threads',
   '/api/threads/any',
   '/api/attachments/any',
   '/api/messages/any/raw'

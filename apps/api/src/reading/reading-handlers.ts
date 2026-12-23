@@ -15,6 +15,7 @@ import { requireAccess, requirePerson } from '../identity/require-access'
 import { failureNotice } from '../sending/failure-notice'
 import { RawMailStore } from '../storage/raw-mail-store'
 
+const allThreadsPageSize = 200
 const fileGone = 'This file is no longer available.'
 const messageGone =
   'This message no longer exists. Go back to the mailbox and refresh.'
@@ -122,6 +123,23 @@ export const ReadingHandlers = HttpApiBuilder.group(
           })
         ),
 
+      listAllThreads: ({ query }) =>
+        answerFailures(
+          Effect.gen(function* () {
+            const person = yield* requirePerson
+            const mailboxes = yield* queries.mailboxesOf(person.email)
+            const search = query.search?.trim() ?? ''
+
+            return yield* threads.listThreads({
+              cursor: query.cursor ?? null,
+              filter: 'all',
+              mailboxes: mailboxes.map((mailbox) => mailbox.address),
+              pageSize: allThreadsPageSize,
+              search: search === '' ? null : search
+            })
+          })
+        ),
+
       listThreads: ({ params, query }) =>
         answerFailures(
           Effect.gen(function* () {
@@ -132,7 +150,7 @@ export const ReadingHandlers = HttpApiBuilder.group(
             return yield* threads.listThreads({
               cursor: query.cursor ?? null,
               filter: query.filter ?? 'open',
-              mailbox,
+              mailboxes: [mailbox],
               search: search === '' ? null : search
             })
           })
