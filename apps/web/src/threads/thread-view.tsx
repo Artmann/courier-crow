@@ -20,6 +20,7 @@ import { ArchivedUnsavedText } from './archived-unsaved-text'
 import { ComposeForm } from './compose-form'
 import { replyTarget } from './compose-helpers'
 import { MessageCard } from './message-card'
+import { ThreadPanel } from './thread-panel'
 import {
   forgetUnsaved,
   useUnsaved,
@@ -347,8 +348,8 @@ function ThreadContent({
         )}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-10 [scrollbar-width:thin] md:px-6 md:pt-5 md:pb-14">
-        <div className="max-w-240">
+      <div className="flex min-h-0 flex-1 gap-8 overflow-y-auto px-4 pt-4 pb-10 [scrollbar-width:thin] md:px-6 md:pt-5 md:pb-14">
+        <div className="max-w-240 min-w-0 flex-1">
           {thread.isPending ? <LoadingThread /> : null}
 
           {thread.isError ? (
@@ -368,6 +369,8 @@ function ThreadContent({
 
           {thread.isSuccess ? renderThread(thread.data) : null}
         </div>
+
+        {thread.isSuccess ? <ThreadPanel thread={thread.data} /> : null}
       </div>
     </div>
   )

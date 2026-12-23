@@ -75,6 +75,11 @@ function renderThreadWithContainer(options: Parameters<typeof serveApi>[0]) {
   return renderThread()
 }
 
+// The message itself, without the panel that repeats its details.
+function inMessage() {
+  return within(screen.getByRole('article'))
+}
+
 async function reply(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole('button', { name: /^Reply to/ }))
 
@@ -509,10 +514,10 @@ describe('Message display', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Details' }))
 
-    expect(screen.getByText('SPF').parentElement?.textContent).toEqual('SPFPassed')
-    expect(screen.getByText('DKIM').parentElement?.textContent).toEqual('DKIMFailed')
-    expect(screen.getByText('DMARC').parentElement?.textContent).toEqual('DMARCNot checked')
-    expect(screen.getByText('ana@lee.co')).not.toBeNull()
+    expect(inMessage().getByText('SPF').parentElement?.textContent).toEqual('SPFPassed')
+    expect(inMessage().getByText('DKIM').parentElement?.textContent).toEqual('DKIMFailed')
+    expect(inMessage().getByText('DMARC').parentElement?.textContent).toEqual('DMARCNot checked')
+    expect(inMessage().getByText('ana@lee.co')).not.toBeNull()
   })
 
   it('shows Not checked for all three when there is no authentication', async () => {
@@ -524,7 +529,7 @@ describe('Message display', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Details' }))
 
-    expect(screen.getAllByText('Not checked')).toHaveLength(3)
+    expect(inMessage().getAllByText('Not checked')).toHaveLength(3)
   })
 
   it('lists attachments with a size and a download link', async () => {
@@ -548,7 +553,9 @@ describe('Message display', () => {
 
     renderThread()
 
-    const link = await screen.findByRole('link', { name: /quote\.pdf/ })
+    await screen.findByRole('article')
+
+    const link = inMessage().getByRole('link', { name: /quote\.pdf/ })
 
     expect(link.getAttribute('href')).toEqual('/api/attachments/a1')
     expect(link.getAttribute('download')).toEqual('quote.pdf')
@@ -1847,7 +1854,7 @@ describe('Reply-To and sent messages', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Details' }))
 
-    expect(screen.getByText('Reply-To').parentElement?.textContent).toEqual(
+    expect(inMessage().getByText('Reply-To').parentElement?.textContent).toEqual(
       'Reply-Tocustomer@example.com'
     )
 

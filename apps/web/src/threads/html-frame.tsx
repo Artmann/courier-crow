@@ -4,11 +4,14 @@ import type { ReactNode } from 'react'
 import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { useShowsImages } from '../image-setting'
+import { findMailEdges } from './find-mail-edges'
 import { mailSandbox, prepareMailHtml } from './prepare-mail-html'
 
 type MailSize = {
   boxWidth: number
   height: number
+  // The part that shows of a mail with blank margins on both sides.
+  trimmed: { left: number; width: number } | null
   width: number
 }
 
@@ -20,6 +23,8 @@ type HtmlFrameProps = {
 }
 
 const measurePauseInMilliseconds = 100
+// The padding prepareMailHtml puts around a mail.
+const mailPadding = 12
 
 // Shows the HTML of a message in a sandboxed iframe: no scripts, no forms, no
 // access to this page. The frame is as tall as the mail, so it scrolls with the
@@ -77,31 +82,37 @@ export function HtmlFrame({ html, title, unsafe }: HtmlFrameProps) {
 
       {/* In the light theme the frame has no visible edge, so its text lines up
           with the text around it. In the dark one it is a white sheet. */}
-      <div
-        className={cn(
-          '-ml-3 w-[calc(100%+1.5rem)] overflow-y-hidden rounded-md bg-white md:-mt-2 dark:mt-0 dark:ml-0 dark:w-full',
-          isFullSize ? 'overflow-x-auto' : 'overflow-x-hidden'
-        )}
-        ref={box}
-        style={size === undefined ? undefined : { height: size.height * scale }}
-      >
-        <iframe
-          className="block h-40 w-full origin-top-left"
-          ref={frame}
-          sandbox={mailSandbox}
-          srcDoc={mail.srcdoc}
+      <div className="-ml-3 w-[calc(100%+1.5rem)] md:-mt-2 dark:mt-0 dark:ml-0 dark:w-full" ref={box}>
+        <div
+          className={cn(
+            'overflow-y-hidden rounded-md bg-white',
+            isFullSize ? 'overflow-x-auto' : 'overflow-x-hidden'
+          )}
           style={
             size === undefined
               ? undefined
-              : {
-                  height: size.height,
-                  maxWidth: 'none',
-                  transform: scale === 1 ? undefined : `scale(${scale})`,
-                  width: size.width
-                }
+              : { height: size.height * scale, width: size.trimmed?.width }
           }
-          title={title}
-        />
+        >
+          <iframe
+            className="block h-40 w-full origin-top-left"
+            ref={frame}
+            sandbox={mailSandbox}
+            srcDoc={mail.srcdoc}
+            style={
+              size === undefined
+                ? undefined
+                : {
+                    height: size.height,
+                    marginLeft: size.trimmed === null ? undefined : -size.trimmed.left,
+                    maxWidth: 'none',
+                    transform: scale === 1 ? undefined : `scale(${scale})`,
+                    width: size.width
+                  }
+            }
+            title={title}
+          />
+        </div>
       </div>
     </div>
   )
@@ -155,11 +166,13 @@ function useMailSize(
         )
       )
 
+      const trimmed = width === boxWidth ? trimMargins(findMailEdges(content), width) : null
+
       // React writes the width, and only when it has changed.
       frameElement.style.width = shownWidth
 
       if (height > 0 && boxWidth > 0) {
-        setSize({ boxWidth, height, width })
+        setSize({ boxWidth, height, trimmed, width })
       }
     }
 
@@ -188,4 +201,26 @@ function useMailSize(
   }, [box, frame, srcdoc])
 
   return size
+}
+
+// A mail of a fixed width is centred by its sender. Its blank margins are left
+// out, so it starts where the text around it does. The frame keeps its width:
+// in a narrower one the mail could switch to its layout for phones. A mail that
+// comes close to either side uses the width, and stays as it is.
+function trimMargins(
+  edges: ReturnType<typeof findMailEdges>,
+  width: number
+): MailSize['trimmed'] {
+  if (
+    edges === null ||
+    edges.left <= mailPadding * 2 ||
+    width - edges.right <= mailPadding * 2
+  ) {
+    return null
+  }
+
+  return {
+    left: edges.left - mailPadding,
+    width: edges.right - edges.left + mailPadding * 2
+  }
 }

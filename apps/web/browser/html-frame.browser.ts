@@ -11,7 +11,7 @@ const bundle = readFileSync(join(import.meta.dirname, '.build', 'html-frame.js')
 
 test.beforeEach(async ({ page }) => {
   await page.setContent(
-    '<!doctype html><html><head><style>iframe{border:0;transform-origin:0 0}body{width:600px}</style></head><body></body></html>'
+    '<!doctype html><html><head><style>iframe{border:0;transform-origin:0 0}body{width:600px}.overflow-x-hidden{overflow:hidden}</style></head><body></body></html>'
   )
   await page.addScriptTag({ content: bundle })
 })
@@ -90,6 +90,48 @@ test('a mail with a layout for phones uses it instead of shrinking', async ({ pa
   await expect.poll(() => frameHeight(page)).toEqual(74)
   expect(await page.getByRole('button').count()).toEqual(0)
 })
+
+// How far the frame is moved to the left, and how much of it shows.
+async function place(page: Page) {
+  return page.evaluate(() => {
+    const frame = document.querySelector('iframe')
+    const sheet = frame?.parentElement
+
+    return {
+      frameWidth: frame?.clientWidth,
+      moved: (sheet?.getBoundingClientRect().left ?? 0) - (frame?.getBoundingClientRect().left ?? 0),
+      sheetWidth: sheet?.clientWidth
+    }
+  })
+}
+
+const card = '<table width="300" align="center" cellspacing="0" style="background:#eef"><tr><td>Total</td></tr></table>'
+const whole = { frameWidth: 600, moved: 0, sheetWidth: 600 }
+
+test('a centred mail of a fixed width starts at the left, at the same layout', async ({ page }) => {
+  await render(
+    page,
+    `<div style="max-height:0;overflow:hidden">Preview</div><img src="data:," width="1" height="1"><table width="100%" bgcolor="#ffffff"><tr><td>${card}</td></tr></table>`
+  )
+
+  // (600 - 300) / 2, less the 12px of padding that stay.
+  await expect.poll(() => place(page)).toEqual({ frameWidth: 600, moved: 138, sheetWidth: 324 })
+})
+
+for (const [name, html] of [
+  ['with a coloured page', `<body style="background:#eee">${card}</body>`],
+  ['on a coloured band', `<div style="background:#eee">${card}</div>`],
+  ['with text at the left', `<p>Hi Sam,</p>${card}`],
+  ['written from right to left', '<p dir="rtl">שלום</p>']
+] as const) {
+  test(`a mail ${name} keeps its full width`, async ({ page }) => {
+    await render(page, html)
+    await expect.poll(() => frameHeight(page)).toBeGreaterThan(0)
+    await page.waitForTimeout(300)
+
+    expect(await place(page)).toEqual(whole)
+  })
+}
 
 test('the sandbox runs no script even when nothing was sanitised', async ({ page }) => {
   const result = await page.evaluate(async () => {

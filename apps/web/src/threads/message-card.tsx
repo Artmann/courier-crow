@@ -27,7 +27,7 @@ type MessageCardProps = {
   onToggle: () => void
 }
 
-type CheckResult = 'Failed' | 'Not checked' | 'Passed'
+export type CheckResult = 'Failed' | 'Not checked' | 'Passed'
 
 const failedResults = new Set(['fail', 'permerror', 'softfail', 'temperror'])
 
@@ -171,7 +171,7 @@ export function MessageCard({
   )
 }
 
-function authenticationResult(value: string | null | undefined): CheckResult {
+export function authenticationResult(value: string | null | undefined): CheckResult {
   if (value === null || value === undefined) {
     return 'Not checked'
   }
@@ -545,11 +545,11 @@ function StuckActions({
 }
 
 // Reply-To is worth showing only when replies go somewhere else than From.
-function hasOwnReplyTo(message: Message): boolean {
+export function hasOwnReplyTo(message: Message): boolean {
   return message.replyTo.some((address) => address !== message.from.address)
 }
 
-function fullTime(value: string): string {
+export function fullTime(value: string): string {
   const date = new Date(value)
 
   if (Number.isNaN(date.getTime())) {
