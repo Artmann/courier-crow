@@ -1,6 +1,6 @@
 {
   "name": "@couriercrow/client",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Send transactional mail and series through Courier Crow from your app. Plain fetch: runs in Node, Bun, Workers and edge runtimes.",
   "keywords": [
     "cloudflare",

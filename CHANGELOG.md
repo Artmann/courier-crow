@@ -2,6 +2,19 @@
 
 The packages `couriercrow`, `@couriercrow/client` and `@couriercrow/core` share one version. Release Please sets it in all three and writes the section for each version here.
 
+## [0.2.0](https://github.com/Artmann/courier-crow/compare/v0.1.1...v0.2.0) (2026-12-23)
+
+
+### Features
+
+* **api:** list the threads of every mailbox a person has ([71930d5](https://github.com/Artmann/courier-crow/commit/71930d5d238d412cf86e7759ce88532a4e79acea))
+* **web:** show every mailbox in one sidebar on TanStack DB ([0842cf4](https://github.com/Artmann/courier-crow/commit/0842cf4617dc62e76f9ab09d86af68c5dc33c2a1))
+
+
+### Bug Fixes
+
+* **cli:** ask for the permissions Cloudflare has now and turn on Email Routing with Zone Settings ([c676baa](https://github.com/Artmann/courier-crow/commit/c676baaeccc1201bfd6df39404b58a1c58c791af))
+
 ## [0.1.1](https://github.com/Artmann/courier-crow/compare/v0.1.0...v0.1.1) (2026-12-01)
 
 
