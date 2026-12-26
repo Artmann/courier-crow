@@ -81,8 +81,9 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-      # Trusted publishing needs npm 11.5.1 or later.
-      - run: npm install --global npm@latest
+      # Trusted publishing needs npm 11.5.1 or later. Pinned, so a new npm release
+      # cannot change what publishes without a commit here.
+      - run: npm install --global npm@12.2.3
       - run: bun install --frozen-lockfile
       - run: bun run release:check
 
