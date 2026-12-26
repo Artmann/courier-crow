@@ -2,6 +2,18 @@
 
 The packages `couriercrow`, `@couriercrow/client` and `@couriercrow/core` share one version. Release Please sets it in all three and writes the section for each version here.
 
+## [0.5.0](https://github.com/Artmann/courier-crow/compare/v0.4.0...v0.5.0) (2026-12-26)
+
+
+### Features
+
+* **web:** warn when a message fails the sender checks ([8b44396](https://github.com/Artmann/courier-crow/commit/8b4439647400701d53031698a80a7420d4a6ea53))
+
+
+### Bug Fixes
+
+* **api:** refuse changes requested from other subdomains ([b994165](https://github.com/Artmann/courier-crow/commit/b9941650849afae0bbddff46014847a76a004301))
+
 ## [0.4.0](https://github.com/Artmann/courier-crow/compare/v0.3.0...v0.4.0) (2026-12-26)
 
 
