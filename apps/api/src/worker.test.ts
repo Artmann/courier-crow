@@ -4,6 +4,8 @@ import { Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 
 import { ContactQueries } from './database/contact-queries'
+import { DeliveryProblemQueries } from './database/delivery-problem-queries'
+import { DatabaseTimeout } from './database/database-timeout'
 import { DirectoryRepository } from './database/directory-repository'
 import { ReadingQueries } from './database/reading-queries'
 import { SendingQueries } from './database/sending-queries'
@@ -34,6 +36,7 @@ const notSignedIn = Layer.succeed(
 )
 
 const webLayer = Layer.mergeAll(
+  DeliveryProblemQueries.layer,
   DirectoryRepository.layer,
   MailSenderRecording,
   OutreachServices,
@@ -47,6 +50,7 @@ const webLayer = Layer.mergeAll(
 ).pipe(Layer.provideMerge(TestDatabase), Layer.provideMerge(notSignedIn))
 
 const mailLayer = Layer.mergeAll(
+  DeliveryProblemQueries.layer,
   DirectoryRepository.layer,
   RawMailStoreMemory,
   SeriesQueries.layer,
@@ -63,6 +67,7 @@ function isDown<Provided, Failure>(layer: Layer.Layer<Provided, Failure>) {
 
 const maintenanceLayer = Layer.mergeAll(
   ContactQueries.layer,
+  DeliveryProblemQueries.layer,
   DirectoryRepository.layer,
   RawMailStoreMemory,
   SendingQueries.layer,
@@ -373,6 +378,7 @@ test('an ordinary storage failure while handling a message keeps the mail runtim
     })
   )
   const base = Layer.mergeAll(
+    DeliveryProblemQueries.layer,
     DirectoryRepository.layer,
     failingStore,
     SeriesQueries.layer,
@@ -450,6 +456,7 @@ test('the scheduled run expires app bodies even when the sweep fails, and then f
   ).pipe(Layer.provide(SendingQueries.layer))
   const maintenance = Layer.mergeAll(
     ContactQueries.layer,
+    DeliveryProblemQueries.layer,
     RawMailStoreMemory,
     failingSweep,
     SeriesQueries.layer,
@@ -480,7 +487,8 @@ test('the scheduled run expires app bodies even when the sweep fails, and then f
         ['Removed 0 left-over series steps and 0 stored files.'],
         ['Finished 0 series enrolments that had no step left.'],
         ['Removed 0 contact rows of mail that was never saved.'],
-        ['Finished the saves of 0 messages that stopped halfway. 0 failed and are tried again tomorrow.']
+        ['Finished the saves of 0 messages that stopped halfway. 0 failed and are tried again tomorrow.'],
+        ['Removed 0 delivery problems without a message.']
       ],
       outcome: 'failed'
     })
@@ -597,6 +605,7 @@ test('the daily run does not need the series services, and the 5-minute run does
         'The scheduled run (0 3 * * *) failed to finish series enrolments with no step left',
         'The scheduled run (0 3 * * *) failed to remove the contact rows of mail that was never saved',
         'The scheduled run (0 3 * * *) failed to finish the saves of mail that stopped halfway',
+        'The scheduled run (0 3 * * *) failed to remove delivery problems without a message',
         'The scheduled run (*/5 * * * *) failed to send the due series mail'
       ],
       outcomes: ['failed', 'failed']
@@ -640,6 +649,7 @@ test('the scheduled run sweeps abandoned uploads and logs how many', async () =>
     Layer.provideMerge(
       Layer.mergeAll(
         ContactQueries.layer,
+        DeliveryProblemQueries.layer,
         DirectoryRepository.layer,
         SendingQueries.layer,
         SeriesQueries.layer,
@@ -667,7 +677,8 @@ test('the scheduled run sweeps abandoned uploads and logs how many', async () =>
         ['Removed 0 left-over series steps and 0 stored files.'],
         ['Finished 0 series enrolments that had no step left.'],
         ['Removed 0 contact rows of mail that was never saved.'],
-        ['Finished the saves of 0 messages that stopped halfway. 0 failed and are tried again tomorrow.']
+        ['Finished the saves of 0 messages that stopped halfway. 0 failed and are tried again tomorrow.'],
+        ['Removed 0 delivery problems without a message.']
       ],
       swept: ['attachments/hello@acme.dev/uploads/old']
     })
@@ -676,3 +687,135 @@ test('the scheduled run sweeps abandoned uploads and logs how many', async () =>
   }
 })
 
+
+const bouncedEvent = {
+  metadata: { eventTimestamp: '2026-12-26T15:02:07.935Z' },
+  payload: { messageId: '<one@acme.dev>', recipient: 'anna@example.com' },
+  type: 'cf.email.sending.message.bounced'
+}
+
+// A batch as Cloudflare hands it over, and what was answered for each message.
+function deliveryBatch(bodies: readonly unknown[]) {
+  const answers: string[] = []
+
+  return {
+    answers,
+    batch: {
+      messages: bodies.map((body, index) => ({
+        ack: () => {
+          answers.push(`ack ${index}`)
+        },
+        body,
+        retry: () => {
+          answers.push(`retry ${index}`)
+        }
+      }))
+    }
+  }
+}
+
+test('delivery events are stored, and one that cannot be read is skipped', async () => {
+  const stored: unknown[] = []
+  const recording = Layer.effect(
+    DeliveryProblemQueries,
+    Effect.gen(function* () {
+      const real = yield* DeliveryProblemQueries
+      const sql = yield* SqlClient
+
+      return DeliveryProblemQueries.of({
+        ...real,
+        record: (problem) =>
+          Effect.gen(function* () {
+            yield* real.record(problem)
+
+            stored.push(
+              ...(yield* sql`SELECT recipient, kind FROM delivery_problems`.pipe(Effect.orDie))
+            )
+          })
+      })
+    })
+  ).pipe(Layer.provide(DeliveryProblemQueries.layer))
+  const worker = createWorker({
+    ...testLayers,
+    mail: () =>
+      Layer.mergeAll(
+        DeliveryProblemQueries.layer,
+        DirectoryRepository.layer,
+        RawMailStoreMemory,
+        recording,
+        SeriesQueries.layer,
+        ThreadRepository.layer
+      ).pipe(Layer.provideMerge(TestDatabase))
+  })
+  const { answers, batch } = deliveryBatch([
+    { payload: { recipient: 'anna@example.com' }, type: 'cf.email.sending.message.bounced' },
+    { type: 'cf.email.sending.message.delivered' },
+    bouncedEvent
+  ])
+  const logError = spyOn(console, 'error').mockImplementation(() => undefined)
+
+  try {
+    await worker.queue(batch, environmentWith({}))
+
+    expect({ answers, errors: logError.mock.calls, stored }).toEqual({
+      answers: ['ack 0', 'ack 1', 'ack 2'],
+      errors: [
+        [
+          'A delivery event could not be read and was skipped.',
+          { type: 'cf.email.sending.message.bounced' }
+        ]
+      ],
+      stored: [{ kind: 'bounced', recipient: 'anna@example.com' }]
+    })
+  } finally {
+    logError.mockRestore()
+  }
+})
+
+test('a delivery event that cannot be stored is tried again, and the others are not', async () => {
+  const failing = Layer.succeed(
+    DeliveryProblemQueries,
+    DeliveryProblemQueries.of({
+      findByProviderIds: () => Effect.die('not used'),
+      record: () => Effect.fail(new DatabaseTimeout({ operation: 'record' })),
+      removeUnmatched: () => Effect.die('not used')
+    })
+  )
+  const worker = createWorker({
+    ...testLayers,
+    mail: () => Layer.merge(mailLayer, failing)
+  })
+  const { answers, batch } = deliveryBatch([
+    bouncedEvent,
+    { type: 'cf.email.sending.message.delivered' }
+  ])
+  const logError = spyOn(console, 'error').mockImplementation(() => undefined)
+
+  try {
+    await worker.queue(batch, environmentWith({}))
+
+    expect({ answers, errors: logError.mock.calls.map((call) => call[0]) }).toEqual({
+      answers: ['retry 0', 'ack 1'],
+      errors: ['A delivery event could not be stored. It will be tried again.']
+    })
+  } finally {
+    logError.mockRestore()
+  }
+})
+
+test('a batch fails when the services cannot be built, so Cloudflare sends it again', async () => {
+  const worker = createWorker({ ...testLayers, mail: () => isDown(mailLayer) })
+  const { answers, batch } = deliveryBatch([bouncedEvent])
+  const logError = spyOn(console, 'error').mockImplementation(() => undefined)
+
+  try {
+    const outcome = await worker.queue(batch, environmentWith({})).then(
+      () => 'finished',
+      () => 'failed'
+    )
+
+    expect({ answers, outcome }).toEqual({ answers: [], outcome: 'failed' })
+  } finally {
+    logError.mockRestore()
+  }
+})

@@ -13,6 +13,7 @@ import { SqlClient } from 'effect/sql/SqlClient'
 import { TestClock } from 'effect/testing'
 
 import { DatabaseTimeout } from '../database/database-timeout'
+import { DeliveryProblemQueries } from '../database/delivery-problem-queries'
 import { DirectoryRepository } from '../database/directory-repository'
 import { ReadingQueries } from '../database/reading-queries'
 import { SendingQueries } from '../database/sending-queries'
@@ -38,6 +39,7 @@ const chris: Caller = { _tag: 'Person', email: decodeEmail('chris@example.com') 
 const sam: Caller = { _tag: 'Person', email: decodeEmail('sam@example.com') }
 
 const baseLayer = Layer.mergeAll(
+  DeliveryProblemQueries.layer,
   DirectoryRepository.layer,
   MailSenderRecording,
   RawMailStoreMemory,
