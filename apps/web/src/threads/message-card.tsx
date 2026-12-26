@@ -158,6 +158,17 @@ export function MessageCard({
           <div className="mt-1 -ml-9 flex flex-col gap-3.5 md:ml-0">
             {isDetailsOpen ? <Details message={message} /> : null}
 
+            {isSenderSuspicious(message) ? (
+              <p
+                className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100"
+                role="note"
+              >
+                This message may not be from {message.from.address}: it failed
+                the sender checks. Do not open links or attachments, or reply,
+                unless you are sure who sent it.
+              </p>
+            ) : null}
+
             <MessageBody
               failureNotice={failureNotice}
               message={message}
@@ -185,6 +196,27 @@ function authenticationResult(value: string | null | undefined): CheckResult {
   }
 
   return failedResults.has(result) ? 'Failed' : 'Not checked'
+}
+
+// DMARC decides when it has a result. Without one, a failed SPF or DKIM counts
+// only when the other did not pass: forwarded mail often fails one of them.
+// A check that could not run (temperror, permerror) says nothing.
+function isSenderSuspicious(message: Message): boolean {
+  if (message.state !== 'received' || message.authentication === null) {
+    return false
+  }
+
+  const { dkim, dmarc, spf } = message.authentication
+
+  if (dmarc === 'pass' || dmarc === 'fail') {
+    return dmarc === 'fail'
+  }
+
+  return (
+    dkim !== 'pass' &&
+    spf !== 'pass' &&
+    [dkim, spf].some((result) => result === 'fail' || result === 'softfail')
+  )
 }
 
 function DetailRow({ label, value }: { label: string; value: string }) {

@@ -45,6 +45,25 @@ describe('Automatic mail in the thread view', () => {
   })
 })
 
+describe('The sender warning', () => {
+  it.each([
+    { authentication: null, isShown: false },
+    { authentication: { dkim: 'fail', dmarc: 'fail', spf: 'pass' }, isShown: true },
+    { authentication: { dkim: 'pass', dmarc: 'pass', spf: 'fail' }, isShown: false },
+    { authentication: { dkim: null, dmarc: null, spf: 'softfail' }, isShown: true },
+    { authentication: { dkim: 'pass', dmarc: 'none', spf: 'fail' }, isShown: false },
+    { authentication: { dkim: null, dmarc: 'temperror', spf: 'temperror' }, isShown: false }
+  ])('for $authentication is shown: $isShown', async ({ authentication, isShown }) => {
+    serveApi({ thread: () => thread({ messages: [message({ authentication })] }) })
+
+    renderWithProviders(<AppRoutes />, '/hello@acme.dev/t1')
+
+    const card = await screen.findByRole('article', { name: 'Message from Sam Lee' })
+
+    expect(within(card).queryByText(/it failed the sender checks/) !== null).toEqual(isShown)
+  })
+})
+
 describe('The volume notice in compose', () => {
   function renderForm() {
     renderWithProviders(
