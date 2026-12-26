@@ -59,7 +59,6 @@ type Session = {
 
 const noticeDurationInMilliseconds = 6000
 
-// Bounces are not shown in slice 1, so "sent" means Cloudflare accepted it.
 export const sentNotice =
   'Sent. Cloudflare accepted it for delivery. If it bounces, this conversation becomes unread and says so.'
 
@@ -95,14 +94,19 @@ export function focusReply() {
 }
 
 // The messages that show one line each when a thread opens: all that were sent
-// or received before the newest. One that failed or is still on its way needs
-// a look, so it stays open.
+// or received before the newest. One that failed, did not reach everyone or is
+// still on its way needs a look, so it stays open.
 function foldedAtStart(thread: Thread): Set<string> {
   const newest = thread.messages.findLast(({ state }) => state !== 'draft')
 
   return new Set(
     thread.messages
-      .filter(({ id, state }) => id !== newest?.id && (state === 'received' || state === 'sent'))
+      .filter(
+        ({ deliveryProblems = [], id, state }) =>
+          id !== newest?.id &&
+          deliveryProblems.length === 0 &&
+          (state === 'received' || state === 'sent')
+      )
       .map(({ id }) => id)
   )
 }
@@ -264,6 +268,17 @@ function ThreadContent({
 
     seenInList.current = newestInList
   }, [newestInList, queryClient, threadId])
+
+  // A message that bounced makes the thread unread and nothing else in the
+  // list. When the list says unread and this view does not, there is news.
+  const isUnreadInList = summary?.isRead === false
+
+  useEffect(() => {
+    if (isUnreadInList && thread.data?.isRead === true) {
+      void queryClient.invalidateQueries({ queryKey: ['thread', threadId] })
+    }
+    // Only a change in the list is a reason to look again.
+  }, [isUnreadInList, queryClient, threadId])
 
   useEffect(() => {
     if (notice === null) {

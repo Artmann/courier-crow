@@ -60,7 +60,7 @@ The conversation becomes unread and leaves the archive, so it shows up where you
 
 ## Failed and uncertain sends
 
-A send that Cloudflare refused is shown in the conversation with the reason and a Retry button. A send whose outcome is unknown (a timeout, a network error) says `We could not confirm that the message to <address> was sent. Check with the recipient before sending it again.` and offers Send again, which asks first, because the message may arrive twice.
+A send that Cloudflare refused is shown in the conversation with the reason and a Retry button. When the reason is that Cloudflare blocks an address, Retry works only after the block ends. A send whose outcome is unknown (a timeout, a network error) says `We could not confirm that the message to <address> was sent. Check with the recipient before sending it again.` and offers Send again, which asks first, because the message may arrive twice.
 
 A message that stays at Sending… for more than 5 minutes shows `This message has been sending for a while. It may or may not have been sent.` with Stop waiting. That marks it as failed and uncertain, so you can check with the recipient and send it again.
 
