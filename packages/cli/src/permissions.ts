@@ -6,6 +6,8 @@ export const accountPermissions = {
   databases: 'Account > D1 > Edit',
   // An account permission, though its calls are made in a zone.
   emailSending: 'Account > Email Sending > Edit',
+  // Only for showing mail that bounced.
+  queues: 'Account > Queues > Edit',
   workers: 'Account > Workers Scripts > Edit',
   // One permission for every Access call: applications, policies, service
   // tokens and the organization. Cloudflare's API accepts Zero Trust for
@@ -28,6 +30,7 @@ export type PermissionArea =
   | 'dns'
   | 'emailRouting'
   | 'emailSending'
+  | 'queues'
   | 'workers'
   | 'workersRoutes'
   | 'zeroTrust'
@@ -35,6 +38,8 @@ export type PermissionArea =
 
 export interface Permission {
   area: PermissionArea
+  // Deploy works without it, so crow doctor warns instead of failing.
+  isOptional: boolean
   name: string
   scope: 'account' | 'zone'
   // The short key of Cloudflare's token template link, for the permissions
@@ -44,21 +49,23 @@ export interface Permission {
 }
 
 export const permissions: readonly Permission[] = [
-  { area: 'databases', name: accountPermissions.databases, scope: 'account', templateKey: 'd1' },
-  { area: 'buckets', name: accountPermissions.buckets, scope: 'account', templateKey: 'workers_r2' },
+  { area: 'databases', isOptional: false, name: accountPermissions.databases, scope: 'account', templateKey: 'd1' },
+  { area: 'buckets', isOptional: false, name: accountPermissions.buckets, scope: 'account', templateKey: 'workers_r2' },
   {
     area: 'workers',
+    isOptional: false,
     name: accountPermissions.workers,
     scope: 'account',
     templateKey: 'workers_scripts'
   },
-  { area: 'zeroTrust', name: accountPermissions.zeroTrust, scope: 'account', templateKey: 'teams' },
-  { area: 'workersRoutes', name: zonePermissions[0], scope: 'zone', templateKey: 'workers_routes' },
-  { area: 'dns', name: zonePermissions[1], scope: 'zone', templateKey: 'dns' },
-  { area: 'emailRouting', name: zonePermissions[2], scope: 'zone', templateKey: undefined },
+  { area: 'zeroTrust', isOptional: false, name: accountPermissions.zeroTrust, scope: 'account', templateKey: 'teams' },
+  { area: 'workersRoutes', isOptional: false, name: zonePermissions[0], scope: 'zone', templateKey: 'workers_routes' },
+  { area: 'dns', isOptional: false, name: zonePermissions[1], scope: 'zone', templateKey: 'dns' },
+  { area: 'emailRouting', isOptional: false, name: zonePermissions[2], scope: 'zone', templateKey: undefined },
   // Probed in each zone, where its calls are made.
-  { area: 'emailSending', name: accountPermissions.emailSending, scope: 'zone', templateKey: undefined },
-  { area: 'zoneSettings', name: zonePermissions[3], scope: 'zone', templateKey: 'zone_settings' }
+  { area: 'emailSending', isOptional: false, name: accountPermissions.emailSending, scope: 'zone', templateKey: undefined },
+  { area: 'zoneSettings', isOptional: false, name: zonePermissions[3], scope: 'zone', templateKey: 'zone_settings' },
+  { area: 'queues', isOptional: true, name: accountPermissions.queues, scope: 'account', templateKey: undefined }
 ]
 
 export const requiredPermissions: readonly string[] = permissions.map(

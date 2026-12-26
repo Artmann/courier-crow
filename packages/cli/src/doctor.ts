@@ -246,6 +246,12 @@ function probe(permission: Permission, zone: Zone | undefined) {
       )
     }
 
+    if (permission.isOptional) {
+      return warn(
+        `${permission.name} is missing. Bounces will not be shown. Edit the token under My Profile > API Tokens and add it.`
+      )
+    }
+
     return zone === undefined
       ? tokenFail(
           `${permission.name} is missing. Edit the token under My Profile > API Tokens and add it.`

@@ -11,6 +11,7 @@ import { accessMethods } from './cloudflare-live-access'
 import { accountMethods } from './cloudflare-live-account'
 import { paidPlanMessage } from './cloudflare-live-api'
 import { checkMethods } from './cloudflare-live-checks'
+import { queueMethods } from './cloudflare-live-queues'
 import type {
   CloudflarePage,
   Interpret,
@@ -263,6 +264,7 @@ export function CloudflareLive(
         ...accessMethods(api),
         ...accountMethods(api),
         ...checkMethods(api),
+        ...queueMethods(api),
         ...zoneMethods(api)
       })
     })

@@ -838,3 +838,127 @@ test('maps an answer of the wrong shape to other', async () => {
     })
   )
 })
+
+test('finds the queue by its exact name and says who reads it', async () => {
+  const path = 'GET /accounts/acct/queues'
+  const sent: Sent[] = []
+  const queue = (consumers: unknown) => ({
+    body: {
+      result: [
+        { consumers: [], queue_id: 'queue-0', queue_name: 'courier-crow-old' },
+        { consumers, queue_id: 'queue-1', queue_name: 'courier-crow' }
+      ]
+    }
+  })
+  const find = (answer: Answer, name = 'courier-crow') =>
+    use(cloudflareWith({ [path]: answer }, sent), (cloudflare) => cloudflare.findQueue(name))
+
+  expect(
+    await Promise.all([
+      find(queue([])),
+      find(queue([{ script: 'courier-crow', type: 'worker' }])),
+      find(queue([{ script: 'other', type: 'worker' }])),
+      find(queue([{ type: 'http_pull' }])),
+      find(queue([]), 'courier')
+    ])
+  ).toEqual([
+    Option.some({ id: 'queue-1', reader: 'none' }),
+    Option.some({ id: 'queue-1', reader: 'ours' }),
+    Option.some({ id: 'queue-1', reader: 'other' }),
+    Option.some({ id: 'queue-1', reader: 'other' }),
+    Option.none()
+  ])
+  expect(sent[0]).toEqual({
+    body: undefined,
+    method: 'GET',
+    path: '/accounts/acct/queues',
+    query: 'name=courier-crow&page=1&per_page=50'
+  })
+})
+
+test('creates the queue, connects the Worker and subscribes a domain', async () => {
+  const sent: Sent[] = []
+  const layer = cloudflareWith(
+    {
+      'DELETE /accounts/acct/event_subscriptions/subscriptions/subscription-1': {
+        body: { result: {} }
+      },
+      'POST /accounts/acct/event_subscriptions/subscriptions': { body: { result: {} } },
+      'POST /accounts/acct/queues': { body: { result: { queue_id: 'queue-1' } } },
+      'POST /accounts/acct/queues/queue-1/consumers': { body: { result: {} } }
+    },
+    sent
+  )
+
+  expect(await use(layer, (cloudflare) => cloudflare.createQueue('courier-crow'))).toEqual('queue-1')
+  await use(layer, (cloudflare) => cloudflare.connectDeliveryQueue('queue-1'))
+  await use(layer, (cloudflare) => cloudflare.subscribeDelivery(zone, 'queue-1'))
+  await use(layer, (cloudflare) => cloudflare.deleteDeliverySubscription('subscription-1'))
+
+  expect(sent).toEqual([
+    {
+      body: { queue_name: 'courier-crow' },
+      method: 'POST',
+      path: '/accounts/acct/queues',
+      query: ''
+    },
+    {
+      body: {
+        script_name: 'courier-crow',
+        settings: { batch_size: 10, max_retries: 10, max_wait_time_ms: 5000, retry_delay: 300 },
+        type: 'worker'
+      },
+      method: 'POST',
+      path: '/accounts/acct/queues/queue-1/consumers',
+      query: ''
+    },
+    {
+      body: {
+        destination: { queue_id: 'queue-1', type: 'queues.queue' },
+        enabled: true,
+        events: ['message.bounced', 'message.complained', 'message.failed', 'message.rejected'],
+        name: 'courier-crow acme.dev',
+        source: { domain: 'acme.dev', type: 'email.sending', zone_id: 'zone-1' }
+      },
+      method: 'POST',
+      path: '/accounts/acct/event_subscriptions/subscriptions',
+      query: ''
+    },
+    {
+      body: undefined,
+      method: 'DELETE',
+      path: '/accounts/acct/event_subscriptions/subscriptions/subscription-1',
+      query: ''
+    }
+  ])
+})
+
+test('lists only the sending subscriptions of this queue', async () => {
+  const layer = cloudflareWith({
+    'GET /accounts/acct/event_subscriptions/subscriptions': {
+      body: {
+        result: [
+          {
+            destination: { queue_id: 'queue-1', type: 'queues.queue' },
+            id: 'subscription-1',
+            source: { domain: 'acme.dev', type: 'email.sending', zone_id: 'zone-1' }
+          },
+          {
+            destination: { queue_id: 'queue-2', type: 'queues.queue' },
+            id: 'subscription-2',
+            source: { domain: 'acme.dev', type: 'email.sending', zone_id: 'zone-1' }
+          },
+          {
+            destination: { queue_id: 'queue-1', type: 'queues.queue' },
+            id: 'subscription-3',
+            source: { type: 'r2' }
+          }
+        ]
+      }
+    }
+  })
+
+  expect(await use(layer, (cloudflare) => cloudflare.deliverySubscriptions('queue-1'))).toEqual([
+    { domain: 'acme.dev', id: 'subscription-1' }
+  ])
+})

@@ -56,6 +56,8 @@ function probePath(
       return { path: `${zonePath}/email/routing/rules`, query: { per_page: '1' } }
     case 'emailSending':
       return { path: `${zonePath}/email/sending/subdomains`, query: {} }
+    case 'queues':
+      return { path: `${api.account}/queues`, query: { per_page: '1' } }
     case 'workers':
       return { path: `${api.account}/workers/scripts`, query: {} }
     case 'workersRoutes':
