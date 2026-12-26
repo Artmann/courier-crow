@@ -2,6 +2,15 @@
 
 The packages `couriercrow`, `@couriercrow/client` and `@couriercrow/core` share one version. Release Please sets it in all three and writes the section for each version here.
 
+## [0.4.0](https://github.com/Artmann/courier-crow/compare/v0.3.0...v0.4.0) (2026-12-26)
+
+
+### Features
+
+* **web:** give the details panel more room and leave out the sender checks ([e108371](https://github.com/Artmann/courier-crow/commit/e108371f9bb3941a325823d815860c54fdb86e78))
+* **web:** open conversations at the newest message, with Reply always in reach ([e185dc7](https://github.com/Artmann/courier-crow/commit/e185dc714cd5fb0b588bf3308eae2ef3ae80558f))
+* **web:** show the logo of the domain in the mail list, and choose only one mailbox ([b0b5354](https://github.com/Artmann/courier-crow/commit/b0b5354e6137a52e0e920eaacc9172acd97d66d5))
+
 ## [0.3.0](https://github.com/Artmann/courier-crow/compare/v0.2.0...v0.3.0) (2026-12-23)
 
 
