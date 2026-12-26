@@ -22,6 +22,9 @@ CREATE INDEX mailbox_access_by_person ON mailbox_access (person_email);
 CREATE INDEX message_parties_by_contact
 ON message_parties (mailbox_address, counts, address, sent_or_received_at);
 
+CREATE INDEX messages_by_provider_id ON messages (provider_message_id)
+  WHERE provider_message_id IS NOT NULL;
+
 CREATE INDEX messages_by_thread ON messages (thread_id, created_at, id);
 
 CREATE INDEX messages_not_thread_updated ON messages (sequence) WHERE thread_updated = 0;
@@ -34,6 +37,10 @@ CREATE INDEX transactional_messages_by_age ON transactional_messages (created_at
 WHERE body_expired = 0;
 
 CREATE INDEX transactional_messages_by_app ON transactional_messages (app_name, created_at DESC, id);
+
+CREATE INDEX transactional_messages_by_provider_id
+  ON transactional_messages (provider_message_id)
+  WHERE provider_message_id IS NOT NULL;
 
 CREATE TABLE app_senders (
   app_name TEXT NOT NULL,
@@ -83,6 +90,20 @@ CREATE TABLE contact_notes (
   updated_by TEXT,
   updated_at TEXT NOT NULL,
   PRIMARY KEY (mailbox_address, address)
+);
+
+CREATE TABLE delivery_problems (
+  provider_message_id TEXT NOT NULL,
+  -- Lower case.
+  recipient TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('blocked', 'bounced', 'complained', 'failed')),
+  -- 1 when trying again cannot help: the address does not exist, or its
+  -- server refuses the mail.
+  is_permanent INTEGER NOT NULL DEFAULT 0,
+  -- What the recipient's server answered, at most 500 characters.
+  detail TEXT,
+  occurred_at TEXT NOT NULL,
+  PRIMARY KEY (provider_message_id, recipient)
 );
 
 CREATE TABLE deployment_settings (

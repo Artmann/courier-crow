@@ -438,15 +438,26 @@ export class DirectoryRepository extends Context.Service<
                 }
               }
 
-              const messages = yield* sql<{ id: string }>`
+              const messages = yield* sql<{ provider_message_id: string | null }>`
                 DELETE FROM messages WHERE sequence IN (
                   SELECT sequence FROM messages WHERE mailbox_address = ${address}
                   LIMIT ${purgeChunkSize}
                 )
-                RETURNING id
+                RETURNING provider_message_id
               `
 
               if (messages.length > 0) {
+                const providerIds = messages.flatMap((message) =>
+                  message.provider_message_id === null ? [] : [message.provider_message_id]
+                )
+
+                // When this fails, the daily run removes what is left.
+                yield* sql`
+                  DELETE FROM delivery_problems WHERE provider_message_id IN (
+                    SELECT value FROM json_each(${JSON.stringify(providerIds)})
+                  )
+                `
+
                 return { deletedMessages: messages.length, isEmpty: false }
               }
 

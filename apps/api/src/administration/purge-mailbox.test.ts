@@ -206,6 +206,31 @@ test('a purge removes the party rows and contact notes of the mailbox only', asy
   })
 })
 
+test('a purge removes the delivery problems of the mailbox only', async () => {
+  const rows = await run(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+
+      yield* setUp
+      yield* sql`UPDATE messages SET provider_message_id = '<' || id || '@acme.dev>'`
+      yield* sql`
+        INSERT INTO delivery_problems (provider_message_id, recipient, kind, occurred_at)
+        VALUES
+          ('<message-1@acme.dev>', 'kim@example.com', 'bounced', '2026-01-01T00:00:00.000Z'),
+          ('<message-1@acme.dev>', 'sam@example.com', 'bounced', '2026-01-01T00:00:00.000Z'),
+          ('<message-2@acme.dev>', 'kim@example.com', 'bounced', '2026-01-01T00:00:00.000Z')
+      `
+      yield* purgeMailboxAndMail(billing)
+
+      return yield* sql`SELECT provider_message_id, recipient FROM delivery_problems`
+    })
+  )
+
+  expect(rows).toEqual([
+    { provider_message_id: '<message-2@acme.dev>', recipient: 'kim@example.com' }
+  ])
+})
+
 test('a purge deletes at most 1000 objects per prefix in one call and is not finished while any remain', async () => {
   const result = await run(
     Effect.gen(function* () {
