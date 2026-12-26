@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "check": "tsc",
+    "demo": "bun scripts/demo.ts",
     "lint": "oxlint --config ../../.oxlintrc.json src scripts",
     "schema:snapshot": "bun scripts/schema-snapshot.ts",
     "test": "bun test"

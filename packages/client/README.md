@@ -43,7 +43,7 @@ Every message needs an `idempotencyKey` that is unique within the app. Sending a
 
 ## More
 
-Results, errors, series and limits are described in the README of the repository: https://github.com/Artmann/courier-crow#sending-mail-from-your-app
+Results, errors, series and limits are described in [Sending mail from your app](https://github.com/Artmann/courier-crow/blob/main/docs/sending-from-apps.md).
 
 ## License
 
