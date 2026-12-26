@@ -2,6 +2,7 @@
 // import from @couriercrow/client/react instead.
 export { createMailClient, MailClientError } from './mail-client'
 export type {
+  DeliveryProblem,
   EnrollResult,
   HtmlContent,
   MailClient,

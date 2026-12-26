@@ -37,6 +37,8 @@ export interface StoredMessage {
   // True when part of the message was not stored: the text or the HTML cut
   // at 500 KB, long header lists, or attachments past the first 100.
   isTruncated: boolean
+  // The id the provider gave a sent message, for its delivery problems.
+  providerMessageId: string | null
   // When a send last claimed the message. Null for one never sent.
   queuedAt: string | null
   // Where replies to a received message go, when it says so. Empty otherwise.

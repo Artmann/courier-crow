@@ -69,6 +69,7 @@ interface Row {
   bodyExpired?: boolean
   createdAt: string
   id: string
+  providerMessageId?: string
   queuedAt?: string
   state?: 'failed' | 'queued' | 'sent'
   subject?: string
@@ -120,13 +121,14 @@ async function setup() {
           INSERT INTO transactional_messages (
             id, app_name, idempotency_key, content_hash, from_address,
             to_address, subject, template_name, state, outcome_uncertain,
-            body_expired, created_at, queued_at
+            body_expired, created_at, queued_at, provider_message_id
           ) VALUES (
             ${row.id}, ${row.app ?? 'shop'}, ${`key-${row.id}`}, 'hash',
             'no-reply@acme.dev', ${row.to ?? 'kim@example.com'},
             ${row.subject ?? 'Welcome'}, 'welcome', ${row.state ?? 'sent'},
             ${row.uncertain === true ? 1 : 0}, ${row.bodyExpired === true ? 1 : 0},
-            ${row.createdAt}, ${row.queuedAt ?? row.createdAt}
+            ${row.createdAt}, ${row.queuedAt ?? row.createdAt},
+            ${row.providerMessageId ?? null}
           )
         `
       })
@@ -159,6 +161,7 @@ function at(minute: number): string {
 function entry(id: string, createdAt: string, overrides: Record<string, unknown> = {}) {
   return {
     createdAt,
+    deliveryProblemKind: null,
     id,
     isOutcomeUncertain: false,
     state: 'sent',
@@ -240,6 +243,58 @@ test('Failed lists failed messages and the ones whose send never finished', asyn
   ).toEqual(['queued', 'failed', 'failed', 'sent'])
 })
 
+test('mail that bounced is listed under Failed, mail marked as spam is not, and both say so', async () => {
+  const { insert, json, run } = await setup()
+
+  for (const [index, id] of ['arrived', 'bounced', 'complained'].entries()) {
+    await insert({ createdAt: at(index), id, providerMessageId: `<${id}@acme.dev>` })
+  }
+
+  await run(
+    Effect.gen(function* () {
+      const queries = yield* DeliveryProblemQueries
+
+      for (const kind of ['bounced', 'complained'] as const) {
+        yield* queries.record({
+          detail: kind === 'bounced' ? '550 5.1.1 User unknown' : null,
+          isPermanent: kind === 'bounced',
+          kind,
+          occurredAt: at(30),
+          providerMessageId: `<${kind}@acme.dev>`,
+          recipient: decodeEmail('kim@example.com')
+        })
+      }
+    })
+  )
+
+  expect((await json(chris, '/api/apps/shop/messages')).body?.messages).toEqual([
+    entry('complained', at(2), { deliveryProblemKind: 'complained' }),
+    entry('bounced', at(1), { deliveryProblemKind: 'bounced' }),
+    entry('arrived', at(0))
+  ])
+  expect((await json(chris, '/api/apps/shop/messages?state=failed')).body?.messages).toEqual([
+    entry('bounced', at(1), { deliveryProblemKind: 'bounced' })
+  ])
+
+  const expected = [
+    {
+      detail: '550 5.1.1 User unknown',
+      isPermanent: true,
+      kind: 'bounced',
+      occurredAt: at(30),
+      recipient: 'kim@example.com'
+    }
+  ]
+
+  expect(
+    (await json(chris, '/api/apps/shop/messages/bounced')).body?.deliveryProblems
+  ).toEqual(expected)
+  // The app reads its own message.
+  expect((await json(shop, '/api/transactional/messages/bounced')).body?.deliveryProblems).toEqual(
+    expected
+  )
+})
+
 test('search finds the recipient or the subject, and takes % and _ as they are', async () => {
   const { insert, json } = await setup()
 
@@ -314,6 +369,7 @@ test('the details carry the stored HTML and text, or say they are gone', async (
 
   const details = {
     createdAt: at(1),
+    deliveryProblems: [],
     failureReason: null,
     from: 'no-reply@acme.dev',
     html: '<p>Welcome</p>',

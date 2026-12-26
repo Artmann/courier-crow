@@ -365,6 +365,7 @@ test('a thread is returned with its messages', async () => {
           automatic: null,
           cc: [],
           createdAt: '2026-11-23T09:00:00.000Z',
+          deliveryProblems: [],
           failureReason: null,
           from: { address: 'support@stripe.com', name: 'Stripe' },
           html: '<p>Your <b>invoice</b> is attached.</p>',
@@ -387,6 +388,80 @@ test('a thread is returned with its messages', async () => {
     },
     status: 200
   })
+})
+
+test('a sent message says which recipient did not get it, to those who can read the thread', async () => {
+  const { hello, json, run } = await setup()
+
+  await run(
+    Effect.gen(function* () {
+      yield* (yield* ThreadRepository).saveMessage(
+        {
+          cc: [decodeEmail('ann@lee.co')],
+          from: { address: decodeEmail('hello@acme.dev'), name: 'Chris' },
+          id: 'sent-1' as MessageId,
+          mailbox: decodeEmail('hello@acme.dev'),
+          providerMessageId: '<sent-1@acme.dev>',
+          sentAt: new Date('2026-12-26T10:00:00Z'),
+          state: 'sent',
+          subject: 'Re: Your receipt',
+          text: 'Hi',
+          threadId: hello.threadId,
+          to: [decodeEmail('sam@lee.co')]
+        },
+        {
+          attachments: [],
+          authentication: null,
+          createdBy: null,
+          inReplyTo: null,
+          rawKey: null,
+          references: [],
+          rfcMessageId: '<sent-1@acme.dev>'
+        }
+      )
+      yield* (yield* DeliveryProblemQueries).record({
+        detail: '550 5.1.1 User unknown',
+        isPermanent: true,
+        kind: 'bounced',
+        occurredAt: '2026-12-26T10:00:05.000Z',
+        providerMessageId: '<sent-1@acme.dev>',
+        recipient: decodeEmail('Ann@lee.co')
+      })
+    })
+  )
+
+  const path = `/api/threads/${hello.threadId}`
+  const { messages } = (await json(chris, path)).body as {
+    messages: Record<string, unknown>[]
+  }
+
+  expect(
+    messages.map((message) => ({
+      deliveryProblems: message['deliveryProblems'],
+      hasProviderId: 'providerMessageId' in message,
+      id: message['id']
+    }))
+  ).toEqual([
+    { deliveryProblems: [], hasProviderId: false, id: hello.messageId },
+    {
+      deliveryProblems: [
+        {
+          detail: '550 5.1.1 User unknown',
+          isPermanent: true,
+          kind: 'bounced',
+          occurredAt: '2026-12-26T10:00:05.000Z',
+          recipient: 'ann@lee.co'
+        }
+      ],
+      hasProviderId: false,
+      id: 'sent-1'
+    }
+  ])
+
+  const refused = await json(stranger, path)
+
+  expect(refused.status).toEqual(403)
+  expect(JSON.stringify(refused.body)).not.toContain('ann@lee.co')
 })
 
 test('a failed message in a thread carries the same notice as the send answer', async () => {

@@ -238,6 +238,7 @@ test('an app sends a message: the row, the stored bodies and the mail', async ()
   expect(await json(shop, 'GET', `/api/transactional/messages/${id}`)).toEqual({
     body: {
       createdAt: expect.any(String),
+      deliveryProblems: [],
       failureReason: null,
       from: 'no-reply@acme.dev',
       id,

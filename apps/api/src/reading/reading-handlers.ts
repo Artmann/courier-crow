@@ -5,6 +5,7 @@ import { HttpApiBuilder } from 'effect/http-api'
 
 import { Api } from '../api'
 import { Branding } from '../branding'
+import { DeliveryProblemQueries, providerIdsOf } from '../database/delivery-problem-queries'
 import { ReadingQueries } from '../database/reading-queries'
 import { ThreadRepository } from '../database/thread-repository'
 import { TransactionalQueries } from '../database/transactional-queries'
@@ -52,6 +53,7 @@ export const ReadingHandlers = HttpApiBuilder.group(
   Effect.fn(function* (handlers) {
     const findSiteIcon = yield* FindSiteIcon
     const identity = yield* Identity
+    const problems = yield* DeliveryProblemQueries
     const queries = yield* ReadingQueries
     const store = yield* RawMailStore
     const threads = yield* ThreadRepository
@@ -256,10 +258,15 @@ export const ReadingHandlers = HttpApiBuilder.group(
               return yield* Effect.fail(new NotFound({ message: threadGone }))
             }
 
+            const deliveryProblems = yield* problems.findByProviderIds(
+              providerIdsOf(thread.value.messages)
+            )
+
             return {
               ...thread.value,
-              messages: thread.value.messages.map((message) => ({
+              messages: thread.value.messages.map(({ providerMessageId, ...message }) => ({
                 ...message,
+                deliveryProblems: deliveryProblems.get(providerMessageId ?? '') ?? [],
                 notice: failureNotice(message)
               }))
             }

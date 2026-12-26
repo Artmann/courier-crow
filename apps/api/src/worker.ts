@@ -167,6 +167,7 @@ export const productionLayers: WorkerLayers = {
   web: (environment) =>
     Layer.mergeAll(
       ContactQueries.layer,
+      DeliveryProblemQueries.layer,
       DirectoryRepository.layer,
       IdentityAccess({
         audience: environment.ACCESS_AUDIENCE,

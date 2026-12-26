@@ -148,6 +148,7 @@ interface MessageRow {
   is_parsed: number
   is_truncated: number
   outcome_uncertain: number
+  provider_message_id: string | null
   queued_at: string | null
   reply_to_json: string
   rfc_message_id: string | null
@@ -198,6 +199,7 @@ function toStoredMessage(
     isOutcomeUncertain: row.outcome_uncertain === 1,
     isParsed: row.is_parsed === 1,
     isTruncated: row.is_truncated === 1,
+    providerMessageId: row.provider_message_id,
     queuedAt: row.queued_at,
     replyTo: storedAddresses(row.reply_to_json),
     rfcMessageId: row.rfc_message_id,
@@ -680,7 +682,7 @@ export class ThreadRepository extends Context.Service<
                 SELECT id, thread_id, state, rfc_message_id, from_address, from_name,
                   to_json, cc_json, reply_to_json, subject, text, html, is_parsed,
                   is_truncated, automatic_kind, authentication_json, failure_reason,
-                  outcome_uncertain, queued_at, created_at, sent_at
+                  outcome_uncertain, provider_message_id, queued_at, created_at, sent_at
                 FROM messages
                 WHERE thread_id = ${id} AND mailbox_address = ${thread.mailbox_address}
                 ORDER BY created_at, id

@@ -142,6 +142,7 @@ function storedMessage(number: number): StoredMessage {
     isOutcomeUncertain: false,
     isParsed: true,
     isTruncated: false,
+    providerMessageId: null,
     queuedAt: null,
     replyTo: [],
     rfcMessageId: null,
@@ -409,6 +410,7 @@ test('saving the same message id again updates it', async () => {
           isOutcomeUncertain: false,
           isParsed: true,
           isTruncated: false,
+          providerMessageId: null,
           queuedAt: null,
           replyTo: [],
           rfcMessageId: null,
@@ -1234,6 +1236,7 @@ test('a text of 3 MB is cut at 500 KB on a character boundary and stays searchab
           ...storedMessage(1),
           html: html.slice(0, 500_000),
           isTruncated: true,
+          providerMessageId: null,
           text: `payout ${'é'.repeat(249_996)}`
         }
       ],
@@ -1312,6 +1315,7 @@ test('long headers are cut so the row stays within D1 limits', async () => {
           ...storedMessage(1),
           cc: addresses.slice(0, 200),
           isTruncated: true,
+          providerMessageId: null,
           subject: 'é'.repeat(1000),
           to: addresses.slice(0, 200)
         }

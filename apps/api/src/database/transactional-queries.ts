@@ -4,6 +4,7 @@ import { SqlClient } from 'effect/sql/SqlClient'
 import type { SqlError } from 'effect/sql/SqlError'
 
 import { timed } from './database-timeout'
+import type { DeliveryProblemKind } from './delivery-problem-queries'
 import { storedAddress, storedDomain } from './stored-address'
 import type { DatabaseTimeout } from './database-timeout'
 
@@ -41,6 +42,10 @@ export interface TransactionalRow {
   subject: string
   templateName: string
   to: EmailAddress
+}
+
+export interface TransactionalLogRow extends TransactionalRow {
+  deliveryProblemKind: DeliveryProblemKind | null
 }
 
 export interface NewTransactionalMessage {
@@ -115,7 +120,7 @@ interface TransactionalQueriesShape {
   listMessages: (
     query: LogQuery
   ) => Effect.Effect<
-    { messages: readonly TransactionalRow[]; nextCursor: string | null },
+    { messages: readonly TransactionalLogRow[]; nextCursor: string | null },
     Failure
   >
   // Marks the bodies of these rows as no longer kept, only while they are
@@ -375,6 +380,12 @@ export class TransactionalQueries extends Context.Service<
                 conditions.push(sql`(
                   state = 'failed'
                   OR (state = 'queued' AND queued_at <= ${query.stuckBefore})
+                  OR EXISTS (
+                    SELECT 1 FROM delivery_problems
+                    WHERE delivery_problems.provider_message_id =
+                        transactional_messages.provider_message_id
+                      AND delivery_problems.kind <> 'complained'
+                  )
                 )`)
               }
 
@@ -399,8 +410,15 @@ export class TransactionalQueries extends Context.Service<
                 )`)
               }
 
-              const rows = yield* sql<Row>`
-                SELECT * FROM transactional_messages
+              // Mail of an app has one recipient, so one problem at most.
+              const rows = yield* sql<Row & { delivery_problem_kind: DeliveryProblemKind | null }>`
+                SELECT *, (
+                  SELECT kind FROM delivery_problems
+                  WHERE delivery_problems.provider_message_id =
+                    transactional_messages.provider_message_id
+                  LIMIT 1
+                ) AS delivery_problem_kind
+                FROM transactional_messages
                 WHERE ${sql.and(conditions)}
                 ORDER BY created_at DESC, id ASC
                 LIMIT ${pageSize + 1}
@@ -409,7 +427,10 @@ export class TransactionalQueries extends Context.Service<
               const last = page.at(-1)
 
               return {
-                messages: page.map(toTransactionalRow),
+                messages: page.map((row) => ({
+                  ...toTransactionalRow(row),
+                  deliveryProblemKind: row.delivery_problem_kind
+                })),
                 nextCursor:
                   rows.length > pageSize && last !== undefined
                     ? encodeCursor(last.created_at, last.id)

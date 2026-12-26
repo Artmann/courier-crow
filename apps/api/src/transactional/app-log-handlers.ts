@@ -3,6 +3,7 @@ import { Clock, Effect, Option } from 'effect'
 import { HttpApiBuilder } from 'effect/http-api'
 
 import { Api } from '../api'
+import { DeliveryProblemQueries, providerIdsOf } from '../database/delivery-problem-queries'
 import { ReadingQueries } from '../database/reading-queries'
 import { TransactionalQueries } from '../database/transactional-queries'
 import { answerFailures as answerFailuresOf, Forbidden, NotFound } from '../http-errors'
@@ -20,6 +21,7 @@ export const AppLogHandlers = HttpApiBuilder.group(
   'appLog',
   Effect.fn(function* (handlers) {
     const identity = yield* Identity
+    const problems = yield* DeliveryProblemQueries
     const queries = yield* TransactionalQueries
     const reading = yield* ReadingQueries
     const store = yield* RawMailStore
@@ -79,7 +81,10 @@ export const AppLogHandlers = HttpApiBuilder.group(
             const keys = bodyKeys(row.from, row.id)
 
             return {
-              ...toMessageResponse(row),
+              ...toMessageResponse(
+                row,
+                yield* problems.findByProviderIds(providerIdsOf([row]))
+              ),
               html: row.isBodyExpired ? null : yield* readBody(keys.html),
               isBodyExpired: row.isBodyExpired,
               text: row.isBodyExpired ? null : yield* readBody(keys.text)
@@ -109,6 +114,7 @@ export const AppLogHandlers = HttpApiBuilder.group(
 
                 return {
                   createdAt: row.createdAt,
+                  deliveryProblemKind: message.deliveryProblemKind,
                   id: row.id,
                   isOutcomeUncertain: row.isOutcomeUncertain,
                   state: row.state,

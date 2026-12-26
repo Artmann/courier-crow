@@ -45,6 +45,15 @@ interface DeliveryProblemQueriesShape {
   removeUnmatched: (occurredBefore: string, limit: number) => Effect.Effect<number, Failure>
 }
 
+// The ids to look up for these messages. One that was never sent has none.
+export function providerIdsOf(
+  messages: readonly { providerMessageId: string | null }[]
+): string[] {
+  return messages.flatMap((message) =>
+    message.providerMessageId === null ? [] : [message.providerMessageId]
+  )
+}
+
 interface Row {
   detail: string | null
   is_permanent: number
