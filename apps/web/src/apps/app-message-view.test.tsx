@@ -107,6 +107,29 @@ describe('AppMessageView', () => {
     )
   })
 
+  it('says why a sent message was not delivered', async () => {
+    renderView(
+      message({
+        deliveryProblems: [
+          {
+            detail: '550 5.1.1 User unknown',
+            isPermanent: true,
+            kind: 'bounced',
+            occurredAt: '2020-03-01T10:43:00Z',
+            recipient: 'kim@example.com'
+          }
+        ]
+      })
+    )
+
+    expect((await screen.findByRole('note')).textContent).toEqual(
+      'Not delivered to kim@example.com. The address may not exist or its server refused the mail.550 5.1.1 User unknown'
+    )
+    expect(screen.getByRole('list', { name: 'Details' }).textContent).toContain(
+      'StateNot delivered'
+    )
+  })
+
   it('reads a message that is sending again every 30 seconds', async () => {
     jest.useFakeTimers({ now: Date.now() })
 

@@ -7,7 +7,9 @@
 // `bun run --cwd apps/web dev`.
 import { DomainName, EmailAddress } from '@couriercrow/core'
 import { Context, Effect, Layer, Schema } from 'effect'
+import { SqlClient } from 'effect/sql/SqlClient'
 
+import { DeliveryProblemQueries } from '../src/database/delivery-problem-queries'
 import { DirectoryRepository } from '../src/database/directory-repository'
 import { FindSiteIcon } from '../src/reading/site-icon'
 import { receiveMail } from '../src/receiving/receive-mail'
@@ -190,7 +192,39 @@ const newsletter = await receive({
   text: 'Hi team,\n\nWe are putting together a list of small tools we love and would like to include yours. Could you send two screenshots and one sentence about it?\n\nPriya',
   to: 'hello@acme.dev'
 })
+await reply({
+  ago: 6 * day - 3 * hour,
+  as: sam,
+  mailbox: 'hello@acme.dev',
+  messageId: newsletter.messageId,
+  subject: 'Re: Feature in our December issue',
+  text: 'Hi Priya,\n\nWe would love that. I will send the screenshots tomorrow.\n\nSam',
+  to: 'priya@smallbatch.example'
+})
 await markRead(newsletter.threadId)
+
+// This reply bounced.
+await world.run(
+  Effect.gen(function* () {
+    const sql = yield* SqlClient
+    const [sent] = yield* sql<{ provider_message_id: string }>`
+      SELECT provider_message_id FROM messages
+      WHERE subject = 'Re: Feature in our December issue'`
+
+    if (sent === undefined) {
+      throw new Error('The reply that bounces was not stored.')
+    }
+
+    yield* (yield* DeliveryProblemQueries).record({
+      detail: '452 4.2.2 The recipient mailbox is full',
+      isPermanent: false,
+      kind: 'bounced',
+      occurredAt: new Date(startedAt - 5 * day).toISOString(),
+      providerMessageId: sent.provider_message_id,
+      recipient: decodeEmail('priya@smallbatch.example')
+    })
+  })
+)
 
 const csv = await receive({
   ago: 3 * day,

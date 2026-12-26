@@ -5,7 +5,13 @@ import { useState } from 'react'
 
 import { discardDraft, giveUpMessage, retryMessage } from '../api/actions'
 import { ApiError } from '../api/client'
-import type { Authentication, Message, OutgoingMessage } from '../api/types'
+import type {
+  Authentication,
+  DeliveryProblem,
+  Message,
+  OutgoingMessage
+} from '../api/types'
+import { DeliveryProblems, sentLabel } from '../delivery/delivery-problems'
 import { formatThreadTime } from '../mailboxes/format-thread'
 import { AttachmentList } from './attachment-list'
 import { DiscardDraftDialog } from './discard-draft-dialog'
@@ -124,12 +130,7 @@ export function MessageCard({
           ) : null}
 
           {message.state === 'sent' ? (
-            <span
-              className="shrink-0 text-xs text-muted-foreground"
-              title="Accepted by Cloudflare for delivery"
-            >
-              Sent
-            </span>
+            <SentLabel problems={message.deliveryProblems ?? []} />
           ) : null}
 
           {message.automatic === 'reply' ? (
@@ -168,6 +169,8 @@ export function MessageCard({
                 unless you are sure who sent it.
               </p>
             ) : null}
+
+            <DeliveryProblems problems={message.deliveryProblems ?? []} />
 
             <MessageBody
               failureNotice={failureNotice}
@@ -418,6 +421,23 @@ function failureText(message: Message, notice: string | undefined): string {
   }
 
   return `The message to ${recipients} was not sent: ${message.failureReason ?? 'the reason is unknown'}.`
+}
+
+function SentLabel({ problems }: { problems: readonly DeliveryProblem[] }) {
+  const label = sentLabel(problems.map((problem) => problem.kind))
+
+  return label === 'Sent' ? (
+    <span
+      className="shrink-0 text-xs text-muted-foreground"
+      title="Accepted by Cloudflare for delivery"
+    >
+      {label}
+    </span>
+  ) : (
+    <span className="shrink-0 text-xs font-medium text-amber-700 dark:text-amber-300">
+      {label}
+    </span>
+  )
 }
 
 function FailedActions({

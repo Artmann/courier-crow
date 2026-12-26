@@ -6,6 +6,7 @@ import invariant from 'tiny-invariant'
 
 import { useAppMessage } from '../api/queries'
 import type { AppMessage } from '../api/types'
+import { DeliveryProblems } from '../delivery/delivery-problems'
 import { appPath } from '../paths'
 import { HtmlFrame } from '../threads/html-frame'
 import { appStateLabel } from './app-state'
@@ -66,6 +67,8 @@ function AppMessageContent({ id, name }: { id: string; name: string }) {
 
 function MessageDetails({ message }: { message: AppMessage }) {
   const hasHtml = message.html !== null && message.html !== ''
+  // Mail of an app has one recipient, so one problem at most.
+  const problems = message.deliveryProblems ?? []
   const [tab, setTab] = useState<Tab>(hasHtml ? 'html' : 'text')
 
   const details: [string, string][] = [
@@ -74,7 +77,10 @@ function MessageDetails({ message }: { message: AppMessage }) {
     ...(message.replyTo === null ? [] : [['Reply-To', message.replyTo] as [string, string]]),
     ['Template', message.templateName],
     ['Idempotency key', message.idempotencyKey],
-    ['State', appStateLabel(message)],
+    [
+      'State',
+      appStateLabel({ ...message, deliveryProblemKind: problems[0]?.kind ?? null })
+    ],
     ['Created', fullTime(message.createdAt)],
     ...(message.sentAt === null ? [] : [['Sent', fullTime(message.sentAt)] as [string, string]])
   ]
@@ -102,6 +108,8 @@ function MessageDetails({ message }: { message: AppMessage }) {
           {message.notice}
         </p>
       ) : null}
+
+      <DeliveryProblems problems={problems} />
 
       {message.isBodyExpired ? (
         <p className="text-sm text-muted-foreground">

@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { cleanup, screen, waitFor, within } from '@testing-library/react'
 
+import type { DeliveryProblem } from '../api/types'
 import { AppRoutes } from '../app'
+import { deliveryProblemText } from '../delivery/delivery-problems'
 import { jsonResponse, renderWithProviders } from '../test-utils'
 import { ComposeForm } from './compose-form'
 import { message, pause, serveApi, thread } from './test-fixtures'
@@ -61,6 +63,103 @@ describe('The sender warning', () => {
     const card = await screen.findByRole('article', { name: 'Message from Sam Lee' })
 
     expect(within(card).queryByText(/it failed the sender checks/) !== null).toEqual(isShown)
+  })
+})
+
+describe('A sent message that did not reach everyone', () => {
+  const bounced: DeliveryProblem = {
+    detail: '550 5.1.1 <b>User unknown</b>',
+    isPermanent: true,
+    kind: 'bounced',
+    occurredAt: '2020-03-01T10:43:00Z',
+    recipient: 'kim@lee.co'
+  }
+  const complained: DeliveryProblem = {
+    ...bounced,
+    detail: null,
+    isPermanent: false,
+    kind: 'complained',
+    recipient: 'ann@lee.co'
+  }
+
+  async function show(deliveryProblems: DeliveryProblem[]) {
+    serveApi({
+      thread: () =>
+        thread({
+          messages: [
+            message({
+              deliveryProblems,
+              from: { address: 'hello@acme.dev', name: null },
+              sentAt: '2020-03-01T10:42:00Z',
+              state: 'sent',
+              to: ['sam@lee.co', 'kim@lee.co', 'ann@lee.co']
+            })
+          ]
+        })
+    })
+
+    renderWithProviders(<AppRoutes />, '/hello@acme.dev/t1')
+
+    const card = await screen.findByRole('article', { name: /^Message from/ })
+
+    return {
+      labels: ['Marked as spam', 'Not delivered', 'Sent'].filter(
+        (label) => within(card).queryByText(label) !== null
+      ),
+      lines: within(card)
+        .queryAllByRole('note')
+        .flatMap((note) => within(note).getAllByRole('listitem'))
+        .map((line) => line.textContent)
+    }
+  }
+
+  it('names the recipient, says why and shows what the server answered as text', async () => {
+    expect(await show([bounced])).toEqual({
+      labels: ['Not delivered'],
+      lines: [
+        'Not delivered to kim@lee.co. The address may not exist or its server refused the mail.550 5.1.1 <b>User unknown</b>'
+      ]
+    })
+  })
+
+  it('says marked as spam when that is all that happened', async () => {
+    expect(await show([complained])).toEqual({
+      labels: ['Marked as spam'],
+      lines: ['ann@lee.co marked this message as spam. Cloudflare now blocks mail to this address.']
+    })
+  })
+
+  it('says not delivered when one bounced and another marked it as spam', async () => {
+    expect((await show([complained, bounced])).labels).toEqual(['Not delivered'])
+  })
+
+  it('says sent and shows no note without problems', async () => {
+    expect(await show([])).toEqual({ labels: ['Sent'], lines: [] })
+  })
+
+  it.each([
+    [
+      bounced,
+      'Not delivered to kim@lee.co. The address may not exist or its server refused the mail.'
+    ],
+    [
+      { ...bounced, isPermanent: false },
+      'Not delivered to kim@lee.co. Its server did not take the mail after several tries.'
+    ],
+    [
+      { ...bounced, kind: 'complained' as const },
+      'kim@lee.co marked this message as spam. Cloudflare now blocks mail to this address.'
+    ],
+    [
+      { ...bounced, kind: 'blocked' as const },
+      'Not delivered to kim@lee.co. Cloudflare blocks mail to this address because earlier mail to it bounced or was marked as spam.'
+    ],
+    [
+      { ...bounced, kind: 'failed' as const },
+      'Not delivered to kim@lee.co. Cloudflare could not deliver the mail.'
+    ]
+  ])('explains $kind', (problem, text) => {
+    expect(deliveryProblemText(problem)).toEqual(text)
   })
 })
 

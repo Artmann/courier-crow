@@ -27,7 +27,7 @@ import {
 
 const originalFetch = globalThis.fetch
 const sentNotice =
-  'Sent. Cloudflare accepted it for delivery. If it bounces, the bounce is not shown here.'
+  'Sent. Cloudflare accepted it for delivery. If it bounces, this conversation becomes unread and says so.'
 
 afterEach(async () => {
   // Unmounting can start a last save, which must still reach the mock. A save
