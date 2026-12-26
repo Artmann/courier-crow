@@ -25,6 +25,19 @@ export type Me = {
   name: string
 }
 
+// Mirrors apps/api/src/delivery/delivery-problem.ts.
+export type DeliveryProblemKind = 'blocked' | 'bounced' | 'complained' | 'failed'
+
+export type DeliveryProblem = {
+  // What the recipient's server answered.
+  detail: string | null
+  // Trying again cannot help.
+  isPermanent: boolean
+  kind: DeliveryProblemKind
+  occurredAt: string
+  recipient: string
+}
+
 // Mirrors the app log endpoints in apps/api/src/transactional/app-log-api.ts
 // (GET /api/apps/:name/messages and /api/apps/:name/messages/:id). A message
 // whose send never finished comes as failed and uncertain.
@@ -34,6 +47,9 @@ export type AppMessageState = 'failed' | 'queued' | 'sent'
 
 export type AppLogEntry = {
   createdAt: string
+  // Why a sent message did not arrive, or that it was marked as spam. Absent
+  // from older servers.
+  deliveryProblemKind?: DeliveryProblemKind | null
   id: string
   isOutcomeUncertain: boolean
   state: AppMessageState
@@ -47,7 +63,9 @@ export type AppLogPage = {
   nextCursor: string | null
 }
 
-export type AppMessage = AppLogEntry & {
+export type AppMessage = Omit<AppLogEntry, 'deliveryProblemKind'> & {
+  // Absent from older servers.
+  deliveryProblems?: DeliveryProblem[]
   failureReason: string | null
   from: string
   // Null once the stored content is gone, after 30 days.
@@ -174,6 +192,9 @@ export type Message = {
   automatic?: 'list' | 'reply' | null
   cc: string[]
   createdAt: string
+  // Recipients who did not get a sent message, or marked it as spam. Absent
+  // from older servers.
+  deliveryProblems?: DeliveryProblem[]
   failureReason: string | null
   from: Sender
   html: string | null

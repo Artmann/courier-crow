@@ -61,7 +61,7 @@ const noticeDurationInMilliseconds = 6000
 
 // Bounces are not shown in slice 1, so "sent" means Cloudflare accepted it.
 export const sentNotice =
-  'Sent. Cloudflare accepted it for delivery. If it bounces, the bounce is not shown here.'
+  'Sent. Cloudflare accepted it for delivery. If it bounces, this conversation becomes unread and says so.'
 
 export function ThreadView() {
   const { address, threadId } = useParams()

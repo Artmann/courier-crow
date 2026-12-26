@@ -62,7 +62,9 @@ describe('AppLog', () => {
             subject: 'Reset',
             templateName: 'reset-password'
           }),
-          entry('m4', { state: 'queued', subject: 'Invite' })
+          entry('m4', { state: 'queued', subject: 'Invite' }),
+          entry('m5', { deliveryProblemKind: 'bounced' }),
+          entry('m6', { deliveryProblemKind: 'complained' })
         ])
       )
     )
@@ -88,7 +90,9 @@ describe('AppLog', () => {
       ['kim@example.com', 'Welcome', 'welcome', 'Sent'],
       ['kim@example.com', 'Receipt', 'receipt', 'Failed'],
       ['kim@example.com', 'Reset', 'reset-password', 'May have been sent'],
-      ['kim@example.com', 'Invite', 'welcome', 'Sending…']
+      ['kim@example.com', 'Invite', 'welcome', 'Sending…'],
+      ['kim@example.com', 'Subject m5', 'welcome', 'Not delivered'],
+      ['kim@example.com', 'Subject m6', 'welcome', 'Marked as spam']
     ])
 
     const cards = within(screen.getByRole('list', { name: 'Mail sent by shop' }))
@@ -97,7 +101,9 @@ describe('AppLog', () => {
       '/apps/shop/m1',
       '/apps/shop/m2',
       '/apps/shop/m3',
-      '/apps/shop/m4'
+      '/apps/shop/m4',
+      '/apps/shop/m5',
+      '/apps/shop/m6'
     ])
   })
 
