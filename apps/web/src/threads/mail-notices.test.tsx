@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { cleanup, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
 
 import type { DeliveryProblem } from '../api/types'
 import { AppRoutes } from '../app'
 import { deliveryProblemText } from '../delivery/delivery-problems'
 import { jsonResponse, renderWithProviders } from '../test-utils'
 import { ComposeForm } from './compose-form'
-import { message, pause, serveApi, thread } from './test-fixtures'
+import { message, pause, serveApi, summary, thread } from './test-fixtures'
 
 const originalFetch = globalThis.fetch
 
@@ -131,6 +133,69 @@ describe('A sent message that did not reach everyone', () => {
 
   it('says not delivered when one bounced and another marked it as spam', async () => {
     expect((await show([complained, bounced])).labels).toEqual(['Not delivered'])
+  })
+
+  it('stays open when newer mail follows it, so the reason is seen', async () => {
+    serveApi({
+      thread: () =>
+        thread({
+          messages: [
+            message({ deliveryProblems: [bounced], id: 'm1', state: 'sent' }),
+            message({ deliveryProblems: [], id: 'm2', state: 'sent' }),
+            message({ id: 'm3' })
+          ]
+        })
+    })
+
+    renderWithProviders(<AppRoutes />, '/hello@acme.dev/t1')
+
+    const cards = await screen.findAllByRole('article')
+
+    expect(
+      cards.map((card) => ({
+        isOpen: within(card).queryByRole('button', { name: 'Details' }) !== null,
+        notes: within(card).queryAllByRole('note').length
+      }))
+    ).toEqual([
+      { isOpen: true, notes: 1 },
+      { isOpen: false, notes: 0 },
+      { isOpen: true, notes: 0 }
+    ])
+  })
+
+  it('shows up in the conversation that is open when the list says it became unread', async () => {
+    let hasBounced = false
+
+    const calls = serveApi({
+      thread: () =>
+        thread({
+          isRead: !hasBounced,
+          messages: [message({ deliveryProblems: hasBounced ? [bounced] : [], state: 'sent' })]
+        }),
+      threads: () => [summary({ isRead: !hasBounced })]
+    })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/hello@acme.dev/t1']}>
+          <AppRoutes />
+        </MemoryRouter>
+      </QueryClientProvider>
+    )
+
+    const card = await screen.findByRole('article')
+
+    await screen.findByText('Sam Lee', { selector: 'a *' })
+    expect(within(card).queryByText('Sent')).not.toBeNull()
+
+    hasBounced = true
+    await queryClient.invalidateQueries({ queryKey: ['threads'] })
+
+    expect(await screen.findByText('Not delivered')).not.toBeNull()
+    expect(screen.queryAllByRole('note').length).toEqual(1)
+    // It stays unread until the person opens it again.
+    expect(calls.filter((call) => call.path.endsWith('/flags'))).toEqual([])
   })
 
   it('says sent and shows no note without problems', async () => {
