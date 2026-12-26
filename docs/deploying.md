@@ -48,6 +48,7 @@ Deploy shows the plan, asks `Apply these changes? (yes/no)` and applies it. `--y
 The first deploy creates, in your account:
 
 - a D1 database `courier-crow` and an R2 bucket `courier-crow`, which hold all mail;
+- a queue `courier-crow`, and an event subscription per domain that reports bounces and spam complaints to it;
 - a Cloudflare Access application on `app.hostname`, with a policy that allows exactly your people and a service token the CLI uses to reach the app;
 - a Worker `courier-crow` on `app.hostname` that serves the web app and its API and receives mail. Every 5 minutes it sends the series steps that are due. Once a day, at 03:00 UTC, it deletes uploads that no draft used for 24 hours and the stored content of app mail and of ended series enrolments after 30 days, removes what unsaved series enrolments and unsaved messages left behind, finishes enrolments with no step left, and finishes the save of any message that stopped halfway (more than an hour ago), so its conversation, its counts and its contact are right. Each job does a bounded amount per day;
 - for each domain: Email Routing with its MX and SPF records, a catch-all rule that sends all mail to the Worker, and the sending setup with its DKIM records;
@@ -61,6 +62,7 @@ How long it takes:
 Warnings do not stop the deploy:
 
 - `Sending is not set up for acme.dev yet. Receiving works. ...` Cloudflare did not accept the sending setup through the API. Open the link in the message, finish the step in the dashboard, and run deploy again.
+- `The queue for delivery problems could not be created. ...` and other messages about delivery problems. Mail works, but bounces do not show. Do what the message says and run deploy again.
 - `Could not end <email>'s open sessions ...` A person you removed lost access to mail at once, but stays signed in until their session ends.
 
 Courier Crow needs the Workers Paid plan (see [What you need](../README.md#what-you-need)); it is not a warning to live with. On another plan, deploy says `Sending mail needs the Workers Paid plan ($5 a month). ...` when it sets up sending. Upgrade the account and run deploy again: until then mail is received, but sending, the daily clean-up and messages with many attachments fail.

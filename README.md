@@ -194,7 +194,7 @@ await mail.send({
 
 ## Good to know
 
-Courier Crow is young. There is no spam filter, there are no notifications for new mail, and bounces are not shown. Series and parts of sending from apps have not been checked against the real services yet. The full list is under [Known gaps](docs/troubleshooting.md#known-gaps).
+Courier Crow is young. There is no spam filter, and there are no notifications for new mail. Series and parts of sending from apps have not been checked against the real services yet. The full list is under [Known gaps](docs/troubleshooting.md#known-gaps).
 
 Type `bunx couriercrow`, not `bunx crow`: outside your config folder, `bunx crow` runs an unrelated package.
 

@@ -46,7 +46,7 @@ This document is the design for the whole product and the scope for the first sl
 - Cloudflare Email Service sends mail on Workers Paid: 3,000 a month included, then $0.35 per 1,000. Its FAQ says transactional only, no marketing. Replies from a mailbox and one-to-one mail are fine. Series (slice 3) are a grey area, so the sender is a pluggable part with Cloudflare as default.
 - Sending limits: 50 recipients and 32 attachments per message. New accounts start with a low daily quota that Cloudflare does not publish.
 - We cannot set `Message-ID` on outgoing mail (`E_HEADER_NOT_ALLOWED`). `In-Reply-To` and `References` are allowed. `send()` returns the `messageId` Cloudflare assigned.
-- Bounces go to Cloudflare's `cf-bounce` return path, not to the mailbox.
+- Bounces go to Cloudflare's `cf-bounce` return path, not to the mailbox. Cloudflare reports them to a queue: see [delivery problems](2026-12-26-delivery-problems-design.md).
 - Routing can be set up fully through the API (enable DNS, catch-all rule with a `worker` action). Onboarding a sending domain is documented for the dashboard only. An API endpoint exists (`POST /zones/{zone_id}/email/sending/subdomains`) but it is unconfirmed that it covers the whole flow.
 - What happens when the `email()` handler throws is not documented.
 - TypeScript 7.0 is stable. Its programmatic API arrives in 7.1, so tools that depend on it (for example the Effect language service plugin) may not work yet. Check before relying on them.
@@ -162,7 +162,7 @@ Send claims the draft (draft to queued) with one conditional update, so pressing
 
 The claim stores when it happened (`queued_at`). A crash between Cloudflare accepting the message and the save leaves it queued. After 5 minutes the thread shows `This message has been sending for a while. It may or may not have been sent.` with a `Stop waiting` button, which calls `POST /api/messages/:id/give-up`: one conditional update on the state and the age of the claim moves it to failed and uncertain, so sending it again asks first. Earlier than that the API answers 409 `This message started sending less than 5 minutes ago. Wait a little, then refresh.`
 
-Bounces that arrive after sending are not shown in slice 1. It is a known gap: the spike finds out whether Cloudflare exposes delivery events. The UI says what "Sent" means: the confirmation reads `Sent. Cloudflare accepted it for delivery. If it bounces, the bounce is not shown here.` and a sent message carries a `Sent` label whose title is `Accepted by Cloudflare for delivery`.
+Bounces that arrive after sending show on the message: see [delivery problems](2026-12-26-delivery-problems-design.md). The UI says what "Sent" means: the confirmation reads `Sent. Cloudflare accepted it for delivery. If it bounces, this conversation becomes unread and says so.` and a sent message carries a `Sent` label whose title is `Accepted by Cloudflare for delivery`.
 
 ### Sign-in and access
 
@@ -321,7 +321,7 @@ Collected while building, from all five designs and the build log. Each is answe
 7. What is the longest `References` header `send_email` accepts? Depends: `outgoing-message.ts` sends the first id and the last 10. If shorter: keep fewer ids.
 8. How large an HTML body does `send_email` accept? Depends: the 500 KB limit for HTML and for text in `sendLimits` (`packages/core`), used by the transactional API. If smaller: lower the limit and its message.
 9. Can a sending domain be onboarded through the API, and does `GET /email/sending/subdomains` name the apex as the domain? Depends: `OnboardSending` in `plan.ts` and `cloudflare-live-zone.ts`. If not: `OnboardSending` repeats on every plan, so read the onboarded state another way and keep the warning with the dashboard link.
-10. Can bounce or delivery events be read through an API or binding? Depends: nothing yet; "Sent" means Cloudflare accepted the mail. If not: bounces stay a known gap.
+10. Can bounce or delivery events be read through an API or binding? Answered on 2026-12-26: yes, through event subscriptions and a queue. See [delivery problems](2026-12-26-delivery-problems-design.md).
 
 ### Access and service tokens
 
@@ -374,7 +374,7 @@ The same list as the README's "Known gaps".
 - Nothing has been run against a real Cloudflare account yet. The open questions are above.
 - There is no spam filter.
 - There are no notifications for new mail. The browser tab shows the unread count.
-- Bounces are not shown. "Sent" means Cloudflare accepted the message for delivery. This holds for mail apps send too.
+- "Sent" means Cloudflare accepted the message for delivery. Bounces and spam complaints show when Cloudflare reports them; many mail services do not report complaints.
 - Two parts of sending from apps are not checked against Cloudflare yet: that a service token in a second non-identity policy (`Courier Crow apps`) is let through, and how large an HTML body `send_email` takes (questions 15 and 8).
 - The log of a removed app cannot be read until the app is added back under the same name.
 - Series: there is no bounce or complaint handling from Resend yet. A bounced address keeps getting the next steps, and a spam complaint does not unsubscribe.
@@ -394,7 +394,7 @@ The same list as the README's "Known gaps".
 - Drafts are shared and can be discarded: an abandoned compose otherwise left a permanent row for everyone.
 - Drafts do not move their thread: a draft is not news for the other people in the mailbox.
 - Replies go to the first `Reply-To` address: contact forms and lists send from a no-reply address.
-- The UI says what "Sent" means: bounces are not shown, so "Sent" only means Cloudflare accepted it.
+- The UI says what "Sent" means: Cloudflare accepted it. A bounce or complaint that comes later changes the label.
 - Sending onboarding is a warning with a link, not a wait: receiving works without it, and the next deploy tries again.
 - SPF, DKIM and DMARC show `Not checked` until the receiving host name is configured: it is only known after the spike.
 - D1 has no transactions: writes are ordered and the message row is the commit marker.

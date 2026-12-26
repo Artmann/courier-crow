@@ -79,7 +79,7 @@ Instead of `template`, pass `html` and `text`; that is all the base entry takes.
 
 **Results.** `send` gives one of:
 
-- `{ id, state: 'sent' }`: Cloudflare accepted the mail for delivery. Bounces are not reported.
+- `{ id, state: 'sent' }`: Cloudflare accepted the mail for delivery. It can still bounce later: `getMessage(id)` then lists it in `deliveryProblems`, and the log shows it.
 - `{ id, state: 'failed', isOutcomeUncertain: false, notice }`: it was not sent. `notice` says why. Sending again with the same key tries again.
 - `{ id, state: 'failed', isOutcomeUncertain: true, notice }`: it is not known whether it went out, for example after a timeout. Sending again with the same key is refused with `This message may already have been sent. Pass allowDuplicate to send it again.` Check first, then pass `allowDuplicate: true`.
 
@@ -108,7 +108,7 @@ try {
 
 ## The log
 
-People listed as `viewers` see the app under Sent by apps in the web app. The log lists what the app sent, newest first: time, recipient, subject, template and state (Sent, Failed, May have been sent, Sending…), with All and Failed filters and a search on recipient and subject. A message opens with its details, the notice of a failed send, and the HTML (sandboxed, with its images unless you block them) and the plain text. The HTML and text are kept for 30 days; after that the message says `The content of this message is no longer stored.` The log rows are kept.
+People listed as `viewers` see the app under Sent by apps in the web app. The log lists what the app sent, newest first: time, recipient, subject, template and state (Sent, Not delivered, Marked as spam, Failed, May have been sent, Sending…), with All and Failed filters and a search on recipient and subject. A message opens with its details, the notice of a failed send, and the HTML (sandboxed, with its images unless you block them) and the plain text. The HTML and text are kept for 30 days; after that the message says `The content of this message is no longer stored.` The log rows are kept.
 
 Removing an app from the config deletes its token, so it can no longer send. Its log rows are kept and show again if the app is added back under the same name.
 

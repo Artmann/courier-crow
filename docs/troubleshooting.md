@@ -14,6 +14,7 @@
 | `The Courier Crow app at mail.acme.dev rejected the deploy credentials. ...` | Delete `.courier-crow/credentials.json` and run deploy again; it creates new ones. |
 | `No Access service token found in .courier-crow/credentials.json. Run deploy to create one.` | Purge or rotate-app-secret ran before the first deploy, or from a folder without `.courier-crow/`. Run it from the folder of your config, or run deploy first. |
 | `Sending is not set up for acme.dev yet. Receiving works. ...` | Finish the sending step at the link in the message, then run deploy again. |
+| Bounces are not shown, or `Delivery problems will not be shown: ...` | Run `bunx couriercrow doctor`. When it says `Account > Queues > Edit is missing`, add that permission to the token and run deploy again. When another program reads the queue `courier-crow`, remove its consumer in the Cloudflare dashboard and run deploy again. A new domain takes about 10 minutes, and mail sent before that shows nothing. |
 | `Sending mail needs the Workers Paid plan ($5 a month). ...` | Upgrade the account to Workers Paid, then run deploy again. Courier Crow needs that plan for D1's query limits too. |
 | `The Courier Crow app has not been built yet. Run bun run build in the Courier Crow repository, then run plan again.` | You set up from source: run `bun run build` in the checkout. |
 | `The couriercrow package is incomplete (missing <path>). ...` | Reinstall it with `bun add couriercrow`. |
@@ -39,7 +40,7 @@
 
 - There is no spam filter.
 - There are no notifications for new mail. The browser tab shows the unread count.
-- Bounces are not shown. "Sent" means Cloudflare accepted the message for delivery. This holds for mail apps send too.
+- "Sent" means Cloudflare accepted the message for delivery. Bounces and spam complaints show when Cloudflare reports them; many mail services do not report complaints.
 - Two parts of sending from apps are not checked against Cloudflare yet: that a service token in a second non-identity policy (`Courier Crow apps`) is let through, and how large an HTML body `send_email` takes. Both are listed as open questions in the [design](superpowers/specs/2026-11-23-mailbox-design.md).
 - The log of a removed app cannot be read until the app is added back under the same name.
 - Series: there is no bounce or complaint handling from Resend yet. A bounced address keeps getting the next steps, and a spam complaint does not unsubscribe.
