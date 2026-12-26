@@ -207,7 +207,7 @@ test('the version is the build id the deploy command filled in', async () => {
   ])
 })
 
-test('a cross-site request that changes something is refused; reads and the CLI pass', async () => {
+test('a request from another site or subdomain that changes something is refused; reads and the CLI pass', async () => {
   const worker = createWorker(testLayers)
   const answer = async (method: string, site: string | null) => {
     const response = await worker.fetch(
@@ -229,10 +229,14 @@ test('a cross-site request that changes something is refused; reads and the CLI 
   expect([
     await answer('POST', 'cross-site'),
     await answer('DELETE', 'cross-site'),
+    await answer('POST', 'same-site'),
+    await answer('DELETE', 'same-site'),
     await answer('POST', 'same-origin'),
     await answer('POST', null),
     await answer('GET', 'cross-site')
   ]).toEqual([
+    refused,
+    refused,
     refused,
     refused,
     // The sign-in check answers the others.
