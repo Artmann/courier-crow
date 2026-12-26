@@ -1,6 +1,6 @@
 import { Button, cn, Skeleton } from '@couriercrow/ui'
 import { ArrowDownUp, ListFilter, Search, Settings, SquarePen, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 
 import type { AppSummary, MailboxSummary, ThreadSummary } from '../api/types'
@@ -32,6 +32,9 @@ type SidebarProps = {
 }
 
 export const searchInputId = 'search-mail'
+
+// Told apart at a glance, and away from the blue of the unread dot.
+const mailboxHues = [150, 305, 65, 15, 195, 345]
 
 const searchPauseInMilliseconds = 300
 
@@ -388,11 +391,13 @@ function ThreadList({
                   <ThreadRow
                     isOpen={thread.id === openId}
                     mailbox={
-                      showsMailbox
-                        ? hasManyDomains
-                          ? thread.mailbox
-                          : localPart(thread.mailbox)
-                        : null
+                      showsMailbox ? (
+                        <MailboxLabel
+                          index={mailboxes.findIndex(({ address }) => address === thread.mailbox)}
+                          mailbox={thread.mailbox}
+                          name={hasManyDomains ? thread.mailbox : localPart(thread.mailbox)}
+                        />
+                      ) : null
                     }
                     now={now}
                     onPrefetch={prefetch}
@@ -475,6 +480,9 @@ function FilterMenu({
                     : [...state.mailboxes, address]
                 })
               }}
+              onChooseOnly={() => {
+                changeState({ mailboxes: [address] })
+              }}
               type="checkbox"
             />
           ))}
@@ -502,6 +510,53 @@ function LoadingRows() {
   )
 }
 
+// The mailbox a thread came to, with the icon of the website of its domain. A
+// domain without one gets the first letter of the mailbox. Its colour goes by
+// the place of the mailbox in the person's list, so the first six all have
+// their own.
+function MailboxLabel({
+  index,
+  mailbox,
+  name
+}: {
+  index: number
+  mailbox: string
+  name: string
+}) {
+  const [hasIcon, setHasIcon] = useState(true)
+  const domain = mailbox.slice(mailbox.lastIndexOf('@') + 1)
+  const hue = mailboxHues[Math.max(index, 0) % mailboxHues.length]
+
+  return (
+    <span className="flex max-w-36 min-w-0 items-center justify-end gap-1.5 text-xs leading-[1.6] text-muted-foreground">
+      {hasIcon ? (
+        // On white in the dark theme too: many icons are dark and see-through.
+        <img
+          alt=""
+          className="size-3.5 shrink-0 rounded-[3px] object-contain dark:bg-white"
+          onError={() => {
+            setHasIcon(false)
+          }}
+          src={`/api/domains/${encodeURIComponent(domain)}/icon`}
+        />
+      ) : (
+        <span
+          aria-hidden="true"
+          className="flex size-3.5 shrink-0 items-center justify-center rounded-[4px] text-[9px] leading-none font-semibold uppercase"
+          style={{
+            backgroundColor: `light-dark(oklch(0.9 0.07 ${hue}), oklch(0.36 0.08 ${hue}))`,
+            color: `light-dark(oklch(0.4 0.12 ${hue}), oklch(0.9 0.08 ${hue}))`
+          }}
+        >
+          {name.slice(0, 1)}
+        </span>
+      )}
+
+      <span className="truncate">{name}</span>
+    </span>
+  )
+}
+
 function ThreadRow({
   isOpen,
   mailbox,
@@ -511,8 +566,8 @@ function ThreadRow({
   to
 }: {
   isOpen: boolean
-  // The mailbox to name, or null when the list has only one.
-  mailbox: string | null
+  // Names the mailbox, or null when the list has only one.
+  mailbox: ReactNode
   now: Date
   onPrefetch: (id: string) => void
   thread: ThreadSummary
@@ -558,11 +613,7 @@ function ThreadRow({
         {thread.subject === '' ? '(no subject)' : thread.subject}
       </span>
 
-      {mailbox === null ? null : (
-        <span className="max-w-36 truncate text-right text-xs leading-[1.6] text-muted-foreground">
-          {mailbox}
-        </span>
-      )}
+      {mailbox}
     </Link>
   )
 }

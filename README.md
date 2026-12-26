@@ -259,7 +259,7 @@ If you sign in with an email that is not in the config, the app says `<email> is
 
 ### Mailboxes
 
-The sidebar lists the conversations of all your mailboxes together, newest first, and names the mailbox each one came to. Choose one or more mailboxes under Filter to see only theirs. An archived mailbox is marked archived there. The browser tab shows how many conversations are unread.
+The sidebar lists the conversations of all your mailboxes together, newest first, and names the mailbox each one came to, with the icon of its domain's website (the app asks that website for it; without one, the first letter of the mailbox). Choose one or more mailboxes under Filter to see only theirs; Only beside a mailbox chooses that one and none of the others. An archived mailbox is marked archived there. The browser tab shows how many conversations are unread.
 
 On a phone the list fills the screen, and an open conversation takes its place.
 

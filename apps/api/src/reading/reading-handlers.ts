@@ -14,8 +14,10 @@ import { Identity } from '../identity/identity'
 import { requireAccess, requirePerson } from '../identity/require-access'
 import { failureNotice } from '../sending/failure-notice'
 import { RawMailStore } from '../storage/raw-mail-store'
+import { FindSiteIcon } from './site-icon'
 
 const allThreadsPageSize = 200
+const domainNotFound = 'You have no mailbox at this domain.'
 const fileGone = 'This file is no longer available.'
 const messageGone =
   'This message no longer exists. Go back to the mailbox and refresh.'
@@ -48,6 +50,7 @@ export const ReadingHandlers = HttpApiBuilder.group(
   Api,
   'reading',
   Effect.fn(function* (handlers) {
+    const findSiteIcon = yield* FindSiteIcon
     const identity = yield* Identity
     const queries = yield* ReadingQueries
     const store = yield* RawMailStore
@@ -120,6 +123,40 @@ export const ReadingHandlers = HttpApiBuilder.group(
               },
               safeContentType(attachment.value.contentType)
             )
+          })
+        ),
+
+      // Only for the domains of the person's mailboxes, so nobody can make the
+      // app ask any other address. The browser keeps the answer: an icon for a
+      // day, and that there is none for an hour.
+      domainIcon: ({ params }) =>
+        answerFailures(
+          Effect.gen(function* () {
+            const person = yield* requirePerson
+            const mailboxes = yield* queries.mailboxesOf(person.email)
+            const domain = params.domain.toLowerCase()
+
+            if (!mailboxes.some(({ address }) => address.endsWith(`@${domain}`))) {
+              return yield* Effect.fail(new NotFound({ message: domainNotFound }))
+            }
+
+            const icon = yield* Effect.promise(() => findSiteIcon(domain))
+
+            if (icon === null) {
+              return HttpServerResponse.raw(
+                JSON.stringify({ message: `The website of ${domain} has no icon.` }),
+                {
+                  contentType: 'application/json',
+                  headers: { ...safeHeaders, 'cache-control': 'private, max-age=3600' },
+                  status: 404
+                }
+              )
+            }
+
+            return HttpServerResponse.raw(icon.body, {
+              contentType: icon.contentType,
+              headers: { ...safeHeaders, 'cache-control': 'private, max-age=86400' }
+            })
           })
         ),
 

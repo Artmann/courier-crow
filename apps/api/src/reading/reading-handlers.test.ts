@@ -33,6 +33,7 @@ import { seedMail } from '../testing/seed-mail'
 import { makeWebHandler } from '../web-handler'
 import type { ApiServices } from '../web-handler'
 import { contentDisposition } from './reading-handlers'
+import { FindSiteIcon } from './site-icon'
 
 const decodeEmail = Schema.decodeUnknownSync(EmailAddress)
 
@@ -713,6 +714,7 @@ const paths = [
   '/api/threads',
   '/api/threads/any',
   '/api/attachments/any',
+  '/api/domains/acme.dev/icon',
   '/api/messages/any/raw'
 ]
 
@@ -795,6 +797,56 @@ test('a person who lost their access to every mailbox sees an empty list', async
     body: { apps: [], branding: courierCrow, email: 'sam@example.com', mailboxes: [], name: 'Sam' },
     status: 200
   })
+})
+
+test('the icon of a domain is given to a person with a mailbox there, and nothing else is asked', async () => {
+  const { handlerFor } = await setup()
+  const asked: string[] = []
+  const answer = async (icon: string | null, domain: string) => {
+    const handler = handlerFor(chris, (context) =>
+      Context.add(context, FindSiteIcon, async (name) => {
+        asked.push(name)
+
+        return icon === null
+          ? null
+          : { body: new TextEncoder().encode(icon), contentType: 'image/svg+xml' }
+      })
+    )
+    const response = await handler(new Request(`https://mail.acme.dev/api/domains/${domain}/icon`))
+
+    return {
+      body: await response.text(),
+      cacheControl: response.headers.get('cache-control'),
+      contentSecurityPolicy: response.headers.get('content-security-policy'),
+      contentType: response.headers.get('content-type'),
+      status: response.status
+    }
+  }
+
+  expect([
+    await answer('<svg/>', 'ACME.dev'),
+    await answer(null, 'acme.dev'),
+    (await answer('<svg/>', 'elsewhere.example')).status,
+    (await answer('<svg/>', 'dev')).status
+  ]).toEqual([
+    {
+      body: '<svg/>',
+      cacheControl: 'private, max-age=86400',
+      contentSecurityPolicy: 'sandbox',
+      contentType: 'image/svg+xml',
+      status: 200
+    },
+    {
+      body: '{"message":"The website of acme.dev has no icon."}',
+      cacheControl: 'private, max-age=3600',
+      contentSecurityPolicy: 'sandbox',
+      contentType: 'application/json',
+      status: 404
+    },
+    404,
+    404
+  ])
+  expect(asked).toEqual(['acme.dev', 'acme.dev'])
 })
 
 test('an attachment downloads with the stored type and headers that keep it from running', async () => {

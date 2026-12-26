@@ -149,6 +149,15 @@ export class ReadingApi extends HttpApiGroup.make('reading').add(
     )
   }),
 
+  // The icon of the website of a domain the person has a mailbox at.
+  HttpApiEndpoint.get('domainIcon', '/api/domains/:domain/icon', {
+    error: errors,
+    params: { domain: Schema.String },
+    success: Schema.Uint8Array.pipe(
+      HttpApiSchema.asUint8Array({ contentType: 'image/*' })
+    )
+  }),
+
   HttpApiEndpoint.get('rawMessage', '/api/messages/:id/raw', {
     error: errors,
     params: { id: Schema.String },

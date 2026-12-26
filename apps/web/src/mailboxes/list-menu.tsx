@@ -1,3 +1,4 @@
+import { cn } from '@couriercrow/ui'
 import { Check } from 'lucide-react'
 import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useRef } from 'react'
 
@@ -77,18 +78,25 @@ export function ListMenuItem({
   isChecked,
   label,
   onChoose,
+  onChooseOnly,
   type
 }: {
   count?: number | undefined
   isChecked: boolean
   label: string
   onChoose: () => void
+  // Adds Only, which chooses this item and none of the others. It shows on the
+  // lit row, and not on a touch screen, where no row is lit before a tap.
+  onChooseOnly?: () => void
   type: 'checkbox' | 'radio'
 }) {
-  return (
+  const item = (
     <button
       aria-checked={isChecked}
-      className="flex min-h-11 w-full shrink-0 items-center gap-2 rounded-md px-2 text-left outline-none focus:bg-selected md:min-h-7.5"
+      className={cn(
+        'flex min-h-11 w-full shrink-0 items-center gap-2 rounded-md px-2 text-left outline-none focus:bg-selected md:min-h-7.5',
+        onChooseOnly !== undefined && 'pointer-fine:pr-12 group-focus-within/item:bg-selected'
+      )}
       onClick={onChoose}
       // One row is lit at a time, for the mouse and the arrow keys alike.
       onPointerMove={(event) => {
@@ -109,6 +117,29 @@ export function ListMenuItem({
         <span className="text-xs text-muted-foreground tabular-nums">{count}</span>
       )}
     </button>
+  )
+
+  if (onChooseOnly === undefined) {
+    return item
+  }
+
+  return (
+    <div className="group/item relative shrink-0" role="none">
+      {item}
+
+      <button
+        aria-label={`Only ${label}`}
+        className="absolute inset-y-0 right-0 px-2 text-xs text-muted-foreground underline-offset-2 opacity-0 outline-none group-focus-within/item:opacity-100 focus:text-foreground focus:underline pointer-coarse:hidden"
+        onClick={onChooseOnly}
+        onPointerMove={(event) => {
+          event.currentTarget.focus()
+        }}
+        role="menuitem"
+        type="button"
+      >
+        Only
+      </button>
+    </div>
   )
 }
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { cleanup, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useLocation } from 'react-router'
 
@@ -92,6 +92,25 @@ describe('The inbox', () => {
     })
   })
 
+  it('shows the icon of the domain, or the first letter of the mailbox without one', async () => {
+    serve()
+    renderInbox()
+
+    const invoice = await screen.findByRole('link', { name: /Invoice/ })
+    const icon = invoice.querySelector('img')
+
+    expect(icon?.getAttribute('src')).toEqual('/api/domains/acme.dev/icon')
+
+    if (icon !== null) {
+      fireEvent.error(icon)
+    }
+
+    expect({
+      hasIcon: invoice.querySelector('img') !== null,
+      letter: within(invoice).queryByText('b') !== null
+    }).toEqual({ hasIcon: false, letter: true })
+  })
+
   it('filters and sorts from the menus, keeps both in the URL and clears a filter with its chip', async () => {
     const user = userEvent.setup()
 
@@ -122,6 +141,27 @@ describe('The inbox', () => {
     await user.click(screen.getByRole('menuitemradio', { name: /Archived/ }))
 
     expect(rows()).toEqual(['Old news'])
+  })
+
+  it('shows only one mailbox with Only, whichever were chosen before', async () => {
+    const user = userEvent.setup()
+
+    serve()
+    renderInbox('/?from=billing@acme.dev')
+
+    await screen.findByText('Invoice')
+    await user.keyboard('f')
+    await user.click(screen.getByRole('menuitem', { name: 'Only hello@acme.dev' }))
+
+    expect({ location: location(), rows: rows() }).toEqual({
+      location: '/?from=hello@acme.dev',
+      rows: ['Pricing']
+    })
+    expect(
+      screen
+        .getAllByRole('menuitemcheckbox', { name: /acme\.dev/ })
+        .map((item) => item.getAttribute('aria-checked'))
+    ).toEqual(['false', 'true'])
   })
 
   it('archives at once, goes on to the next thread and undoes it', async () => {
