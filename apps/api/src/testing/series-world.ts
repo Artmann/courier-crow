@@ -2,6 +2,7 @@ import { DomainName, EmailAddress } from '@couriercrow/core'
 import { Effect, Layer, Logger, Option, Schema, Scope } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 
+import { DeliveryProblemQueries } from '../database/delivery-problem-queries'
 import { DirectoryRepository } from '../database/directory-repository'
 import { ReadingQueries } from '../database/reading-queries'
 import { SendingQueries } from '../database/sending-queries'
@@ -31,6 +32,7 @@ export const sam: Caller = { _tag: 'Person', email: decodeEmail('sam@example.com
 
 function baseLayer(isKeySet: boolean) {
   return Layer.mergeAll(
+    DeliveryProblemQueries.layer,
     DirectoryRepository.layer,
     OutreachServices,
     RawMailStoreMemory,

@@ -3,6 +3,7 @@ import { EmailAddress, queriesPerInvocation } from '@couriercrow/core'
 import { Effect, Layer, Logger, Option, Schema, Scope } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 
+import { DeliveryProblemQueries } from '../database/delivery-problem-queries'
 import { DirectoryRepository } from '../database/directory-repository'
 import { ReadingQueries } from '../database/reading-queries'
 import { SendingQueries } from '../database/sending-queries'
@@ -48,6 +49,7 @@ function isCaller(value: Caller | Layer.Layer<Identity>): value is Caller {
 }
 
 const baseLayer = Layer.mergeAll(
+  DeliveryProblemQueries.layer,
   DirectoryRepository.layer,
   MailSenderRecording,
   RawMailStoreMemory,

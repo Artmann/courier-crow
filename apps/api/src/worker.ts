@@ -10,6 +10,7 @@ import { Effect, Layer, ManagedRuntime } from 'effect'
 import { appVersionLayer } from './app-version'
 import { brandingLayer } from './branding'
 import { ContactQueries } from './database/contact-queries'
+import { DeliveryProblemQueries } from './database/delivery-problem-queries'
 import { DirectoryRepository } from './database/directory-repository'
 import { ReadingQueries } from './database/reading-queries'
 import { SendingQueries } from './database/sending-queries'
@@ -17,12 +18,15 @@ import { SeriesQueries } from './database/series-queries'
 import { SnippetQueries } from './database/snippet-queries'
 import { ThreadRepository } from './database/thread-repository'
 import { TransactionalQueries } from './database/transactional-queries'
+import { handleDeliveryEvents } from './delivery/handle-delivery-events'
+import type { DeliveryBatch } from './delivery/handle-delivery-events'
 import { somethingWentWrongMessage } from './http-errors'
 import { IdentityAccess } from './identity/access-jwt'
 import { expireTransactionalBodies } from './maintenance/expire-bodies'
 import { expireSeriesBodies } from './maintenance/expire-series-bodies'
 import { finishEnrollments } from './maintenance/finish-enrollments'
 import { finishInterruptedSaves } from './maintenance/finish-interrupted-saves'
+import { sweepDeliveryProblems } from './maintenance/sweep-delivery-problems'
 import { sweepOrphanParties } from './maintenance/sweep-orphan-parties'
 import { sweepSeriesOrphans } from './maintenance/sweep-series-orphans'
 import { sweepAbandonedUploads } from './maintenance/sweep-uploads'
@@ -75,6 +79,7 @@ export type MaintenanceServices =
   | Effect.Services<ReturnType<typeof expireTransactionalBodies>>
   | Effect.Services<ReturnType<typeof finishInterruptedSaves>>
   | Effect.Services<ReturnType<typeof sweepAbandonedUploads>>
+  | Effect.Services<ReturnType<typeof sweepDeliveryProblems>>
   | Effect.Services<ReturnType<typeof sweepOrphanParties>>
 
 // What the run every 5 minutes needs.
@@ -82,7 +87,7 @@ export type SeriesRunServices = Effect.Services<ReturnType<typeof sendDueSteps>>
 
 // What the Worker is made of. Tests pass their own.
 export interface WorkerLayers {
-  mail: (environment: Environment) => Layer.Layer<MailServices, unknown>
+  mail: (environment: Environment) => Layer.Layer<DeliveryProblemQueries | MailServices, unknown>
   maintenance: (
     environment: Environment
   ) => Layer.Layer<MaintenanceServices, unknown>
@@ -134,6 +139,7 @@ function databaseLayer(environment: Environment) {
 export const productionLayers: WorkerLayers = {
   mail: (environment) =>
     Layer.mergeAll(
+      DeliveryProblemQueries.layer,
       DirectoryRepository.layer,
       RawMailStoreR2(environment.MAIL_STORE),
       SeriesQueries.layer,
@@ -143,6 +149,7 @@ export const productionLayers: WorkerLayers = {
   maintenance: (environment) =>
     Layer.mergeAll(
       ContactQueries.layer,
+      DeliveryProblemQueries.layer,
       RawMailStoreR2(environment.MAIL_STORE),
       SendingQueries.layer,
       SeriesQueries.layer,
@@ -276,7 +283,10 @@ async function runJobs(
 // the identity layer and has to survive between requests. A build that fails
 // is forgotten, so the next request tries again.
 export function createWorker(layers: WorkerLayers) {
-  type MailRuntime = ManagedRuntime.ManagedRuntime<MailServices, unknown>
+  type MailRuntime = ManagedRuntime.ManagedRuntime<
+    DeliveryProblemQueries | MailServices,
+    unknown
+  >
 
   let mailRuntime: Promise<MailRuntime> | undefined
   let webHandler: ReturnType<typeof makeWebHandler> | undefined
@@ -362,6 +372,13 @@ export function createWorker(layers: WorkerLayers) {
         runtime,
         trustedAuthenticationHost: host === '' ? null : host
       })
+    },
+
+    // Cloudflare's delivery events, from the queue deploy connects. When the
+    // services cannot be built this fails, and Cloudflare sends the batch
+    // again.
+    async queue(batch: DeliveryBatch, environment: Environment): Promise<void> {
+      await handleDeliveryEvents(batch, await useMailRuntime(environment))
     },
 
     // The Cron Triggers in wrangler.jsonc: every 5 minutes the due series
@@ -468,6 +485,14 @@ export function createWorker(layers: WorkerLayers) {
             console.log(
               `Finished the saves of ${finished.finishedSaves} messages that stopped halfway. ${finished.failedSaves} failed and are tried again tomorrow.`
             )
+          }
+        },
+        {
+          name: 'remove delivery problems without a message',
+          run: async () => {
+            const swept = await runtime.runPromise(sweepDeliveryProblems())
+
+            console.log(`Removed ${swept.removedProblems} delivery problems without a message.`)
           }
         }
       ])

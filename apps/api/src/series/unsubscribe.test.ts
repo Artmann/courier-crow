@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { Effect, Layer, ManagedRuntime, Scope } from 'effect'
 import { SqlClient } from 'effect/sql/SqlClient'
 
+import { DeliveryProblemQueries } from '../database/delivery-problem-queries'
 import { DirectoryRepository } from '../database/directory-repository'
 import { ReadingQueries } from '../database/reading-queries'
 import { SendingQueries } from '../database/sending-queries'
@@ -59,6 +60,7 @@ async function setup() {
   const services = seed.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
+        DeliveryProblemQueries.layer,
         DirectoryRepository.layer,
         RawMailStoreMemory,
         SeriesQueries.layer,
@@ -79,6 +81,7 @@ async function setup() {
     })
   )
   const webLayer = Layer.mergeAll(
+    DeliveryProblemQueries.layer,
     DirectoryRepository.layer,
     MailSenderRecording,
     OutreachServices,
