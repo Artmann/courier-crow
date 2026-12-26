@@ -6,6 +6,7 @@ import { AdministrationHandlers } from './administration/administration-handlers
 import { Api } from './api'
 import { ContactsHandlers } from './contacts/contacts-handlers'
 import { ContactQueries } from './database/contact-queries'
+import type { DeliveryProblemQueries } from './database/delivery-problem-queries'
 import { DirectoryRepository } from './database/directory-repository'
 import { ReadingQueries } from './database/reading-queries'
 import { SendingQueries } from './database/sending-queries'
@@ -28,6 +29,7 @@ import { TransactionalHandlers } from './transactional/transactional-handlers'
 // What the handlers of every group read from.
 export type ApiServices =
   | ContactQueries
+  | DeliveryProblemQueries
   | DirectoryRepository
   | Identity
   | MailSender

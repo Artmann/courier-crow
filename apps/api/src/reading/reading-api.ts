@@ -1,6 +1,7 @@
 import { Schema } from 'effect'
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from 'effect/http-api'
 
+import { DeliveryProblem } from '../delivery/delivery-problem'
 import {
   Forbidden,
   NotFound,
@@ -31,6 +32,8 @@ const Message = Schema.Struct({
   automatic: Schema.NullOr(Schema.Literals(['list', 'reply'])),
   cc: Schema.Array(Schema.String),
   createdAt: Schema.String,
+  // Recipients who did not get a sent message, or marked it as spam.
+  deliveryProblems: Schema.Array(DeliveryProblem),
   failureReason: Schema.NullOr(Schema.String),
   from: Schema.Struct({
     address: Schema.String,

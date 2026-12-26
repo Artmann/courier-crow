@@ -1,6 +1,7 @@
 import { Schema } from 'effect'
 import { HttpApiEndpoint, HttpApiGroup } from 'effect/http-api'
 
+import { DeliveryProblemKind } from '../delivery/delivery-problem'
 import {
   Forbidden,
   NotFound,
@@ -18,6 +19,7 @@ export const AppSummary = Schema.Struct({
 
 const LogEntry = Schema.Struct({
   createdAt: Schema.String,
+  deliveryProblemKind: Schema.NullOr(DeliveryProblemKind),
   id: Schema.String,
   isOutcomeUncertain: Schema.Boolean,
   state: Schema.Literals(['failed', 'queued', 'sent']),

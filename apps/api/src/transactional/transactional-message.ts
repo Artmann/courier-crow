@@ -2,6 +2,7 @@ import { stuckAfterMilliseconds } from '@couriercrow/core'
 import type { EmailAddress } from '@couriercrow/core'
 import { Effect } from 'effect'
 
+import type { DeliveryProblem } from '../database/delivery-problem-queries'
 import type { TransactionalRow } from '../database/transactional-queries'
 import { failureNotice } from '../sending/failure-notice'
 import { RawMailStore } from '../storage/raw-mail-store'
@@ -142,9 +143,14 @@ export function toSendResult(row: TransactionalRow) {
   }
 }
 
-export function toMessageResponse(row: TransactionalRow) {
+export function toMessageResponse(
+  row: TransactionalRow,
+  // By provider message id.
+  deliveryProblems: ReadonlyMap<string, readonly DeliveryProblem[]>
+) {
   return {
     createdAt: row.createdAt,
+    deliveryProblems: deliveryProblems.get(row.providerMessageId ?? '') ?? [],
     failureReason: row.failureReason,
     from: row.from,
     id: row.id,

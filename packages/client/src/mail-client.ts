@@ -69,8 +69,23 @@ export type SendResult =
       state: 'failed'
     }
 
+// blocked: Cloudflare did not send to the address, because of earlier
+// problems. complained: the recipient marked the mail as spam.
+export interface DeliveryProblem {
+  // What the recipient's server answered.
+  detail: string | null
+  // Trying again cannot help.
+  isPermanent: boolean
+  kind: 'blocked' | 'bounced' | 'complained' | 'failed'
+  occurredAt: string
+  recipient: string
+}
+
 export interface StoredMessage {
   createdAt: string
+  // Why the recipient did not get the mail after it was sent. Absent when the
+  // deployed app is older than this client.
+  deliveryProblems?: readonly DeliveryProblem[]
   failureReason: string | null
   from: string
   id: string

@@ -1,6 +1,7 @@
 import { Schema } from 'effect'
 import { HttpApiEndpoint, HttpApiGroup } from 'effect/http-api'
 
+import { DeliveryProblem } from '../delivery/delivery-problem'
 import {
   Conflict,
   Forbidden,
@@ -37,6 +38,9 @@ export const SendResult = Schema.Struct({
 // than 5 minutes shows as failed and uncertain: its send never finished.
 export const TransactionalMessage = Schema.Struct({
   createdAt: Schema.String,
+  // Why the recipient did not get a sent message, or that they marked it as
+  // spam. Empty when nothing is known.
+  deliveryProblems: Schema.Array(DeliveryProblem),
   failureReason: Schema.NullOr(Schema.String),
   from: Schema.String,
   id: Schema.String,

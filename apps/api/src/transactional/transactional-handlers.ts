@@ -7,6 +7,7 @@ import { Clock, Effect, Option, Schema } from 'effect'
 import { HttpApiBuilder } from 'effect/http-api'
 
 import { Api } from '../api'
+import { DeliveryProblemQueries, providerIdsOf } from '../database/delivery-problem-queries'
 import { TransactionalQueries } from '../database/transactional-queries'
 import type {
   SendingAppRow,
@@ -178,6 +179,7 @@ export const TransactionalHandlers = HttpApiBuilder.group(
   Effect.fn(function* (handlers) {
     const identity = yield* Identity
     const mailSender = yield* MailSender
+    const problems = yield* DeliveryProblemQueries
     const queries = yield* TransactionalQueries
     const store = yield* RawMailStore
 
@@ -344,7 +346,10 @@ export const TransactionalHandlers = HttpApiBuilder.group(
               return yield* Effect.fail(new NotFound({ message: messageGone }))
             }
 
-            return toMessageResponse(readRow(found.value, yield* now()))
+            return toMessageResponse(
+              readRow(found.value, yield* now()),
+              yield* problems.findByProviderIds(providerIdsOf([found.value]))
+            )
           })
         ),
 
