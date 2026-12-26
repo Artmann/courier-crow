@@ -27,7 +27,7 @@ type MessageCardProps = {
   onToggle: () => void
 }
 
-export type CheckResult = 'Failed' | 'Not checked' | 'Passed'
+type CheckResult = 'Failed' | 'Not checked' | 'Passed'
 
 const failedResults = new Set(['fail', 'permerror', 'softfail', 'temperror'])
 
@@ -171,7 +171,7 @@ export function MessageCard({
   )
 }
 
-export function authenticationResult(value: string | null | undefined): CheckResult {
+function authenticationResult(value: string | null | undefined): CheckResult {
   if (value === null || value === undefined) {
     return 'Not checked'
   }

@@ -21,7 +21,6 @@ describe('ThreadPanel', () => {
           messages: [
             message({ attachments: [file('a1', 'first.pdf')], id: 'm1' }),
             message({
-              authentication: { dkim: 'pass', dmarc: null, spf: 'fail' },
               cc: ['kim@lee.co'],
               from: { address: 'kim@lee.co', name: 'Kim Lee' },
               id: 'm2'
@@ -42,18 +41,13 @@ describe('ThreadPanel', () => {
 
     expect(panel.getByText('Received').nextElementSibling?.textContent).toContain('2020')
     expect(panel.getByText('Kim Lee')).not.toBeNull()
-    expect(panel.getAllByRole('definition').slice(-3).map((row) => row.textContent)).toEqual([
-      'Failed',
-      'Passed',
-      'Not checked'
-    ])
     expect(panel.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
       '/api/attachments/a1',
       '/api/attachments/a2'
     ])
   })
 
-  it('leaves out checks and attachments when only sent mail exists', () => {
+  it('says when mail was sent, and leaves out attachments when there are none', () => {
     render(<ThreadPanel thread={thread({ messages: [message({ state: 'sent' })] })} />)
 
     expect(screen.getAllByRole('heading').map((heading) => heading.textContent)).toEqual([

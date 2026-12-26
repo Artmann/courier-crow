@@ -348,7 +348,7 @@ function ThreadContent({
         )}
       </div>
 
-      <div className="flex min-h-0 flex-1 gap-8 overflow-y-auto px-4 pt-4 pb-10 [scrollbar-width:thin] md:px-6 md:pt-5 md:pb-14">
+      <div className="flex min-h-0 flex-1 gap-10 overflow-y-auto px-4 pt-4 pb-10 [scrollbar-width:thin] md:px-6 md:pt-5 md:pb-14">
         <div className="max-w-240 min-w-0 flex-1">
           {thread.isPending ? <LoadingThread /> : null}
 

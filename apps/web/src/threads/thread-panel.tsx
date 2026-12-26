@@ -1,16 +1,8 @@
-import { Check, Minus, X } from 'lucide-react'
 import { Fragment, type ReactNode } from 'react'
 
-import type { Message, Thread } from '../api/types'
+import type { Thread } from '../api/types'
 import { AttachmentList } from './attachment-list'
-import {
-  authenticationResult,
-  type CheckResult,
-  fullTime,
-  hasOwnReplyTo
-} from './message-card'
-
-const checkIcons = { Failed: X, 'Not checked': Minus, Passed: Check }
+import { fullTime, hasOwnReplyTo } from './message-card'
 
 // What is known about the conversation, beside it on a wide screen. It is
 // about the newest mail that came in, or the newest one sent when none did.
@@ -28,13 +20,13 @@ export function ThreadPanel({ thread }: { thread: Thread }) {
   return (
     <aside
       aria-label="Conversation details"
-      className="sticky top-0 hidden max-h-[calc(100dvh-6.5rem)] w-60 shrink-0 flex-col gap-6 self-start overflow-y-auto pt-1 [scrollbar-width:thin] min-[1320px]:flex"
+      className="sticky top-0 hidden max-h-[calc(100dvh-6.5rem)] w-72 shrink-0 flex-col gap-10 self-start overflow-y-auto pt-1 [scrollbar-width:thin] min-[1400px]:flex"
     >
       <Section title="Details">
-        <dl className="flex flex-col gap-2">
+        <dl className="flex flex-col gap-4">
           <Row label="From">
             {message.from.name === null ? null : (
-              <span className="block">{message.from.name}</span>
+              <span className="mb-0.5 block">{message.from.name}</span>
             )}
 
             <span className={message.from.name === null ? undefined : 'text-muted-foreground'}>
@@ -64,8 +56,6 @@ export function ThreadPanel({ thread }: { thread: Thread }) {
         </dl>
       </Section>
 
-      {message.state === 'received' ? <SenderChecks message={message} /> : null}
-
       {attachments.length > 0 ? (
         <Section title="Attachments">
           <AttachmentList attachments={attachments} />
@@ -91,60 +81,20 @@ function Addresses({ values }: { values: string[] }) {
   })
 }
 
-function CheckValue({ result }: { result: CheckResult }) {
-  const Icon = checkIcons[result]
-
-  return (
-    <span className="flex items-center gap-1.5">
-      <Icon
-        aria-hidden="true"
-        className={
-          result === 'Passed'
-            ? 'size-3.5 text-green-700 dark:text-green-400'
-            : result === 'Failed'
-              ? 'size-3.5 text-red-700 dark:text-red-300'
-              : 'size-3.5 text-muted-foreground'
-        }
-      />
-      {result}
-    </span>
-  )
-}
-
 function Row({ children, label }: { children: ReactNode; label: string }) {
   return (
-    <div className="flex gap-2">
-      <dt className="w-14 shrink-0 text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 flex-1 wrap-anywhere">{children}</dd>
+    <div className="flex gap-4">
+      <dt className="w-16 shrink-0 text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 flex-1 text-balance wrap-anywhere">{children}</dd>
     </div>
   )
 }
 
 function Section({ children, title }: { children: ReactNode; title: string }) {
   return (
-    <section className="flex flex-col gap-2.5">
+    <section className="flex flex-col gap-4">
       <h2 className="font-medium text-muted-foreground">{title}</h2>
       {children}
     </section>
-  )
-}
-
-function SenderChecks({ message }: { message: Message }) {
-  const { authentication } = message
-
-  return (
-    <Section title="Sender checks">
-      <dl className="flex flex-col gap-2">
-        <Row label="SPF">
-          <CheckValue result={authenticationResult(authentication?.spf)} />
-        </Row>
-        <Row label="DKIM">
-          <CheckValue result={authenticationResult(authentication?.dkim)} />
-        </Row>
-        <Row label="DMARC">
-          <CheckValue result={authenticationResult(authentication?.dmarc)} />
-        </Row>
-      </dl>
-    </Section>
   )
 }
