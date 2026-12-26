@@ -49,7 +49,14 @@ What you type is saved as a draft as you go. Drafts are shared: everyone in the 
 
 ## What Sent means
 
-After Send, the app says `Sent. Cloudflare accepted it for delivery. If it bounces, the bounce is not shown here.` A sent message carries a Sent label. It means Cloudflare took the message; it does not mean it arrived. Bounces go to Cloudflare, not to the mailbox.
+After Send, the app says `Sent. Cloudflare accepted it for delivery. If it bounces, this conversation becomes unread and says so.` A sent message carries a Sent label. It means Cloudflare took the message; it does not mean it arrived.
+
+When Cloudflare reports a problem later, the label changes and a notice on the message names each recipient it is about, with what their server answered:
+
+- **Not delivered**: at least one recipient did not get the message. Their server refused it, or Cloudflare blocks mail to them because earlier mail bounced or was marked as spam.
+- **Marked as spam**: the message arrived, and a recipient marked it as spam. Cloudflare then blocks mail to that address.
+
+The conversation becomes unread and leaves the archive, so it shows up where you look. Mail sent before this was set up shows nothing. After you add a domain, it takes about 10 minutes before its problems are reported.
 
 ## Failed and uncertain sends
 
