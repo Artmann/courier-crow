@@ -222,6 +222,17 @@ export interface MxRecord {
   priority: number
 }
 
+export interface DeliveryQueue {
+  id: string
+  // Who reads the queue: nobody, the Courier Crow Worker or something else.
+  reader: 'none' | 'other' | 'ours'
+}
+
+export interface DeliverySubscription {
+  domain: string
+  id: string
+}
+
 export interface CloudflareShape {
   // What an Access application covers, as Cloudflare reads it back: its
   // domain, and its destinations and self-hosted domains when it has those
@@ -245,6 +256,8 @@ export interface CloudflareShape {
   // Whether the account is on Workers Paid. Fails forbidden when the token
   // may not read the account's subscriptions (that needs Billing Read).
   accountPlan: () => Effect.Effect<AccountPlan, CloudflareError>
+  // Makes the Worker read the queue. A queue has one reader.
+  connectDeliveryQueue: (queue: string) => Effect.Effect<void, CloudflareError>
   createAccessApplication: (
     hostname: string
   ) => Effect.Effect<AccessApplication, CloudflareError>
@@ -254,6 +267,8 @@ export interface CloudflareShape {
   ) => Effect.Effect<void, CloudflareError>
   createBucket: (name: string) => Effect.Effect<void, CloudflareError>
   createDatabase: (name: string) => Effect.Effect<string, CloudflareError>
+  // The id of the new queue.
+  createQueue: (name: string) => Effect.Effect<string, CloudflareError>
   createServiceToken: (
     name: string
   ) => Effect.Effect<ServiceToken, CloudflareError>
@@ -270,6 +285,9 @@ export interface CloudflareShape {
     application: string,
     policy: string
   ) => Effect.Effect<void, CloudflareError>
+  deleteDeliverySubscription: (
+    subscription: string
+  ) => Effect.Effect<void, CloudflareError>
   // A record or rule that is gone already is not an error: notFound.
   deleteDnsRecord: (
     zone: Zone,
@@ -280,6 +298,10 @@ export interface CloudflareShape {
     rule: string
   ) => Effect.Effect<void, CloudflareError>
   deleteServiceToken: (token: string) => Effect.Effect<void, CloudflareError>
+  // Only the subscriptions that send to this queue.
+  deliverySubscriptions: (
+    queue: string
+  ) => Effect.Effect<readonly DeliverySubscription[], CloudflareError>
   disableCatchAll: (zone: Zone) => Effect.Effect<void, CloudflareError>
   domainSetup: (
     domain: DomainName
@@ -293,6 +315,9 @@ export interface CloudflareShape {
   findDatabase: (
     name: string
   ) => Effect.Effect<Option.Option<string>, CloudflareError>
+  findQueue: (
+    name: string
+  ) => Effect.Effect<Option.Option<DeliveryQueue>, CloudflareError>
   // MX records at the apex that Cloudflare Email Routing does not own.
   foreignMxRecords: (
     zone: Zone
@@ -325,6 +350,11 @@ export interface CloudflareShape {
     CloudflareError
   >
   setCatchAll: (zone: Zone) => Effect.Effect<void, CloudflareError>
+  // Sends the delivery problems of a domain to the queue.
+  subscribeDelivery: (
+    zone: Zone,
+    queue: string
+  ) => Effect.Effect<void, CloudflareError>
   // Reads the application and sends it back with only the session cookie
   // set to SameSite=Lax, so settings changed by hand stay.
   updateAccessApplication: (

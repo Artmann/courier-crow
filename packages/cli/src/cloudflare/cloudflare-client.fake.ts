@@ -19,6 +19,8 @@ import type {
   AccessPolicy,
   AccessRule,
   AccountPlan,
+  DeliveryQueue,
+  DeliverySubscription,
   ServiceTokenSummary
 } from './cloudflare-client'
 import type { DomainSetup } from './cloudflare-state'
@@ -59,6 +61,12 @@ export interface CloudflareFakeOptions {
   databases?: readonly string[]
   // A policy "Courier Crow deploy" that lets this token id through.
   deployPolicyTokenId?: string
+  // The queue for delivery problems. connected when not given. foreign:
+  // another program reads it. unread: nothing does.
+  deliveryQueue?: 'connected' | 'foreign' | 'missing' | 'unread'
+  // The subscriptions that exist. When not given, a connected queue has one
+  // for every domain and any other queue has none.
+  deliverySubscriptions?: readonly DeliverySubscription[]
   domains?: Readonly<Record<string, Partial<Omit<DomainSetup, 'domain'>>>>
   // Fails every call.
   failure?: CloudflareError
@@ -235,6 +243,17 @@ export function CloudflareFake(
       ? policies.filter((policy) => policy.applicationId === application)
       : policies.filter((policy) => policy.applicationId === undefined)
   const domains = new Map<string, FakeDomain>()
+  const deliveryQueue = options.deliveryQueue ?? 'connected'
+  const isEveryDomainSubscribed =
+    deliveryQueue === 'connected' && options.deliverySubscriptions === undefined
+  let subscriptions = [...(options.deliverySubscriptions ?? [])]
+  let queue: DeliveryQueue | undefined =
+    deliveryQueue === 'missing'
+      ? undefined
+      : {
+          id: 'queue-courier-crow',
+          reader: ({ connected: 'ours', foreign: 'other', unread: 'none' } as const)[deliveryQueue]
+        }
   const callCounts = new Map<string, number>()
   let counter = 0
 
@@ -415,6 +434,11 @@ export function CloudflareFake(
 
       accountPlan: () => call('accountPlan', '', () => options.accountPlan ?? 'paid'),
 
+      connectDeliveryQueue: (id) =>
+        call('connectDeliveryQueue', id, () => {
+          queue = { id, reader: 'ours' }
+        }),
+
       createAccessApplication: (hostname) =>
         call('createAccessApplication', hostname, () => {
           const created = {
@@ -453,6 +477,13 @@ export function CloudflareFake(
           databases.set(name, id)
 
           return id
+        }),
+
+      createQueue: (name) =>
+        call('createQueue', name, () => {
+          queue = { id: `queue-${name}`, reader: 'none' }
+
+          return queue.id
         }),
 
       createServiceToken: (name) =>
@@ -509,6 +540,15 @@ export function CloudflareFake(
           policies.splice(index, 1)
         }),
 
+      deleteDeliverySubscription: (subscription) =>
+        call('deleteDeliverySubscription', subscription, () => {
+          if (!subscriptions.some((candidate) => candidate.id === subscription)) {
+            return gone()
+          }
+
+          subscriptions = subscriptions.filter((candidate) => candidate.id !== subscription)
+        }),
+
       deleteDnsRecord: (zone, record) =>
         call('deleteDnsRecord', `${zone.domain} ${record}`, () => {
           const state = domainState(zone.domain)
@@ -539,6 +579,13 @@ export function CloudflareFake(
         call('deleteServiceToken', token, () => {
           tokens.delete(token)
         }),
+
+      deliverySubscriptions: (id) =>
+        call('deliverySubscriptions', id, () =>
+          isEveryDomainSubscribed
+            ? [...domains.keys()].map((domain) => ({ domain, id: `subscription-${domain}` }))
+            : [...subscriptions]
+        ),
 
       disableCatchAll: (zone) =>
         call('disableCatchAll', zone.domain, () => {
@@ -580,6 +627,8 @@ export function CloudflareFake(
         call('findDatabase', name, () =>
           Option.fromNullishOr(databases.get(name))
         ),
+
+      findQueue: (name) => call('findQueue', name, () => Option.fromNullishOr(queue)),
 
       foreignMxRecords: (zone) =>
         call('foreignMxRecords', zone.domain, () =>
@@ -648,6 +697,11 @@ export function CloudflareFake(
       setCatchAll: (zone) =>
         call('setCatchAll', zone.domain, () => {
           domainState(zone.domain).catchAllPointsToWorker = true
+        }),
+
+      subscribeDelivery: (zone, id) =>
+        call('subscribeDelivery', `${zone.domain} ${id}`, () => {
+          subscriptions.push({ domain: zone.domain, id: `subscription-${zone.domain}` })
         }),
 
       // Stores what the update sends, as Cloudflare would. Policies sent as

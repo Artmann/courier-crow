@@ -88,6 +88,7 @@ test('probes each area with one read', async () => {
       'GET /accounts/acct/access/identity_providers': ok([]),
       'GET /accounts/acct/access/service_tokens': ok([]),
       'GET /accounts/acct/d1/database': ok([]),
+      'GET /accounts/acct/queues': ok([]),
       'GET /accounts/acct/r2/buckets': ok({ buckets: [] }),
       'GET /accounts/acct/workers/scripts': ok([]),
       'GET /zones/zone-1/dns_records': ok([]),
@@ -104,7 +105,8 @@ test('probes each area with one read', async () => {
     'dns',
     'emailRouting',
     'emailSending',
-    'zoneSettings'
+    'zoneSettings',
+    'queues'
   ] as const
 
   // Email Routing and sending answer 404 on a zone that never used them:
@@ -122,7 +124,8 @@ test('probes each area with one read', async () => {
     'GET /zones/zone-1/dns_records?per_page=1',
     'GET /zones/zone-1/email/routing/rules?per_page=1',
     'GET /zones/zone-1/email/sending/subdomains',
-    'GET /zones/zone-1/email/routing'
+    'GET /zones/zone-1/email/routing',
+    'GET /accounts/acct/queues?per_page=1'
   ])
 })
 

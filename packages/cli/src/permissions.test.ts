@@ -20,8 +20,8 @@ test('the token steps give the link, name what it cannot carry, and still list e
   expect(tokenSteps).toEqual([
     'Create a Cloudflare API token with this link:',
     tokenTemplateUrl,
-    'The link preselects seven permissions. Add these two by hand before creating the token: Email Routing Rules (Edit), Email Sending (Edit).',
-    'The token needs all nine:',
+    'The link preselects seven permissions. Add these three by hand before creating the token: Email Routing Rules (Edit), Email Sending (Edit), Queues (Edit).',
+    'The token needs all ten:',
     ...requiredPermissions.map((permission) => `- ${permission}`),
     'Include your account under Account Resources, and the zones of your domains and of the app hostname (or all zones) under Zone Resources.'
   ])

@@ -46,12 +46,12 @@ Cloudflare Zero Trust handles sign-in to your inbox. You set it up once:
 
 The token lets the command line set things up in your account. [Open the token form with most permissions filled in](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_r2%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22teams%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_routes%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22zone_settings%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=%2A&zoneId=all&name=courier-crow).
 
-The link preselects seven permissions. Add these two by hand before creating the token: Email Routing Rules (Edit), Email Sending (Edit).
+The link preselects seven permissions. Add these three by hand before creating the token: Email Routing Rules (Edit), Email Sending (Edit), Queues (Edit).
 
 Under **Account Resources**, include your account. Under **Zone Resources**, include your domains. Then create the token and copy it: Cloudflare shows it only once. Copy your account id too, from the overview page of your domain, under API.
 
 <details>
-<summary>All nine permissions, to check the form against</summary>
+<summary>All ten permissions, to check the form against</summary>
 
 Each one must be Edit, not Read.
 
@@ -60,6 +60,7 @@ Each one must be Edit, not Read.
 - `Account > Workers Scripts > Edit`
 - `Account > Zero Trust > Edit`
 - `Account > Email Sending > Edit`
+- `Account > Queues > Edit`
 - `Zone > Workers Routes > Edit`
 - `Zone > DNS > Edit`
 - `Zone > Email Routing Rules > Edit`
