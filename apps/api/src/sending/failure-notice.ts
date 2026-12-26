@@ -1,4 +1,4 @@
-import { dailyLimitReason, rateLimitReason } from './mail-sender'
+import { blockedAddressReason, dailyLimitReason, rateLimitReason } from './mail-sender'
 
 export const dailyLimitMessage =
   "Cloudflare's daily sending limit for this account is reached. The message is saved under Failed. Retry tomorrow, or ask Cloudflare to raise the limit."
@@ -21,6 +21,8 @@ type SentBy = 'app' | 'person'
 
 const advice = {
   app: {
+    blocked:
+      'Check the address. Sending again with the same idempotencyKey works only after the block ends.',
     dailyLimit:
       "Cloudflare's daily sending limit for this account is reached. Send it again tomorrow with the same idempotencyKey, or ask Cloudflare to raise the limit.",
     rateLimit:
@@ -29,6 +31,7 @@ const advice = {
     uncertain: 'Check with the recipient before sending it again with allowDuplicate.'
   },
   person: {
+    blocked: 'Check the address. Retry works only after the block ends.',
     dailyLimit: dailyLimitMessage,
     rateLimit: rateLimitMessage,
     refused: 'It is saved under Failed. Open it and choose Retry.',
@@ -64,6 +67,17 @@ export function failureNotice(
   }
 
   const reason = message.failureReason ?? 'the reason is unknown'
+
+  // Cloudflare refuses the whole send when one of the recipients is blocked,
+  // and does not say which one.
+  if (reason === blockedAddressReason) {
+    const everyone =
+      message.to.length + message.cc.length > 1
+        ? ' One blocked address stops the message for everyone.'
+        : ''
+
+    return `The message to ${recipientLabel(message)} was not sent.${everyone} Cloudflare blocks an address for a while after mail to it bounced or was marked as spam. ${texts.blocked}`
+  }
 
   if (reason === dailyLimitReason) {
     return texts.dailyLimit

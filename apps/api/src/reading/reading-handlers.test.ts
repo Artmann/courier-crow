@@ -389,7 +389,25 @@ test('a thread is returned with its messages', async () => {
 
 test('a failed message in a thread carries the same notice as the send answer', async () => {
   const { hello, json, run } = await setup()
-  const cases = [
+  const cases: {
+    isUncertain: boolean
+    notice: string
+    reason: string
+    to?: string[]
+  }[] = [
+    {
+      isUncertain: false,
+      notice:
+        'The message to sam@lee.co was not sent. Cloudflare blocks an address for a while after mail to it bounced or was marked as spam. Check the address. Retry works only after the block ends.',
+      reason: 'an address is blocked by Cloudflare'
+    },
+    {
+      isUncertain: false,
+      notice:
+        'The message to sam@lee.co and 1 more was not sent. One blocked address stops the message for everyone. Cloudflare blocks an address for a while after mail to it bounced or was marked as spam. Check the address. Retry works only after the block ends.',
+      reason: 'an address is blocked by Cloudflare',
+      to: ['sam@lee.co', 'kim@lee.co']
+    },
     {
       isUncertain: false,
       notice:
@@ -416,7 +434,7 @@ test('a failed message in a thread carries the same notice as the send answer', 
     }
   ]
 
-  for (const [index, { isUncertain, reason }] of cases.entries()) {
+  for (const [index, { isUncertain, reason, to }] of cases.entries()) {
     await run(
       Effect.gen(function* () {
         yield* (yield* ThreadRepository).saveMessage(
@@ -430,7 +448,7 @@ test('a failed message in a thread carries the same notice as the send answer', 
             subject: 'Re: Your receipt',
             text: 'Hi',
             threadId: hello.threadId,
-            to: [decodeEmail('sam@lee.co')]
+            to: (to ?? ['sam@lee.co']).map((address) => decodeEmail(address))
           },
           {
             attachments: [],

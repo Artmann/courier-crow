@@ -360,6 +360,16 @@ test('a definite failure says why, and the same key sends it again', async () =>
   expect((await rows()).map((row) => row.state)).toEqual(['sent'])
 })
 
+test('a blocked address gets its own notice', async () => {
+  const { failWith, send } = await setup()
+
+  await failWith('an address is blocked by Cloudflare')
+
+  expect((await send(welcome)).body.notice).toEqual(
+    'The message to kim@example.com was not sent. Cloudflare blocks an address for a while after mail to it bounced or was marked as spam. Check the address. Sending again with the same idempotencyKey works only after the block ends.'
+  )
+})
+
 test('the daily limit and the rate limit get their own notices', async () => {
   const { failWith, send } = await setup()
 

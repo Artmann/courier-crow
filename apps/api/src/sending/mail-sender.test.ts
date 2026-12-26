@@ -212,6 +212,14 @@ test('a daily quota error and a rate limit error are definite failures with thei
   })
 })
 
+test('a blocked recipient is a definite failure with its own reason', async () => {
+  expect<unknown>(
+    await sendWith(failing('E_RECIPIENT_SUPPRESSED', 'suppressed'))
+  ).toEqual({
+    failure: new SendFailed({ reason: 'an address is blocked by Cloudflare' })
+  })
+})
+
 test('an error with a known rejection code is a definite failure with the reason the service gave', async () => {
   expect<unknown>(
     await sendWith(failing('E_RECIPIENT_NOT_ALLOWED', 'recipient not allowed'))

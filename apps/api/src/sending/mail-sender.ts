@@ -42,6 +42,7 @@ export class SendUncertain extends Schema.TaggedError<SendUncertain>()(
 
 // The reasons a provider's quota and rate limit errors are turned into. The
 // handler recognises them and answers with their messages.
+export const blockedAddressReason = 'an address is blocked by Cloudflare'
 export const dailyLimitReason = 'daily sending limit reached'
 export const rateLimitReason = 'sending rate limit reached'
 
@@ -169,7 +170,6 @@ const refusalCodes = new Set([
   'E_HEADERS_TOO_MANY',
   'E_RECIPIENT_NOT_ALLOWED',
   'E_RECIPIENT_PLAN_RESTRICTED',
-  'E_RECIPIENT_SUPPRESSED',
   'E_SENDER_DOMAIN_NOT_AVAILABLE',
   'E_SENDER_DOMAIN_NOT_CONFIGURED',
   'E_SENDER_NOT_VERIFIED',
@@ -187,6 +187,10 @@ function classify(error: unknown): SendFailed | SendUncertain {
 
   if (code === 'E_RATE_LIMIT_EXCEEDED') {
     return new SendFailed({ reason: rateLimitReason })
+  }
+
+  if (code === 'E_RECIPIENT_SUPPRESSED') {
+    return new SendFailed({ reason: blockedAddressReason })
   }
 
   return code !== null && refusalCodes.has(code)
