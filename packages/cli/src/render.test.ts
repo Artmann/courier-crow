@@ -467,3 +467,51 @@ test('notes an app whose domain has no sending yet, and an app that needs new cr
     ].join('\n')
   )
 })
+
+test('renders the changes for delivery problems', () => {
+  const plan: DeployPlan = {
+    app: 'unchanged',
+    appsWithoutCredentials: [],
+    cloudflare: [
+      { _tag: 'ConnectDeliveryQueue' },
+      { _tag: 'SubscribeDelivery', domain },
+      { _tag: 'UnsubscribeDelivery', domain: 'old.dev', subscriptionId: 'subscription-1' }
+    ],
+    currentPeople: [],
+    mail: [],
+    resources: []
+  }
+
+  expect(renderPlan(plan, config)).toEqual(
+    [
+      'App',
+      '  + read delivery problems from a queue',
+      '',
+      'acme.dev',
+      '  + report delivery problems',
+      '',
+      'old.dev',
+      '  - stop reporting delivery problems for old.dev'
+    ].join('\n')
+  )
+})
+
+test('renders the note about delivery problems last, also when nothing changes', () => {
+  const plan: DeployPlan = {
+    app: 'unchanged',
+    appsWithoutCredentials: [],
+    cloudflare: [],
+    currentPeople: [],
+    deliveryProblemsNote: 'Delivery problems could not be checked.',
+    mail: [],
+    resources: []
+  }
+
+  expect([
+    renderPlan(plan, config),
+    renderPlan({ ...plan, cloudflare: [{ _tag: 'OnboardSending', domain }] }, config)
+  ]).toEqual([
+    'No changes. Everything matches mail.config.ts.\n\n! Delivery problems could not be checked.',
+    'acme.dev\n  + set up sending\n\n! Delivery problems could not be checked.'
+  ])
+})

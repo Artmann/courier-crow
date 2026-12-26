@@ -36,7 +36,12 @@ function singleLine(change: CloudflareChange): string | undefined {
       return `- replace MX records pointing to ${change.records.map((record) => record.host).join(', ')}`
     case 'SetCatchAll':
       return '+ route all mail to the Courier Crow app'
+    case 'SubscribeDelivery':
+      return '+ report delivery problems'
+    case 'UnsubscribeDelivery':
+      return `- stop reporting delivery problems for ${change.domain}`
     case 'CloseUnsubscribePage':
+    case 'ConnectDeliveryQueue':
     case 'OpenUnsubscribePage':
     case 'RemoveUnsubscribeBypass':
     case 'UpdateAccessApplication':
@@ -290,7 +295,7 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
   }
 
   for (const change of plan.cloudflare) {
-    if (!isAccessChange(change)) {
+    if (change._tag !== 'ConnectDeliveryQueue' && !isAccessChange(change)) {
       for (const line of cloudflareLine(change)) {
         addLine(change.domain, line)
       }
@@ -368,9 +373,8 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
   }
 
   const sections = [
-    ...section(
-      'App',
-      plan.app === 'deploy'
+    ...section('App', [
+      ...(plan.app === 'deploy'
         ? [
             ...plan.resources.map(resourceLine),
             `+ deploy the Courier Crow app to ${config.app.hostname}`,
@@ -378,8 +382,11 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
               ? []
               : [authenticationHostLine(plan.authenticationHost.to)])
           ]
-        : []
-    ),
+        : []),
+      ...(plan.cloudflare.some((change) => change._tag === 'ConnectDeliveryQueue')
+        ? ['+ read delivery problems from a queue']
+        : [])
+    ]),
     ...[...domainLines.keys()]
       .sort(compare)
       .flatMap((domain) => section(domain, domainLines.get(domain) ?? [])),
@@ -394,9 +401,10 @@ export function renderPlan(plan: DeployPlan, config: MailConfig): string {
     ...section('Access to the app', accessLines)
   ]
 
-  return sections.length === 0
-    ? 'No changes. Everything matches mail.config.ts.'
-    : sections.join('\n\n')
+  return [
+    ...(sections.length === 0 ? ['No changes. Everything matches mail.config.ts.'] : sections),
+    ...(plan.deliveryProblemsNote === undefined ? [] : [`! ${plan.deliveryProblemsNote}`])
+  ].join('\n\n')
 }
 
 function authenticationHostLine(to: string | null): string {

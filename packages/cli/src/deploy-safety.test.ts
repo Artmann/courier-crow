@@ -546,7 +546,9 @@ test('--yes with an empty plan changes nothing', async () => {
     'accessPolicyEmails',
     'accessApplicationSettings mail.acme.dev',
     'serviceTokens',
-    'mailboxApplications'
+    'mailboxApplications',
+    'findQueue courier-crow',
+    'deliverySubscriptions queue-courier-crow'
   ])
 })
 

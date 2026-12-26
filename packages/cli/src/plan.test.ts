@@ -260,7 +260,14 @@ test('stops receiving mail for a domain that left the config', async () => {
     { ...settledApi, state: Option.some({ ...deployed, domains: [...deployed.domains, old] }) }
   )
 
-  expect(result.cloudflare).toEqual([{ _tag: 'RemoveCatchAll', domain: old }])
+  expect(result.cloudflare).toEqual([
+    { _tag: 'RemoveCatchAll', domain: old },
+    {
+      _tag: 'UnsubscribeDelivery',
+      domain: 'old.dev',
+      subscriptionId: 'subscription-old.dev'
+    }
+  ])
   expect(result.mail).toEqual([{ _tag: 'RemoveDomain', domain: old }])
 })
 
@@ -433,4 +440,72 @@ test('passes other Cloudflare errors on', async () => {
   const error = new CloudflareError({ kind: 'other', message: 'Try again.' })
 
   expect(await failure({ failure: error }, {})).toEqual(error)
+})
+
+const subscribed = { domain: 'acme.dev', id: 'subscription-1' }
+
+test('plans the queue for delivery problems and the subscriptions that are missing', async () => {
+  const old = { domain: 'old.dev', id: 'subscription-old' }
+  const changesWith = async (options: CloudflareFakeOptions) =>
+    (await plan({ ...settledCloudflare, ...options }, settledApi)).cloudflare
+
+  expect(
+    await Promise.all([
+      changesWith({ deliveryQueue: 'missing' }),
+      changesWith({ deliveryQueue: 'unread' }),
+      changesWith({ deliveryQueue: 'unread', deliverySubscriptions: [subscribed] }),
+      changesWith({ deliverySubscriptions: [] }),
+      changesWith({ deliverySubscriptions: [subscribed] }),
+      changesWith({ deliverySubscriptions: [old, subscribed] })
+    ])
+  ).toEqual([
+    [{ _tag: 'ConnectDeliveryQueue' }, { _tag: 'SubscribeDelivery', domain }],
+    [{ _tag: 'ConnectDeliveryQueue' }, { _tag: 'SubscribeDelivery', domain }],
+    [{ _tag: 'ConnectDeliveryQueue' }],
+    [{ _tag: 'SubscribeDelivery', domain }],
+    [],
+    [{ _tag: 'UnsubscribeDelivery', domain: 'old.dev', subscriptionId: 'subscription-old' }]
+  ])
+})
+
+test('plans the queue last, also for a domain whose sending is set up in the same plan', async () => {
+  expect((await plan({ deliveryQueue: 'missing' }, {})).cloudflare).toEqual([
+    { _tag: 'EnableRouting', domain },
+    { _tag: 'SetCatchAll', domain },
+    { _tag: 'OnboardSending', domain },
+    { _tag: 'UpdateAccessPolicy', add: [chris, sam], remove: [] },
+    { _tag: 'ConnectDeliveryQueue' },
+    { _tag: 'SubscribeDelivery', domain }
+  ])
+})
+
+test('a queue that cannot be used is a note and never a change', async () => {
+  const forbidden = new CloudflareError({ kind: 'forbidden', message: 'HTTP 403' })
+  const other = new CloudflareError({ kind: 'other', message: 'HTTP 500' })
+  const notPermitted =
+    'Delivery problems will not be shown: the Cloudflare API token cannot manage queues. Add the permission Account > Queues > Edit to the token and run deploy again.'
+  const notRead =
+    'Delivery problems could not be checked: Cloudflare did not list the queues. Mail works. Run deploy again to retry.'
+  const cases: [CloudflareFakeOptions, string][] = [
+    [{ failures: { findQueue: forbidden } }, notPermitted],
+    [{ failures: { findQueue: other } }, notRead],
+    [{ failures: { deliverySubscriptions: forbidden } }, notPermitted],
+    [{ deliveryQueue: 'unread', failures: { deliverySubscriptions: other } }, notRead],
+    [
+      { deliveryQueue: 'foreign' },
+      'Delivery problems will not be shown: another program reads the queue courier-crow. Remove its consumer in the Cloudflare dashboard and run deploy again.'
+    ]
+  ]
+
+  for (const [options, deliveryProblemsNote] of cases) {
+    expect(await plan({ ...settledCloudflare, ...options }, settledApi)).toEqual({
+      app: 'unchanged',
+      appsWithoutCredentials: [],
+      cloudflare: [],
+      currentPeople: desired.people,
+      deliveryProblemsNote,
+      mail: [],
+      resources: []
+    })
+  }
 })

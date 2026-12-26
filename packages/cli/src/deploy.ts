@@ -34,12 +34,15 @@ import { MailboxApi, MailboxApiError } from './mailbox-api'
 import {
   buildPlan,
   missingPermissionMessage,
-  purgingInConfigMessage
+  purgingInConfigMessage,
+  queueReadByOtherMessage,
+  queuesNotPermittedMessage,
+  queuesNotReadMessage
 } from './plan'
 import type { DeployPlan } from './plan'
 import { accountPermissions } from './permissions'
 import { printable } from './printable'
-import { credentialsPath } from './product'
+import { credentialsPath, resourceName } from './product'
 import { renderPlan } from './render'
 import { Terminal } from './terminal'
 import { Wrangler, WranglerError } from './wrangler'
@@ -182,6 +185,20 @@ function sessionsNotEnded(email: string, reason: string | undefined): string {
 
 function sendingNotSetUp(domain: DomainName, accountId: string): string {
   return `Sending is not set up for ${domain} yet. Receiving works. Finish the step at https://dash.cloudflare.com/${accountId}/${domain}/email/sending, then run deploy again.`
+}
+
+const queueNotCreatedMessage =
+  'The queue for delivery problems could not be created. Mail works, but bounces will not be shown. Run deploy again to retry.'
+
+const queueNotConnectedMessage =
+  'The Courier Crow app could not be connected to the queue for delivery problems. Mail works, but bounces will not be shown. Run deploy again to retry.'
+
+function notSubscribed(domain: DomainName): string {
+  return `Delivery problems will not be shown for ${domain}: Cloudflare did not accept the subscription. Mail works. Run deploy again to retry.`
+}
+
+function stillSubscribed(domain: string): string {
+  return `Cloudflare still reports delivery problems for ${printable(domain)}. Run deploy again to remove the subscription.`
 }
 
 // Waits until the deployed app answers with the build id of the bundle, at
@@ -541,7 +558,58 @@ export function deploy(
         )
       )
 
+    // Finds or creates the queue for delivery problems and connects the Worker
+    // to it. Undefined, after a warning, when that did not work.
+    const connectDeliveryQueue = Effect.gen(function* () {
+      const queue = yield* cloudflare.findQueue(resourceName).pipe(
+        Effect.flatMap((found) =>
+          Option.isSome(found)
+            ? Effect.succeed(found.value)
+            : cloudflare
+                .createQueue(resourceName)
+                .pipe(Effect.map((id) => ({ id, reader: 'none' as const })))
+        ),
+        Effect.catch((error) =>
+          warn(
+            error.kind === 'forbidden' ? queuesNotPermittedMessage : queueNotCreatedMessage
+          ).pipe(Effect.as(undefined))
+        )
+      )
+
+      if (queue === undefined || queue.reader === 'ours') {
+        return queue?.id
+      }
+
+      if (queue.reader === 'other') {
+        yield* warn(queueReadByOtherMessage)
+
+        return undefined
+      }
+
+      return yield* cloudflare.connectDeliveryQueue(queue.id).pipe(
+        Effect.as(queue.id),
+        Effect.catch((error) =>
+          warn(
+            error.kind === 'forbidden' ? queuesNotPermittedMessage : queueNotConnectedMessage
+          ).pipe(Effect.as(undefined))
+        )
+      )
+    })
+
+    // The queue the Worker reads already, for a plan with subscriptions only.
+    const findDeliveryQueue = cloudflare.findQueue(resourceName).pipe(
+      Effect.map((found) =>
+        Option.isSome(found) && found.value.reader === 'ours' ? found.value.id : undefined
+      ),
+      Effect.catch(() => Effect.succeed(undefined)),
+      Effect.tap((id) => (id === undefined ? warn(queuesNotReadMessage) : Effect.void))
+    )
+
     const applyCloudflareChanges = Effect.gen(function* () {
+      // The queue for delivery problems, once it was looked up. Its id is
+      // undefined when it cannot be used.
+      let deliveryQueue: { id: string | undefined } | undefined = undefined
+      const withoutSending = new Set<string>()
       // Domains where --take-over deleted records. Before such a domain
       // receives mail, nothing foreign may be left.
       const tookOver = new Set<string>(
@@ -646,6 +714,10 @@ export function deploy(
                 )
               )
 
+              if (outcome === 'failed' || outcome === 'needsPaidPlan') {
+                withoutSending.add(change.domain)
+              }
+
               if (outcome === 'needsPaidPlan') {
                 yield* warn(paidPlanMessage)
               } else if (outcome === 'failed') {
@@ -725,6 +797,42 @@ export function deploy(
               )
 
               return yield* new DeployFailed({ message: unsubscribeBypassRemovedMessage })
+
+            // Mail works without these three, so whatever goes wrong is a
+            // warning.
+            case 'ConnectDeliveryQueue':
+              deliveryQueue = { id: yield* connectDeliveryQueue }
+
+              return
+
+            case 'SubscribeDelivery': {
+              if (withoutSending.has(change.domain)) {
+                return
+              }
+
+              deliveryQueue ??= { id: yield* findDeliveryQueue }
+
+              const queue = deliveryQueue.id
+
+              if (queue === undefined) {
+                return
+              }
+
+              return yield* zoneOf(change.domain).pipe(
+                Effect.flatMap((zone) => cloudflare.subscribeDelivery(zone, queue)),
+                Effect.flatMap(() =>
+                  terminal.print(
+                    `Delivery problems for ${change.domain} are reported from now on. It can take about 10 minutes before the first ones show.`
+                  )
+                ),
+                Effect.catch(() => warn(notSubscribed(change.domain)))
+              )
+            }
+
+            case 'UnsubscribeDelivery':
+              return yield* skipGone(
+                cloudflare.deleteDeliverySubscription(change.subscriptionId)
+              ).pipe(Effect.catch(() => warn(stillSubscribed(change.domain))))
 
             case 'UpdateAccessPolicy':
               // First-run setup, or the step above, did this already.

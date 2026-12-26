@@ -61,6 +61,9 @@ export interface DeployPlan {
   // adding them. Deploy gives them credentials.
   appsWithoutCredentials: readonly string[]
   cloudflare: readonly CloudflareChange[]
+  // Why delivery problems cannot be shown. A note, not a change: a change that
+  // can never be made would show in every plan. Absent otherwise.
+  deliveryProblemsNote?: string
   // No app has series any more, but mail already sent links to the
   // unsubscribe page until then: it stays open. A note, not a change.
   // Absent otherwise.
@@ -110,6 +113,55 @@ export function missingPermissionMessage(domain: DomainName): string {
 export const foreignWorkerMessage = `A Worker named ${workerName} already exists in this account and is not a ${productName} app. Deploying would replace it. Run deploy with --take-over to replace it, or rename that Worker.`
 
 const accessPermissionMessage = `The Cloudflare API token cannot manage Access applications in this account. Add the permission ${accountPermissions.zeroTrust} to the token and run deploy again.`
+
+export const queuesNotPermittedMessage = `Delivery problems will not be shown: the Cloudflare API token cannot manage queues. Add the permission ${accountPermissions.queues} to the token and run deploy again.`
+
+export const queuesNotReadMessage =
+  'Delivery problems could not be checked: Cloudflare did not list the queues. Mail works. Run deploy again to retry.'
+
+export const queueReadByOtherMessage = `Delivery problems will not be shown: another program reads the queue ${resourceName}. Remove its consumer in the Cloudflare dashboard and run deploy again.`
+
+// The queue that Cloudflare writes delivery problems to, and one subscription
+// per domain. Never fails: mail works without it, so a problem is a note.
+function planDeliveryProblems(
+  domains: readonly DomainName[]
+): Effect.Effect<{ changes: CloudflareChange[]; note?: string }, never, Cloudflare> {
+  return Effect.gen(function* () {
+    const cloudflare = yield* Cloudflare
+    const queue = Option.getOrUndefined(yield* cloudflare.findQueue(resourceName))
+
+    if (queue?.reader === 'other') {
+      return { changes: [], note: queueReadByOtherMessage }
+    }
+
+    const subscriptions =
+      queue === undefined ? [] : yield* cloudflare.deliverySubscriptions(queue.id)
+    const subscribed = new Set(subscriptions.map((subscription) => subscription.domain))
+    const wanted = new Set<string>(domains)
+    const changes: CloudflareChange[] = [
+      ...(queue?.reader === 'ours' ? [] : [{ _tag: 'ConnectDeliveryQueue' as const }]),
+      ...domains
+        .filter((domain) => !subscribed.has(domain))
+        .map((domain) => ({ _tag: 'SubscribeDelivery' as const, domain })),
+      ...subscriptions
+        .filter((subscription) => !wanted.has(subscription.domain))
+        .map(({ domain, id }) => ({
+          _tag: 'UnsubscribeDelivery' as const,
+          domain,
+          subscriptionId: id
+        }))
+    ]
+
+    return { changes }
+  }).pipe(
+    Effect.catch((error) =>
+      Effect.succeed({
+        changes: [],
+        note: error.kind === 'forbidden' ? queuesNotPermittedMessage : queuesNotReadMessage
+      })
+    )
+  )
+}
 
 // appVersion: the build id of the bundle (bundle/version.json). The app is
 // deployed when the running app answers with anything else.
@@ -494,7 +546,14 @@ export function buildPlan(
         : []
     )
 
+    const deliveryProblems = yield* planDeliveryProblems(desired.domains)
+
+    changes.push(...deliveryProblems.changes)
+
     return {
+      ...(deliveryProblems.note === undefined
+        ? {}
+        : { deliveryProblemsNote: deliveryProblems.note }),
       ...(movedHostname.length === 0 ? {} : { appsMovedHostname: movedHostname }),
       ...(keepUnsubscribePageUntil === null ? {} : { keepUnsubscribePageUntil }),
       ...(moved.length === 0 ? {} : { movedApps: moved }),
