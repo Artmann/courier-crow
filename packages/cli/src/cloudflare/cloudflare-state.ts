@@ -51,6 +51,12 @@ export type CloudflareChange =
       hostname: string
       policyId: string
     }
+  // Creates the queue for delivery problems when it is not there, and makes
+  // the Worker read it.
+  | { _tag: 'ConnectDeliveryQueue' }
+  | { _tag: 'SubscribeDelivery'; domain: DomainName }
+  // The domain left the config.
+  | { _tag: 'UnsubscribeDelivery'; domain: string; subscriptionId: string }
 
 export class DeployBlocked extends Schema.TaggedError<DeployBlocked>()(
   'DeployBlocked',

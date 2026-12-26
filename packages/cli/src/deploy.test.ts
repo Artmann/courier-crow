@@ -85,6 +85,8 @@ test('applies a first deploy in order and leaves nothing to plan', async () => {
     'findBucket courier-crow',
     'findAccessApplication mail.acme.dev',
     'workerExists courier-crow',
+    'findQueue courier-crow',
+    'deliverySubscriptions queue-courier-crow',
     // First-run setup: whether the deploy credentials can be reused is
     // known before anything is created.
     'findAccessApplication mail.acme.dev',
@@ -456,6 +458,8 @@ test('applies Cloudflare and mail changes without the app when it is current', a
     // from another hostname left behind.
     'serviceTokens',
     'mailboxApplications',
+    'findQueue courier-crow',
+    'deliverySubscriptions queue-courier-crow',
     'findAccessApplication mail.acme.dev',
     'accessPolicies application-0',
     'updateAccessPolicy application-0 policy-seed'
