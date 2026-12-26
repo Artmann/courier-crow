@@ -209,6 +209,20 @@ export type ThreadFlags = {
   isRead?: boolean
 }
 
+// GET /api/mailboxes/:address/contacts/:contactAddress: what was written with
+// one person, and the first 50 threads with them, the latest first. Only what
+// the app shows of it.
+export type ContactDetails = {
+  contact: {
+    firstContactAt: string
+    name: string | null
+    receivedCount: number
+    sentCount: number
+    wroteFirst: 'contact' | 'mailbox'
+  }
+  threads: { id: string; lastMessageAt: string; subject: string }[]
+}
+
 // GET /api/mailboxes/:address/outreach-today: addresses written to for the
 // first time today (UTC).
 export type OutreachToday = {

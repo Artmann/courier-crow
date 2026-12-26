@@ -133,6 +133,11 @@ export function serveApi(options: ServeOptions = {}): Call[] {
       return jsonResponse({ nextCursor: null, threads: options.threads?.() ?? [] })
     }
 
+    // A person without a history.
+    if (call.method === 'GET' && call.path.includes('/contacts/')) {
+      return jsonResponse({ message: 'There is no such contact.' }, 404)
+    }
+
     // Nobody was written to today.
     if (call.method === 'GET' && call.path.endsWith('/outreach-today')) {
       return jsonResponse({ newAddressesToday: 0 })

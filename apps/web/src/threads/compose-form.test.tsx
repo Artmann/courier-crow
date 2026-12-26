@@ -644,6 +644,18 @@ describe('Compose page', () => {
     expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toEqual('')
   })
 
+  it('says Save draft instead of Close once there is something to keep', async () => {
+    const user = userEvent.setup()
+
+    serveApi()
+    renderPage()
+
+    await user.type(await screen.findByLabelText('Message'), 'Hi')
+
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Save draft' })).not.toBeNull()
+  })
+
   it('goes back to the list with Close', async () => {
     const user = userEvent.setup()
 

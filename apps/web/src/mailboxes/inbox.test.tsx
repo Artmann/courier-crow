@@ -125,7 +125,7 @@ describe('The inbox', () => {
       location: '/?from=billing@acme.dev',
       rows: ['Invoice']
     })
-    expect(screen.getByRole('heading', { name: 'From billing@acme.dev' })).not.toBeNull()
+    expect(screen.getByRole('heading', { name: 'Inbox' })).not.toBeNull()
 
     await user.keyboard('{Escape}')
     await user.click(screen.getByRole('button', { name: 'Remove filter: billing@acme.dev' }))
@@ -141,6 +141,7 @@ describe('The inbox', () => {
     await user.click(screen.getByRole('menuitemradio', { name: /Archived/ }))
 
     expect(rows()).toEqual(['Old news'])
+    expect(screen.getByRole('heading', { name: 'Archived' })).not.toBeNull()
   })
 
   it('shows only one mailbox with Only, whichever were chosen before', async () => {

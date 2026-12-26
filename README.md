@@ -261,13 +261,13 @@ If you sign in with an email that is not in the config, the app says `<email> is
 
 The sidebar lists the conversations of all your mailboxes together, newest first, and names the mailbox each one came to, with the icon of its domain's website (the app asks that website for it; without one, the first letter of the mailbox). Choose one or more mailboxes under Filter to see only theirs; Only beside a mailbox chooses that one and none of the others. An archived mailbox is marked archived there. The browser tab shows how many conversations are unread.
 
-On a phone the list fills the screen, and an open conversation takes its place.
+While no conversation is open, the space beside the list shows how many are unread and the main keyboard shortcuts; before the first mail, it shows the addresses you can send one to. On a phone the list fills the screen, and an open conversation takes its place.
 
 ### Reading
 
 Filter switches between Inbox, Unread and Archived, and can keep only conversations with an attachment. Sort orders them by newest, oldest or sender. Search looks in the mail itself, not only at senders and subjects. The filters, the sort order and the search are part of the page's address, so you can bookmark them.
 
-Open a conversation to read it. Each message shows its sender and time; Details shows From, To, Cc, the date and the SPF, DKIM and DMARC results. Attachments are listed under the message with their size and can be downloaded. From 1,400 pixels wide, a panel beside the conversation shows the sender, the recipients and the date of the newest mail that came in, and every attachment of the conversation. HTML mail is shown in a sandbox, and shrunk to fit when it is wider than the screen (Show full size undoes that); mail that its sender centred starts at the left, like the rest of the conversation; images from the internet are shown. A conversation has Archive (or Move to inbox) and Mark unread. Both show at once and are taken back if the server refuses them. After Archive the next conversation opens, and Undo is offered.
+Open a conversation to read it. It opens at the newest message; the ones before it show one line each until you press them. Reply is at the top, and on a phone at the bottom of the screen. Each message shows its sender and time; Details shows From, To, Cc, the date and the SPF, DKIM and DMARC results. Attachments are listed under the message with their size and can be downloaded. From 1,400 pixels wide, a panel beside the conversation shows what you wrote with this person before: when the first mail was, how many went each way and your latest other conversations with them. When the conversation has more than one message, it lists all its attachments too. HTML mail is shown in a sandbox, and shrunk to fit when it is wider than the screen (Show full size undoes that); mail that its sender centred starts at the left, like the rest of the conversation; images from the internet are shown. A conversation has Archive (or Move to inbox) and Mark unread. Both show at once and are taken back if the server refuses them. After Archive the next conversation opens, and Undo is offered.
 
 Showing an image can tell the sender that, when and roughly where the mail was read. To block images, turn off **Show images in mail** under Settings at the top of the list, or choose Block images in mail in the command menu. The choice counts for that browser. Each message with blocked images then has a Show images button.
 
@@ -294,7 +294,7 @@ Reply opens a form under the conversation, addressed to the sender (or to the me
 
 ### Drafts
 
-What you type is saved as a draft as you go. Drafts are shared: everyone in the mailbox sees them in the conversation, can open them with Edit draft, send them or discard them. The person who presses Send is the sender. Close keeps the draft; Discard deletes it, after asking when it has text or an attachment. If a save fails, the app keeps your text in the browser tab and offers Reopen draft and Discard. A tab keeps up to 10 such drafts.
+What you type is saved as a draft as you go. Drafts are shared: everyone in the mailbox sees them in the conversation, can open them with Edit draft, send them or discard them. The person who presses Send is the sender. Save draft closes the form and keeps the draft; Discard deletes it, after asking when it has text or an attachment. If a save fails, the app keeps your text in the browser tab and offers Reopen draft and Discard. A tab keeps up to 10 such drafts.
 
 ### What Sent means
 

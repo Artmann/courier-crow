@@ -67,9 +67,11 @@ export function MessageCard({
     <article
       aria-label={`Message from ${sender.name}`}
       className={cn(
-        'group/message grid grid-cols-[24px_minmax(0,1fr)] gap-x-3 pb-8 outline-none',
+        'group/message grid grid-cols-[24px_minmax(0,1fr)] gap-x-3 outline-none',
+        isExpanded ? 'pb-8' : 'pb-4',
         isWide ? 'max-w-240' : 'max-w-170'
       )}
+      data-message={message.id}
       tabIndex={-1}
     >
       <span
@@ -103,6 +105,24 @@ export function MessageCard({
             </span>
           </button>
 
+          {isExpanded ? (
+            <button
+              aria-expanded={isDetailsOpen}
+              aria-label="Details"
+              className="relative inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none group-hover/message:opacity-100 after:absolute after:-inset-2.5 hover:bg-selected hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-accent aria-expanded:opacity-100 md:opacity-0 md:after:inset-0"
+              onClick={() => {
+                setIsDetailsOpen((open) => !open)
+              }}
+              title="Details"
+              type="button"
+            >
+              <ChevronDown
+                aria-hidden="true"
+                className={cn('size-3.5', isDetailsOpen && 'rotate-180')}
+              />
+            </button>
+          ) : null}
+
           {message.state === 'sent' ? (
             <span
               className="shrink-0 text-xs text-muted-foreground"
@@ -128,24 +148,6 @@ export function MessageCard({
             >
               List mail
             </span>
-          ) : null}
-
-          {isExpanded ? (
-            <button
-              aria-expanded={isDetailsOpen}
-              aria-label="Details"
-              className="relative inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none group-hover/message:opacity-100 after:absolute after:-inset-2.5 hover:bg-selected hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-accent aria-expanded:opacity-100 md:opacity-0 md:after:inset-0"
-              onClick={() => {
-                setIsDetailsOpen((open) => !open)
-              }}
-              title="Details"
-              type="button"
-            >
-              <ChevronDown
-                aria-hidden="true"
-                className={cn('size-3.5', isDetailsOpen && 'rotate-180')}
-              />
-            </button>
           ) : null}
 
           <MessageTime now={now} value={time} />
@@ -545,11 +547,11 @@ function StuckActions({
 }
 
 // Reply-To is worth showing only when replies go somewhere else than From.
-export function hasOwnReplyTo(message: Message): boolean {
+function hasOwnReplyTo(message: Message): boolean {
   return message.replyTo.some((address) => address !== message.from.address)
 }
 
-export function fullTime(value: string): string {
+function fullTime(value: string): string {
   const date = new Date(value)
 
   if (Number.isNaN(date.getTime())) {

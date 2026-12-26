@@ -158,6 +158,8 @@ export function ComposeForm({
   const showsCc = showsAllFields
   const showsSubject = !isFromFixed || showsAllFields
   const hasPlaceholders = findPlaceholders(currentText).length > 0
+  // An untouched form leaves no draft behind.
+  const keepsDraft = hasDraft || files.entries.length > 0 || currentText.trim() !== ''
   const isFromArchived = !mailboxes.includes(currentFrom)
   const isFromLocked = isFromFixed || hasDraft || files.entries.length > 0
   const isSendDisabled =
@@ -542,10 +544,9 @@ export function ComposeForm({
             className="px-2 md:px-2"
             disabled={isDiscarding}
             onClick={() => void close()}
-            title="Close and keep the draft"
             variant="ghost"
           >
-            Close
+            {keepsDraft ? 'Save draft' : 'Close'}
           </Button>
 
           <Button

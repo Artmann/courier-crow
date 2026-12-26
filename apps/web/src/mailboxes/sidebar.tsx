@@ -1,4 +1,5 @@
 import { Button, cn, Skeleton } from '@couriercrow/ui'
+import { useQueryClient } from '@tanstack/react-query'
 import { ArrowDownUp, ListFilter, Search, Settings, SquarePen, X } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
@@ -104,26 +105,20 @@ export function Sidebar({
   )
 }
 
-function emptyMessage(state: InboxState, isFiltered: boolean): string {
+function emptyMessage(state: InboxState, isFiltered: boolean, hasMail: boolean): string {
   if (state.search !== '') {
     return `No mail matches "${state.search}".`
   }
 
-  return isFiltered ? 'No mail matches these filters.' : 'You are all caught up.'
+  if (isFiltered) {
+    return 'No mail matches these filters.'
+  }
+
+  return hasMail ? 'You are all caught up.' : 'No mail yet.'
 }
 
 function localPart(address: string): string {
   return address.slice(0, address.lastIndexOf('@'))
-}
-
-function sourceLabel(chosen: string[]): string {
-  const [first] = chosen
-
-  if (first === undefined) {
-    return 'From all mailboxes'
-  }
-
-  return chosen.length === 1 ? `From ${first}` : `From ${chosen.length} mailboxes`
 }
 
 function ThreadList({
@@ -136,6 +131,7 @@ function ThreadList({
   const { changeState, linkTo, list, openId, prefetch, searchMatches, state } = inbox
   const { error, hasMore, isFetching, isLoading, loadMore, refetch, threads } = list
   const [text, setText] = useState(state.search)
+  const queryClient = useQueryClient()
   const filterButton = useRef<HTMLButtonElement>(null)
   const rows = useRef<HTMLDivElement>(null)
   const settingsButton = useRef<HTMLButtonElement>(null)
@@ -222,6 +218,7 @@ function ThreadList({
         ]
       : [])
   ]
+  const active = mailboxes.find((mailbox) => mailbox.state === 'active')
   const hasManyDomains =
     new Set(mailboxes.map(({ address }) => address.slice(address.lastIndexOf('@')))).size > 1
   const showsMailbox = mailboxes.length > 1 && state.mailboxes.length !== 1
@@ -233,7 +230,7 @@ function ThreadList({
   return (
     <section aria-label="Threads" className="flex min-h-0 flex-1 flex-col">
       <header className="relative flex h-13 shrink-0 items-center gap-0.5 pr-2.5 pl-4.5">
-        <h2 className="mr-auto truncate font-semibold">{sourceLabel(state.mailboxes)}</h2>
+        <h2 className="mr-auto truncate font-semibold">{viewLabels[state.view]}</h2>
 
         <IconButton
           aria-expanded={openMenu === 'filter'}
@@ -362,7 +359,18 @@ function ThreadList({
           <div className="flex flex-col items-start gap-3 px-2 py-3.5" role="alert">
             <p>{error.message}</p>
 
-            <Button onClick={refetch} variant="outline">
+            <Button
+              onClick={() => {
+                refetch()
+
+                // The open conversation leaves its own message out while this
+                // one is beside it.
+                if (openId !== undefined) {
+                  void queryClient.invalidateQueries({ queryKey: ['thread', openId] })
+                }
+              }}
+              variant="outline"
+            >
               Try again
             </Button>
           </div>
@@ -370,7 +378,14 @@ function ThreadList({
 
         {!isLoading && error === null && visible.length === 0 && !hasMore ? (
           <p className="px-2 py-3.5 text-muted-foreground">
-            {emptyMessage(shown, chips.length > 0)}
+            {emptyMessage(shown, chips.length > 0, threads.length > 0)}
+
+            {/* From md up the space beside the list says so. */}
+            {threads.length === 0 && shown.search === '' && chips.length === 0 && active ? (
+              <span className="mt-1 block wrap-anywhere md:hidden">
+                Send one to {active.address} to try it out.
+              </span>
+            ) : null}
           </p>
         ) : null}
 
@@ -394,6 +409,7 @@ function ThreadList({
                       showsMailbox ? (
                         <MailboxLabel
                           index={mailboxes.findIndex(({ address }) => address === thread.mailbox)}
+                          isRead={thread.isRead}
                           mailbox={thread.mailbox}
                           name={hasManyDomains ? thread.mailbox : localPart(thread.mailbox)}
                         />
@@ -513,13 +529,15 @@ function LoadingRows() {
 // The mailbox a thread came to, with the icon of the website of its domain. A
 // domain without one gets the first letter of the mailbox. Its colour goes by
 // the place of the mailbox in the person's list, so the first six all have
-// their own.
+// their own. On read mail the icon steps back, behind the unread dots.
 function MailboxLabel({
   index,
+  isRead,
   mailbox,
   name
 }: {
   index: number
+  isRead: boolean
   mailbox: string
   name: string
 }) {
@@ -530,10 +548,13 @@ function MailboxLabel({
   return (
     <span className="flex max-w-36 min-w-0 items-center justify-end gap-1.5 text-xs leading-[1.6] text-muted-foreground">
       {hasIcon ? (
-        // On white in the dark theme too: many icons are dark and see-through.
+        // On a light tile in the dark theme too: many icons are dark and see-through.
         <img
           alt=""
-          className="size-3.5 shrink-0 rounded-[3px] object-contain dark:bg-white"
+          className={cn(
+            'size-3.5 shrink-0 rounded-[3px] object-contain dark:bg-white/85',
+            isRead && 'opacity-60'
+          )}
           onError={() => {
             setHasIcon(false)
           }}
@@ -542,7 +563,10 @@ function MailboxLabel({
       ) : (
         <span
           aria-hidden="true"
-          className="flex size-3.5 shrink-0 items-center justify-center rounded-[4px] text-[9px] leading-none font-semibold uppercase"
+          className={cn(
+            'flex size-3.5 shrink-0 items-center justify-center rounded-[4px] text-[9px] leading-none font-semibold uppercase',
+            isRead && 'opacity-60'
+          )}
           style={{
             backgroundColor: `light-dark(oklch(0.9 0.07 ${hue}), oklch(0.36 0.08 ${hue}))`,
             color: `light-dark(oklch(0.4 0.12 ${hue}), oklch(0.9 0.08 ${hue}))`

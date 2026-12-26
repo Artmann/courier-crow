@@ -27,6 +27,7 @@ import { formatParticipants } from './mailboxes/format-thread'
 import { defaultInboxState, type InboxView, writeInboxState } from './mailboxes/inbox-state'
 import { type OpenMenu, searchInputId, Sidebar, viewLabels } from './mailboxes/sidebar'
 import { useInbox, useThreadActions } from './mailboxes/use-inbox'
+import { NothingOpen } from './mailboxes/nothing-open'
 import { useUnreadTitle } from './mailboxes/use-unread-title'
 import { appPath, composePath, inboxPath, mailboxPath, threadPath } from './paths'
 import { switchTheme } from './theme'
@@ -107,9 +108,13 @@ function Home() {
     return <Navigate replace to={appPath(app.name)} />
   }
 
+  if (hasMailboxes) {
+    return <NothingOpen mailboxes={me.data.mailboxes} />
+  }
+
   return (
     <main className="flex flex-1 items-center justify-center text-muted-foreground">
-      <p>{hasMailboxes ? 'No conversation selected' : 'No app selected'}</p>
+      <p>No app selected</p>
     </main>
   )
 }

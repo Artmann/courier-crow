@@ -1,7 +1,7 @@
 import { replySubject } from '@couriercrow/core/mail-rules'
-import { Button, Skeleton } from '@couriercrow/ui'
+import { Button, cn, Skeleton } from '@couriercrow/ui'
 import { useQueryClient } from '@tanstack/react-query'
-import { Archive, ArchiveRestore, ChevronLeft, Mail, MailOpen } from 'lucide-react'
+import { Archive, ArchiveRestore, ChevronLeft, Mail, MailOpen, Reply } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router'
 import invariant from 'tiny-invariant'
@@ -21,6 +21,7 @@ import { ComposeForm } from './compose-form'
 import { replyTarget } from './compose-helpers'
 import { MessageCard } from './message-card'
 import { ThreadPanel } from './thread-panel'
+import { useNewestInView } from './use-newest-in-view'
 import {
   forgetUnsaved,
   useUnsaved,
@@ -93,12 +94,17 @@ export function focusReply() {
   document.querySelector<HTMLTextAreaElement>('[data-reply-form] textarea')?.focus()
 }
 
-// The newest messages are open when a thread opens; the ones before them show
-// one line each.
-const openMessages = 10
+// The messages that show one line each when a thread opens: all that were sent
+// or received before the newest. One that failed or is still on its way needs
+// a look, so it stays open.
+function foldedAtStart(thread: Thread): Set<string> {
+  const newest = thread.messages.findLast(({ state }) => state !== 'draft')
 
-function defaultExpanded(thread: Thread, message: Message): boolean {
-  return thread.messages.slice(-openMessages).some(({ id }) => id === message.id)
+  return new Set(
+    thread.messages
+      .filter(({ id, state }) => id !== newest?.id && (state === 'received' || state === 'sent'))
+      .map(({ id }) => id)
+  )
 }
 
 function draftStart(message: Message): SessionStart {
@@ -136,7 +142,7 @@ function ThreadContent({
   threadId: string
 }) {
   const changeFlags = useChangeThreadFlags()
-  const { listLink } = useInbox()
+  const { list, listLink } = useInbox()
   const location = useLocation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -170,6 +176,23 @@ function ThreadContent({
   const isMarkingRead = useRef(false)
   const markReadAttempts = useRef(0)
   const nextSessionKey = useRef(0)
+  // Decided once, so a message that comes in or goes out later does not fold
+  // the one that is being read.
+  const folded = useRef<Set<string>>(undefined)
+  const scroller = useRef<HTMLDivElement>(null)
+
+  if (thread.data !== undefined) {
+    folded.current ??= foldedAtStart(thread.data)
+  }
+
+  useNewestInView(scroller, thread.isSuccess, thread.isFetchedAfterMount)
+
+  const activeMailboxes = (me.data?.mailboxes ?? [])
+    .filter((mailbox) => mailbox.state === 'active')
+    .map((mailbox) => mailbox.address)
+  const canSend = thread.data !== undefined && activeMailboxes.includes(thread.data.mailbox)
+  // Stored text is dealt with first, so starting something new cannot bury it.
+  const isLocked = recovered !== undefined
 
   function refresh() {
     return Promise.all([
@@ -325,6 +348,21 @@ function ThreadContent({
           {thread.data === undefined ? address : thread.data.mailbox}
         </p>
 
+        {/* On a phone the reply box itself stays at the bottom of the screen. */}
+        {canSend ? (
+          <Button
+            aria-keyshortcuts="r"
+            className="mr-1.5 hidden md:inline-flex"
+            disabled={isLocked && session === null}
+            onClick={focusReply}
+            title="Reply (R)"
+            variant="outline"
+          >
+            <Reply aria-hidden="true" className="size-4" strokeWidth={1.5} />
+            Reply
+          </Button>
+        ) : null}
+
         {thread.data === undefined ? null : (
           <>
             <IconButton
@@ -348,12 +386,22 @@ function ThreadContent({
         )}
       </div>
 
-      <div className="flex min-h-0 flex-1 gap-10 overflow-y-auto px-4 pt-4 pb-10 [scrollbar-width:thin] md:px-6 md:pt-5 md:pb-14">
+      <div
+        className="flex min-h-0 flex-1 items-start gap-10 overflow-y-auto px-4 pt-4 pb-10 [scrollbar-width:thin] md:px-6 md:pt-5 md:pb-14"
+        ref={scroller}
+      >
         <div className="max-w-240 min-w-0 flex-1">
           {thread.isPending ? <LoadingThread /> : null}
 
           {thread.isError ? (
-            <div className="flex flex-col items-start gap-3" role="alert">
+            // The list beside it says the same when everything fails.
+            <div
+              className={cn(
+                'flex flex-col items-start gap-3',
+                list.error?.message === thread.error.message && 'md:hidden'
+              )}
+              role="alert"
+            >
               <p className="text-sm">{thread.error.message}</p>
 
               <Button
@@ -386,12 +434,6 @@ function ThreadContent({
         !(message.id === session?.draftId && message.state === 'draft')
     )
     const target = replyTarget(data.messages)
-    const activeMailboxes = (me.data?.mailboxes ?? [])
-      .filter((mailbox) => mailbox.state === 'active')
-      .map((mailbox) => mailbox.address)
-    const canSend = activeMailboxes.includes(data.mailbox)
-    // Stored text is dealt with first, so starting something new cannot bury it.
-    const isLocked = recovered !== undefined
 
     // A thread whose only message was the discarded draft is gone, so the
     // reader goes back to the mailbox instead of to a thread that is not
@@ -478,7 +520,7 @@ function ThreadContent({
               canEditDraft={canSend}
               failureNotice={failureNotices[message.id]}
               isDraftLocked={isLocked}
-              isExpanded={expanded[message.id] ?? defaultExpanded(data, message)}
+              isExpanded={expanded[message.id] ?? folded.current?.has(message.id) !== true}
               key={message.id}
               message={message}
               now={now}
@@ -493,7 +535,7 @@ function ThreadContent({
                 setExpanded((current) => ({
                   ...current,
                   [message.id]:
-                    !(current[message.id] ?? defaultExpanded(data, message))
+                    !(current[message.id] ?? folded.current?.has(message.id) !== true)
                 }))
               }}
             />
@@ -507,16 +549,18 @@ function ThreadContent({
         )}
 
         {session === null && canSend ? (
-          <div className="flex flex-col gap-2 md:ml-9 md:max-w-161">
+          // On a phone it stays in reach at the bottom of the screen, over the
+          // 40px of padding under the thread.
+          <div className="sticky -bottom-10 z-10 -mx-4 flex flex-col gap-2 bg-surface px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:static md:z-auto md:mx-0 md:ml-9 md:max-w-161 md:p-0">
             <button
-              className="flex min-h-26 w-full cursor-text flex-col justify-between rounded-[10px] bg-raised px-3.5 pt-3 pb-3 text-left text-muted-foreground shadow-panel outline-none hover:shadow-panel-focus focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-default disabled:opacity-60"
+              className="flex min-h-12 w-full cursor-text flex-col justify-center rounded-[10px] bg-raised px-3.5 md:min-h-26 md:justify-between md:py-3 text-left text-muted-foreground shadow-panel outline-none hover:shadow-panel-focus focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-default disabled:opacity-60"
               data-reply=""
               disabled={isLocked}
               onClick={startReply}
               type="button"
             >
               <span className="text-sm">Reply to {replyName(data, target)}…</span>
-              <span className="text-xs">From {data.mailbox}</span>
+              <span className="hidden text-xs md:inline">From {data.mailbox}</span>
             </button>
 
             {isLocked ? (
@@ -586,12 +630,21 @@ function LoadingThread() {
     <div
       aria-busy="true"
       aria-label="Loading conversation"
-      className="flex flex-col gap-4"
+      className="max-w-170"
       role="status"
     >
-      <Skeleton className="h-7 w-2/3" />
-      <Skeleton className="h-24 w-full" />
-      <Skeleton className="h-24 w-full" />
+      <Skeleton className="mb-7 h-6.5 w-1/2" />
+
+      <div className="flex gap-3">
+        <Skeleton className="size-6 shrink-0 rounded-full" />
+
+        <div className="flex flex-1 flex-col gap-3 pt-1">
+          <Skeleton className="mb-1 h-4 w-1/3" />
+          <Skeleton className="h-3.5 w-full" />
+          <Skeleton className="h-3.5 w-11/12" />
+          <Skeleton className="h-3.5 w-3/5" />
+        </div>
+      </div>
     </div>
   )
 }

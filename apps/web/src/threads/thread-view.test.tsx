@@ -202,13 +202,13 @@ describe('ThreadView', () => {
     expect(await screen.findByText('You do not have access to hello@acme.dev.')).not.toBeNull()
   })
 
-  it('opens the ten newest messages, and closes and opens one with its header', async () => {
+  it('opens the newest message, and closes and opens the others with their header', async () => {
     const user = userEvent.setup()
 
     serveApi({
       thread: () =>
         thread({
-          messages: Array.from({ length: 12 }, (_, index) =>
+          messages: Array.from({ length: 4 }, (_, index) =>
             message({ id: `m${index}`, text: `Text ${index}` })
           )
         })
@@ -218,16 +218,66 @@ describe('ThreadView', () => {
 
     await screen.findByRole('heading', { name: 'Pricing' })
 
-    const openCount = () => screen.getAllByRole('button', { name: 'Details' }).length
+    const open = () =>
+      screen
+        .getAllByRole('article')
+        .flatMap((article, index) =>
+          within(article).queryByRole('button', { name: 'Details' }) === null ? [] : [index]
+        )
     const header = within(screen.getAllByRole('article')[0] as HTMLElement).getByRole('button')
-    const counts = [openCount()]
+    const seen = [open()]
 
     await user.click(header)
-    counts.push(openCount())
+    seen.push(open())
     await user.click(header)
-    counts.push(openCount())
+    seen.push(open())
 
-    expect(counts).toEqual([10, 11, 10])
+    expect(seen).toEqual([[3], [0, 3], [3]])
+  })
+
+  it('keeps a failed message open, and the one being read when new mail comes in', async () => {
+    let messages = [
+      message({ id: 'm1', text: 'First' }),
+      message({ failureReason: 'refused', id: 'm2', state: 'failed', text: 'Failed' }),
+      message({ id: 'm3', text: 'Third' })
+    ]
+
+    serveApi({ thread: () => thread({ messages }) })
+    renderThread()
+
+    await screen.findByRole('heading', { name: 'Pricing' })
+
+    const openCount = () => screen.getAllByRole('button', { name: 'Details' }).length
+
+    expect(openCount()).toEqual(2)
+
+    messages = [...messages, message({ id: 'm4', text: 'Fourth' })]
+    await refocus()
+
+    expect(openCount()).toEqual(3)
+  })
+
+  it('opens the reply with the button at the top, which an archived mailbox does not have', async () => {
+    const user = userEvent.setup()
+
+    serveApi({ thread: () => thread() })
+
+    const { unmount } = renderThread()
+
+    await user.click(await screen.findByRole('button', { name: 'Reply' }))
+
+    expect(screen.getByRole('form', { name: 'New message' })).not.toBeNull()
+
+    unmount()
+    serveApi({
+      me: meWith([{ address: 'hello@acme.dev', state: 'archived', unreadCount: 0 }]),
+      thread: () => thread()
+    })
+    renderThread()
+
+    await screen.findByRole('heading', { name: 'Pricing' })
+
+    expect(screen.queryByRole('button', { name: 'Reply' })).toBeNull()
   })
 
   it('shows an invalid date as nothing instead of failing', async () => {

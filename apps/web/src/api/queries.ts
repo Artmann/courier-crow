@@ -9,6 +9,7 @@ import type {
   AppLogFilter,
   AppLogPage,
   AppMessage,
+  ContactDetails,
   EnrollmentDetails,
   EnrollmentPage,
   Me,
@@ -121,6 +122,27 @@ export function useEnrollment(name: string, id: string) {
     queryKey: ['app-enrollment', name, id],
     refetchInterval: pollingIntervalInMilliseconds,
     refetchIntervalInBackground: false
+  })
+}
+
+// What the mailbox has written with one person. Read again when the number of
+// messages in the open thread changes. A failure shows nothing.
+export function useContact(
+  mailbox: string,
+  address: string | undefined,
+  messageCount: number
+) {
+  return useQuery({
+    enabled: address !== undefined,
+    placeholderData: keepPreviousData,
+    queryFn: ({ signal }) =>
+      apiFetch<ContactDetails>(
+        `/api/mailboxes/${encodeURIComponent(mailbox)}/contacts/${encodeURIComponent(address ?? '')}`,
+        { signal }
+      ),
+    queryKey: ['contact', mailbox, address, messageCount],
+    retry: false,
+    staleTime: 60_000
   })
 }
 

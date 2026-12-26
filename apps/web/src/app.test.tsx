@@ -53,9 +53,9 @@ describe('AppRoutes', () => {
 
     renderApp('/')
 
-    expect(await screen.findByText('You are all caught up.')).not.toBeNull()
+    expect(await screen.findByText('No mail yet.')).not.toBeNull()
     expect(screen.getByTestId('location').textContent).toEqual('/')
-    expect(screen.getByRole('heading', { name: 'From all mailboxes' })).not.toBeNull()
+    expect(screen.getByRole('heading', { name: 'Inbox' })).not.toBeNull()
     expect(document.title).toEqual('(3) Courier Crow')
   })
 
@@ -67,7 +67,7 @@ describe('AppRoutes', () => {
 
     const { unmount } = renderApp('/')
 
-    expect(await screen.findByText('You are all caught up.')).not.toBeNull()
+    expect(await screen.findByText('No mail yet.')).not.toBeNull()
     expect(document.title).toEqual('(2) Acme Mail')
     expect(screen.getByRole('heading', { level: 1, name: 'Acme Mail' })).not.toBeNull()
     const palette = accentPalette('#fde047')
@@ -100,7 +100,7 @@ describe('AppRoutes', () => {
 
     renderApp('/')
 
-    expect(await screen.findByText('You are all caught up.')).not.toBeNull()
+    expect(await screen.findByText('No mail yet.')).not.toBeNull()
     expect(document.title).toEqual('Courier Crow')
     expect(document.documentElement.style.getPropertyValue('--accent')).toEqual('')
   })
@@ -110,7 +110,7 @@ describe('AppRoutes', () => {
 
     renderApp('/')
 
-    expect(await screen.findByText('You are all caught up.')).not.toBeNull()
+    expect(await screen.findByText('No mail yet.')).not.toBeNull()
   })
 
   it('tells a person without mailboxes to ask the owner', async () => {
@@ -231,7 +231,7 @@ describe('AppRoutes', () => {
 
     renderApp('/hello@acme.dev')
 
-    expect(await screen.findByRole('heading', { name: 'From hello@acme.dev' })).not.toBeNull()
+    expect(await screen.findByRole('button', { name: 'Remove filter: hello@acme.dev' })).not.toBeNull()
     expect(screen.getByTestId('location').textContent).toEqual('/')
   })
 
@@ -267,7 +267,7 @@ describe('AppRoutes', () => {
 
     renderApp('/')
 
-    expect(await screen.findByText('You are all caught up.')).not.toBeNull()
+    expect(await screen.findByText('No mail yet.')).not.toBeNull()
 
     await act(async () => {
       document.dispatchEvent(new Event('visibilitychange'))
@@ -276,7 +276,7 @@ describe('AppRoutes', () => {
 
     expect(calls).toBeGreaterThan(1)
     expect(screen.getByRole('region', { name: 'Threads' })).not.toBeNull()
-    expect(screen.getByText('You are all caught up.')).not.toBeNull()
+    expect(screen.getByText('No mail yet.')).not.toBeNull()
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
   })
 

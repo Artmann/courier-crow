@@ -82,7 +82,13 @@ export function CommandMenu({
           dialog.current.close()
         }
       }}
-      onClose={onClose}
+      onClose={() => {
+        // React runs effects twice in development, which closes the dialog
+        // and opens it again before this event comes.
+        if (dialog.current?.open !== true) {
+          onClose()
+        }
+      }}
       ref={dialog}
     >
       <input
